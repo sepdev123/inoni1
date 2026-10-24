@@ -47,10 +47,12 @@ class KnowledgeService:
         self._save()
         return added
 
-    def search(self, query: str, subject: str | None = None, topic: str | None = None, limit: int = 5, unit: str | None = None, class_name: str | None = None) -> List[Dict[str, Any]]:
+    def search(self, query: str, subject: str | None = None, topic: str | None = None, limit: int = 5, unit: str | None = None, class_name: str | None = None, verified_only: bool = False) -> List[Dict[str, Any]]:
         terms = set(re.findall(r"[a-z0-9]+", query.lower()))
         scored = []
         for document in self.documents:
+            if verified_only and document.get("verified") is not True:
+                continue
             if subject and str(document.get("subject", "")).lower() != subject.lower():
                 continue
             if topic and str(document.get("topic", "")).lower() != topic.lower():
@@ -69,7 +71,7 @@ class KnowledgeService:
     @staticmethod
     def _normalize_class(value: Any) -> str:
         text = re.sub(r"[^a-z0-9]", "", str(value or "").lower())
-        match = re.fullmatch(r"(?:p|primary)(\d+)", text)
+        match = re.fullmatch(r"(?:p|primary|level)(\d+)", text)
         return f"p{match.group(1)}" if match else text
 
     def stats(self) -> Dict[str, int]:

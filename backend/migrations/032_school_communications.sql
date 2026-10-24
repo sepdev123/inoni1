@@ -3,7 +3,7 @@ CREATE TABLE IF NOT EXISTS school_messages (
   title VARCHAR(180) NOT NULL,
   message_type ENUM('announcement','meeting') NOT NULL DEFAULT 'announcement',
   audience_role ENUM('parent','teacher','doc','librarian','student','accountant','all') NOT NULL DEFAULT 'all',
-  audience_scope ENUM('all','class','role') NOT NULL DEFAULT 'all',
+  audience_scope ENUM('all','class','selected') NOT NULL DEFAULT 'all',
   class_name VARCHAR(80) NULL,
   body TEXT NOT NULL,
   file_url VARCHAR(255) NULL,

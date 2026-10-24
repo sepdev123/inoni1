@@ -49,6 +49,7 @@ class AssessmentGenerationResult(BaseModel):
     class_name: Optional[str] = None
     difficulty: str = "medium"
     book_evaluated: bool = False
+    generation_provider: str = "local_templates"
     total_questions: int
     total_points: int
     questions: List[QuestionModel]

@@ -87,7 +87,7 @@ export default function SchoolCommunicationsPageFixed({ user, onBack }) {
   useEffect(() => {
     load();
     loadClasses();
-    loadUsers();
+    if (manager) loadUsers();
   }, []);
 
   const visible = useMemo(
@@ -249,19 +249,29 @@ export default function SchoolCommunicationsPageFixed({ user, onBack }) {
   };
 
   return (
-    <div className="space-y-6 p-5 sm:p-8">
-      <button onClick={onBack} className="text-xs font-bold text-cyan-700">Back</button>
+    <div className="school-communications-page mx-auto max-w-7xl space-y-6 px-4 pb-8 sm:px-6 lg:px-8">
+      <button onClick={onBack} className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-cyan-800 transition hover:text-cyan-950">
+        <span aria-hidden="true">←</span> Back to overview
+      </button>
 
-      <header className="rounded-3xl bg-[#17333d] p-6 text-white shadow-xl sm:p-8">
-        <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-teal-200">School communications</p>
-        <h1 className="mt-3 font-display text-2xl font-bold sm:text-3xl">Announcements and meetings</h1>
-        <p className="mt-3 max-w-2xl text-sm text-slate-300">
+      <header className="communications-hero relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#17333d] via-[#175365] to-[#168594] p-6 text-white shadow-xl sm:p-8">
+        <div className="pointer-events-none absolute -right-12 -top-16 h-60 w-60 rounded-full border-[36px] border-white/5" />
+        <div className="relative flex items-start gap-4">
+          <div className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl border border-white/15 bg-white/10 text-teal-100">
+            <Megaphone size={29} />
+          </div>
+          <div>
+        <p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-200">School communications</p>
+        <h1 className="mt-2 font-display text-3xl font-bold sm:text-4xl">Announcements and meetings</h1>
+        <p className="mt-3 max-w-2xl text-base leading-7 text-slate-200">
           Publish targeted updates, track views, and confirm meeting attendance.
         </p>
+          </div>
+        </div>
       </header>
 
-      {error && <p className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p>}
-      {notice && <p className="rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{notice}</p>}
+      {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
+      {notice && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</p>}
 
       {manager && (
         <Composer
@@ -278,23 +288,26 @@ export default function SchoolCommunicationsPageFixed({ user, onBack }) {
         />
       )}
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="font-display text-xl font-bold">
+      <section className="communications-list rounded-2xl border border-cyan-100 bg-white p-5 shadow-sm sm:p-6">
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+          <div>
+          <p className="text-xs font-bold uppercase tracking-[0.14em] text-cyan-800">Updates &amp; calendar</p>
+          <h2 className="mt-1 font-display text-xl font-bold text-[#17333d]">
             {manager ? 'Published communications' : 'My school communications'}
           </h2>
-          <label className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2">
-            <Search size={15} className="text-slate-400" />
+          </div>
+          <label className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 transition focus-within:border-cyan-600 focus-within:bg-white sm:max-w-sm">
+            <Search size={18} className="shrink-0 text-cyan-800" />
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search"
-              className="w-40 text-xs outline-none"
+              placeholder="Search announcements or meetings"
+              className="w-full bg-transparent text-sm outline-none"
             />
           </label>
         </div>
 
-        <div className="mt-5 grid gap-4 lg:grid-cols-2">
+        <div className="mt-6 grid gap-5 lg:grid-cols-2">
           {visible.map((item) => (
             <MessageCard
               key={item.id}
@@ -308,7 +321,7 @@ export default function SchoolCommunicationsPageFixed({ user, onBack }) {
               onResend={resend}
             />
           ))}
-          {!visible.length && <p className="text-sm text-slate-500">No communications found.</p>}
+          {!visible.length && <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-5 py-10 text-center text-sm text-slate-500 lg:col-span-2">No communications found.</div>}
         </div>
       </section>
 
@@ -336,14 +349,19 @@ export default function SchoolCommunicationsPageFixed({ user, onBack }) {
 
 function Composer({ form, setForm, update, file, setFile, submit, saving, roleOptions, classOptions, audienceUsers }) {
   return (
-    <form onSubmit={submit} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+    <form onSubmit={submit} className="communications-composer rounded-2xl border border-cyan-100 bg-white p-5 shadow-sm sm:p-6">
+      <div className="mb-5 flex items-start gap-3 border-b border-cyan-100 pb-5">
+        <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-cyan-50 text-cyan-800"><Megaphone size={21} /></span>
+        <div><p className="text-xs font-bold uppercase tracking-[0.14em] text-cyan-800">Create communication</p><h2 className="mt-1 font-display text-xl font-bold text-[#17333d]">Share an update or schedule a meeting</h2><p className="mt-1 text-sm text-slate-600">Choose who should receive this message and add the details below.</p></div>
+      </div>
       <div className="grid gap-4 md:grid-cols-2">
         <Field label="Title">
           <input
             required
             value={form.title}
             onChange={update('title')}
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-700 outline-none transition focus:border-cyan-500 focus:bg-white"
+            placeholder="Enter a clear title"
+            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700 outline-none transition focus:border-cyan-500 focus:bg-white"
           />
         </Field>
 
@@ -459,31 +477,32 @@ function Composer({ form, setForm, update, file, setFile, submit, saving, roleOp
           </Field>
         )}
 
-        <Field label="Upload file">
+        <Field label="Attach a file (optional)">
           <input
             type="file"
             onChange={(event) => setFile(event.target.files?.[0] || null)}
-            className="block w-full text-xs text-slate-600"
+            className="block w-full rounded-xl border border-dashed border-cyan-300 bg-cyan-50/50 p-3 text-sm text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-cyan-100 file:px-4 file:py-2 file:text-sm file:font-bold file:text-cyan-900"
           />
-          {file && <small className="mt-2 block text-slate-400">{file.name}</small>}
+          {file && <small className="mt-2 block truncate text-sm font-medium text-slate-600">{file.name}</small>}
         </Field>
       </div>
 
       <label className="mt-4 block">
-        <span className="mb-2 block text-xs font-semibold text-slate-600">Enter about of that</span>
+        <span className="mb-2 block text-sm font-bold text-slate-700">Message details</span>
         <textarea
           required
           rows="5"
           value={form.body}
           onChange={update('body')}
-          className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-700 outline-none transition focus:border-cyan-500 focus:bg-white"
+          placeholder="Write the announcement or meeting details..."
+          className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm leading-6 text-slate-700 outline-none transition focus:border-cyan-500 focus:bg-white"
         />
       </label>
 
       <button
         type="submit"
         disabled={saving}
-        className="mt-5 inline-flex items-center gap-2 rounded-xl bg-cyan-700 px-5 py-3 text-xs font-bold text-white disabled:opacity-60"
+        className="mt-5 inline-flex min-h-12 items-center gap-2 rounded-xl bg-[#147c8f] px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#106c7d] disabled:opacity-60"
       >
         {form.messageType === 'meeting' ? <Users size={15} /> : <Megaphone size={15} />}
         {saving ? 'Publishing...' : 'Add notification'}
@@ -496,15 +515,15 @@ function MessageCard({ item, manager, canClose, onOpen, onView, onPresent, onClo
   const isMeeting = item.messageType === 'meeting';
 
   return (
-    <article className="rounded-2xl border border-slate-200 p-5 shadow-sm">
+    <article className={`communications-card overflow-hidden rounded-2xl border border-cyan-100 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${isMeeting ? 'communications-meeting' : ''}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2">
-          <span className="grid h-9 w-9 place-items-center rounded-xl bg-cyan-50 text-cyan-700">
+          <span className={`grid h-12 w-12 place-items-center rounded-xl ${isMeeting ? 'bg-amber-50 text-amber-700' : 'bg-cyan-50 text-cyan-800'}`}>
             {isMeeting ? <Users size={17} /> : <Bell size={17} />}
           </span>
           <div>
-            <p className="font-bold text-slate-800">{item.title}</p>
-            <p className="text-[10px] uppercase text-slate-400">
+            <p className="text-base font-bold text-[#17333d]">{item.title}</p>
+            <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
               {item.messageType} · {item.audienceRole} · {item.audienceScope}
             </p>
           </div>
@@ -517,7 +536,7 @@ function MessageCard({ item, manager, canClose, onOpen, onView, onPresent, onClo
         )}
       </div>
 
-      <p className="mt-4 whitespace-pre-wrap text-sm leading-6 text-slate-600">{item.body}</p>
+      <p className="mt-4 whitespace-pre-wrap text-sm leading-7 text-slate-600">{item.body}</p>
 
       {manager ? (
         <>
@@ -599,7 +618,7 @@ function DetailPanel({
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/50 p-5">
-      <section className="mx-auto mt-8 max-w-4xl rounded-2xl bg-white p-6 shadow-2xl">
+      <section className="communications-detail mx-auto mt-8 max-w-4xl rounded-3xl border border-cyan-100 bg-white p-6 shadow-2xl sm:p-8">
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className="text-[10px] font-bold uppercase tracking-wide text-cyan-700">{item.messageType} detail</p>

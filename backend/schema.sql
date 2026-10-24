@@ -1,6 +1,22 @@
 CREATE DATABASE IF NOT EXISTS fkams CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE fkams;
 
+CREATE TABLE schools (
+  id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  school_name VARCHAR(180) NOT NULL,
+  school_code VARCHAR(40) NOT NULL UNIQUE,
+  registration_number VARCHAR(80) NULL UNIQUE,
+  province VARCHAR(80) NULL,
+  district VARCHAR(80) NULL,
+  sector VARCHAR(80) NULL,
+  phone VARCHAR(30) NULL,
+  email VARCHAR(190) NULL,
+  address TEXT NULL,
+  status ENUM('active','inactive') NOT NULL DEFAULT 'active',
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
 CREATE TABLE users (
   id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
   full_name VARCHAR(120) NOT NULL,
@@ -9,9 +25,11 @@ CREATE TABLE users (
   phone VARCHAR(30) NULL,
   photo_key VARCHAR(255) NULL,
   password_hash VARCHAR(255) NOT NULL,
-  role ENUM('admin','dos','teacher','student','parent','accountant','librarian','security_guard') NOT NULL,
+  role ENUM('super_admin','admin','school_director','school_admin','dos','teacher','doctor','student','parent','accountant','librarian','security_guard') NOT NULL,
+  school_id INT UNSIGNED NULL,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE SET NULL
 );
 
 CREATE TABLE security_guard_permissions (
@@ -66,21 +84,28 @@ CREATE TABLE otp_challenges (
 
 CREATE TABLE classes (
   id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
-  name VARCHAR(80) NOT NULL UNIQUE,
+  school_id INT UNSIGNED NULL,
+  name VARCHAR(80) NOT NULL,
   academic_year VARCHAR(20) NOT NULL,
-  is_active BOOLEAN NOT NULL DEFAULT TRUE
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  UNIQUE KEY school_class_name (school_id, name),
+  FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
 );
 
 CREATE TABLE subjects (
   id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  school_id INT UNSIGNED NULL,
   name VARCHAR(100) NOT NULL,
-  code VARCHAR(30) NOT NULL UNIQUE,
-  is_active BOOLEAN NOT NULL DEFAULT TRUE
+  code VARCHAR(30) NOT NULL,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  UNIQUE KEY school_subject_code (school_id, code),
+  FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
 );
 CREATE TABLE students (
   id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  school_id INT UNSIGNED NULL,
   user_id INT UNSIGNED NULL UNIQUE,
-  admission_number VARCHAR(40) NOT NULL UNIQUE,
+  admission_number VARCHAR(40) NOT NULL,
   full_name VARCHAR(120) NOT NULL,
   photo_key VARCHAR(255) NULL,
   gender ENUM('male','female','other') NOT NULL,
@@ -91,42 +116,52 @@ CREATE TABLE students (
   parent_phone VARCHAR(30) NULL,
   qr_token CHAR(36) NOT NULL UNIQUE,
   conduct_score TINYINT UNSIGNED NOT NULL DEFAULT 100,
+  attendance_score TINYINT UNSIGNED NOT NULL DEFAULT 100,
   conduct_updated_at TIMESTAMP NULL DEFAULT NULL,
   status ENUM('active','inactive','graduated') NOT NULL DEFAULT 'active',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+  UNIQUE KEY school_admission_number (school_id, admission_number),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
+  FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE SET NULL
 );
 
 CREATE TABLE student_classes (
   student_id INT UNSIGNED NOT NULL,
   class_id INT UNSIGNED NOT NULL,
+  school_id INT UNSIGNED NULL,
   enrolled_at DATE NOT NULL,
   PRIMARY KEY (student_id, class_id),
   FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE,
-  FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE
+  FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE,
+  FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
 );
 
 CREATE TABLE teacher_assignments (
   teacher_id INT UNSIGNED NOT NULL,
   class_id INT UNSIGNED NOT NULL,
   subject_id INT UNSIGNED NOT NULL,
+  school_id INT UNSIGNED NULL,
   PRIMARY KEY (teacher_id, class_id, subject_id),
   FOREIGN KEY (teacher_id) REFERENCES users(id) ON DELETE CASCADE,
   FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE,
-  FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE
+  FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE,
+  FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
 );
 
 CREATE TABLE parent_students (
   parent_id INT UNSIGNED NOT NULL,
   student_id INT UNSIGNED NOT NULL,
+  school_id INT UNSIGNED NULL,
   relationship VARCHAR(40) NOT NULL,
   PRIMARY KEY (parent_id, student_id),
   FOREIGN KEY (parent_id) REFERENCES users(id) ON DELETE CASCADE,
-  FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
+  FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE,
+  FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
 );
 
 CREATE TABLE applications (
   id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  school_id INT UNSIGNED NULL,
   applicant_name VARCHAR(120) NOT NULL,
   applicant_photo_key VARCHAR(255) NULL,
   mother_name VARCHAR(120) NULL,
@@ -151,43 +186,52 @@ CREATE TABLE applications (
   approved_at DATETIME NULL,
   reviewer_comment TEXT NULL,
   approved_student_id INT UNSIGNED NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE SET NULL
 );
 
 CREATE TABLE attendance (
   id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  school_id INT UNSIGNED NULL,
   student_id INT UNSIGNED NOT NULL,
   attendance_date DATE NOT NULL,
   status ENUM('present','absent','late','excused') NOT NULL,
   comment TEXT NULL,
   marked_by INT UNSIGNED NOT NULL,
   score_deduction TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  score_after TINYINT UNSIGNED NOT NULL DEFAULT 100,
   UNIQUE KEY student_day (student_id, attendance_date),
   FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE,
-  FOREIGN KEY (marked_by) REFERENCES users(id)
+  FOREIGN KEY (marked_by) REFERENCES users(id),
+  FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
 );
 
 CREATE TABLE fees (
   id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  school_id INT UNSIGNED NULL,
   student_id INT UNSIGNED NOT NULL,
   amount DECIMAL(12,2) NOT NULL,
   reference VARCHAR(80) NOT NULL UNIQUE,
   paid_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
+  FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE,
+  FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
 );
 
 CREATE TABLE notices (
   id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  school_id INT UNSIGNED NULL,
   title VARCHAR(180) NOT NULL,
   body TEXT NOT NULL,
   audience ENUM('all','teachers','parents','students') NOT NULL DEFAULT 'all',
   published_by INT UNSIGNED NOT NULL,
   published_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  FOREIGN KEY (published_by) REFERENCES users(id)
+  FOREIGN KEY (published_by) REFERENCES users(id),
+  FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
 );
 
 CREATE TABLE tests (
   id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  school_id INT UNSIGNED NULL,
   title VARCHAR(180) NOT NULL,
   class_id INT UNSIGNED NOT NULL,
   subject_id INT UNSIGNED NOT NULL,
@@ -198,7 +242,8 @@ CREATE TABLE tests (
   is_published BOOLEAN NOT NULL DEFAULT FALSE,
   FOREIGN KEY (class_id) REFERENCES classes(id),
   FOREIGN KEY (subject_id) REFERENCES subjects(id),
-  FOREIGN KEY (teacher_id) REFERENCES users(id)
+  FOREIGN KEY (teacher_id) REFERENCES users(id),
+  FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
 );
 
 CREATE TABLE test_questions (
@@ -210,6 +255,7 @@ CREATE TABLE test_questions (
   options_json JSON NULL,
   answer_json JSON NOT NULL,
   points DECIMAL(6,2) NOT NULL DEFAULT 1,
+  image_url TEXT NULL,
   UNIQUE KEY test_order (test_id, question_order),
   FOREIGN KEY (test_id) REFERENCES tests(id) ON DELETE CASCADE
 );
@@ -234,11 +280,11 @@ CREATE TABLE grades (
   assessment_name VARCHAR(120) NOT NULL,
   score DECIMAL(7,2) NOT NULL,
   max_score DECIMAL(7,2) NOT NULL,
-  recorded_by INT UNSIGNED NOT NULL,
+  recorded_by INT UNSIGNED NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE,
   FOREIGN KEY (subject_id) REFERENCES subjects(id),
-  FOREIGN KEY (recorded_by) REFERENCES users(id)
+  FOREIGN KEY (recorded_by) REFERENCES users(id) ON DELETE SET NULL
 );
 
 CREATE TABLE timetable_entries (
@@ -253,6 +299,20 @@ CREATE TABLE timetable_entries (
   FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE,
   FOREIGN KEY (subject_id) REFERENCES subjects(id),
   FOREIGN KEY (teacher_id) REFERENCES users(id)
+);
+
+CREATE TABLE school_timetables (
+  id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  school_id INT UNSIGNED NOT NULL,
+  title VARCHAR(120) NOT NULL,
+  level VARCHAR(80) NOT NULL DEFAULT 'General',
+  columns_json JSON NOT NULL,
+  rows_json JSON NOT NULL,
+  created_by INT UNSIGNED NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE,
+  FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
 );
 
 CREATE TABLE teacher_profiles (
@@ -413,6 +473,8 @@ CREATE TABLE library_books (
   available_quantity INT UNSIGNED NOT NULL DEFAULT 1,
   shelf VARCHAR(50) NULL,
   created_by INT UNSIGNED NOT NULL,
+  digital_file_key VARCHAR(255) NULL,
+  digital_file_name VARCHAR(255) NULL,
   FOREIGN KEY (created_by) REFERENCES users(id)
 );
 
@@ -474,6 +536,45 @@ CREATE TABLE notifications (
   read_at TIMESTAMP NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (recipient_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE chat_conversations (
+  id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  user_one_id INT UNSIGNED NOT NULL,
+  user_two_id INT UNSIGNED NOT NULL,
+  created_by INT UNSIGNED NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY chat_direct_pair (user_one_id, user_two_id),
+  CHECK (user_one_id < user_two_id),
+  FOREIGN KEY (user_one_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (user_two_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE chat_conversation_members (
+  conversation_id BIGINT UNSIGNED NOT NULL,
+  user_id INT UNSIGNED NOT NULL,
+  last_read_at TIMESTAMP NULL,
+  PRIMARY KEY (conversation_id, user_id),
+  FOREIGN KEY (conversation_id) REFERENCES chat_conversations(id) ON DELETE CASCADE,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE chat_messages (
+  id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  conversation_id BIGINT UNSIGNED NOT NULL,
+  sender_id INT UNSIGNED NOT NULL,
+  body TEXT NULL,
+  attachment_path VARCHAR(255) NULL,
+  attachment_name VARCHAR(255) NULL,
+  attachment_mime_type VARCHAR(120) NULL,
+  reply_to_message_id BIGINT UNSIGNED NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX chat_messages_conversation_created (conversation_id, created_at),
+  FOREIGN KEY (conversation_id) REFERENCES chat_conversations(id) ON DELETE CASCADE,
+  FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (reply_to_message_id) REFERENCES chat_messages(id) ON DELETE SET NULL
 );
 
 CREATE TABLE homework (

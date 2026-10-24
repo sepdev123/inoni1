@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, BarChart3, CheckCircle2, CircleX, Clock3, FileText, Save, ShieldCheck, UploadCloud } from 'lucide-react';
 import api from '../lib/api';
+import { PermissionSlip } from './PermissionSlip';
 
 const roleLabelMap = {
   teacher: 'Teacher',
@@ -8,6 +9,7 @@ const roleLabelMap = {
   parent: 'Parent',
   librarian: 'Librarian',
   accountant: 'Accountant',
+  doctor: 'Doctor / health worker',
   admin: 'Admin',
   dos: 'DOS',
 };
@@ -20,9 +22,12 @@ export default function PermissionPage({ user, t, onBack }) {
   const [message, setMessage] = useState('');
   const [file, setFile] = useState(null);
   const [children, setChildren] = useState([]);
+  const [students, setStudents] = useState([]);
   const [decisionRequest, setDecisionRequest] = useState(null);
   const [decisionForm, setDecisionForm] = useState({ status: 'approved', permissionStart: '', permissionEnd: '', decisionNote: '' });
   const [decisionSaving, setDecisionSaving] = useState(false);
+  const [selectedSlip, setSelectedSlip] = useState(null);
+  const knownStatuses = useRef(new Map());
   const [selectedDepartment, setSelectedDepartment] = useState('all');
   const [form, setForm] = useState({
     title: '',
@@ -40,11 +45,17 @@ export default function PermissionPage({ user, t, onBack }) {
     const load = async () => {
       try {
         const { data } = await api.get('/permission-requests');
-        if (active) setRequests(data.requests || []);
+        if (active) {
+          setRequests(data.requests || []);
+          knownStatuses.current = new Map((data.requests || []).map((request) => [String(request.id), request.status]));
+        }
 
         if (user?.role === 'parent') {
           const { data: summary } = await api.get('/parent/summary');
           if (active) setChildren(summary.children || []);
+        } else if (user?.role === 'doctor') {
+          const { data: studentData } = await api.get('/students');
+          if (active) setStudents(studentData.students || []);
         }
       } catch (requestError) {
         if (active) setError(requestError.response?.data?.error || 'Unable to load permission requests.');
@@ -56,6 +67,35 @@ export default function PermissionPage({ user, t, onBack }) {
     load();
     return () => { active = false; };
   }, [user]);
+
+  useEffect(() => {
+    if (!['parent', 'doctor', 'student'].includes(user?.role)) return undefined;
+    let active = true;
+    const refreshApprovals = async () => {
+      const { data } = await api.get('/permission-requests');
+      if (!active) return;
+      const nextRequests = data.requests || [];
+      const newlyApproved = nextRequests.find((request) => request.status === 'approved'
+        && request.qrToken && request.studentId
+        && knownStatuses.current.get(String(request.id)) === 'pending');
+      knownStatuses.current = new Map(nextRequests.map((request) => [String(request.id), request.status]));
+      setRequests(nextRequests);
+      if (newlyApproved) setSelectedSlip(newlyApproved);
+    };
+    const reportRefreshError = (refreshError) => {
+      if (active) setError(refreshError.response?.data?.error || 'Unable to check for permission updates.');
+    };
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') refreshApprovals().catch(reportRefreshError);
+    }, 15000);
+    const onFocus = () => refreshApprovals().catch(reportRefreshError);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [user?.role]);
 
   const submitRequest = async (event) => {
     event.preventDefault();
@@ -70,7 +110,7 @@ export default function PermissionPage({ user, t, onBack }) {
       payload.append('description', form.description);
       if (form.permissionStart) payload.append('permissionStart', form.permissionStart);
       if (form.permissionEnd) payload.append('permissionEnd', form.permissionEnd);
-      if (user?.role === 'parent' && form.studentId) payload.append('studentId', String(form.studentId));
+      if (['parent', 'doctor'].includes(user?.role) && form.studentId) payload.append('studentId', String(form.studentId));
       if (file) payload.append('attachment', file);
 
       const { data } = await api.post('/permission-requests', payload, { headers: { 'Content-Type': 'multipart/form-data' } });
@@ -113,6 +153,10 @@ export default function PermissionPage({ user, t, onBack }) {
       const { data: refreshed } = await api.get('/permission-requests');
       setRequests(refreshed.requests || []);
       setDecisionRequest(null);
+      if (decisionForm.status === 'approved') {
+        const approvedRequest = refreshed.requests?.find((request) => String(request.id) === String(decisionRequest.id));
+        if (approvedRequest?.qrToken) setSelectedSlip(approvedRequest);
+      }
     } catch (requestError) {
       setError(requestError.response?.data?.error || 'Unable to process this decision.');
     } finally {
@@ -120,11 +164,11 @@ export default function PermissionPage({ user, t, onBack }) {
     }
   };
 
-  const departmentNames = ['teacher', 'dos', 'accountant', 'librarian', 'student', 'parent'];
+  const departmentNames = ['teacher', 'doctor', 'dos', 'accountant', 'librarian', 'student', 'parent'];
   const departmentCounts = departmentNames.map((role) => ({ role, total: requests.filter((request) => request.requesterRole === role).length, approved: requests.filter((request) => request.requesterRole === role && request.status === 'approved').length, denied: requests.filter((request) => request.requesterRole === role && request.status === 'denied').length }));
 
   return (
-    <div className="space-y-6 p-5 sm:p-8">
+    <div className="permission-page space-y-6 p-5 sm:p-8">
       <button onClick={onBack} className="flex items-center gap-2 text-xs font-bold text-cyan-700"><ArrowLeft size={16} />{t?.overview || 'Overview'}</button>
 
       <section className="rounded-3xl bg-[#17333d] p-6 text-white shadow-xl sm:p-8">
@@ -132,7 +176,7 @@ export default function PermissionPage({ user, t, onBack }) {
           <div>
             <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-teal-200">Permission</p>
             <h1 className="mt-3 font-display text-2xl font-bold sm:text-3xl">Permission request centre</h1>
-            <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-300">Submit a permission request, attach a letter if required, and let the admin approve, deny, and set the start and end dates.</p>
+            <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-300">{user?.role === 'doctor' ? 'Request medical permission for a student who is ill. Admin or DOS will review the request.' : 'Submit a permission request, attach a letter if required, and let the admin approve, deny, and set the start and end dates.'}</p>
           </div>
           <ShieldCheck className="hidden text-teal-300 sm:block" size={28} />
         </div>
@@ -143,9 +187,9 @@ export default function PermissionPage({ user, t, onBack }) {
 
       {isAdmin && <section className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
-          {departmentCounts.map((item) => <button type="button" key={item.role} onClick={() => setSelectedDepartment(item.role)} className={`rounded-2xl border p-4 text-left shadow-sm transition hover:-translate-y-0.5 ${selectedDepartment === item.role ? 'border-cyan-500 bg-cyan-50' : 'border-slate-200 bg-white'}`}><p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">{roleLabelMap[item.role]}</p><p className="mt-2 text-2xl font-black text-slate-800">{item.total}</p><p className="mt-1 text-[11px] text-emerald-700">{item.approved} allowed · {item.denied} denied</p></button>)}
+          {departmentCounts.map((item, index) => <button type="button" key={item.role} onClick={() => setSelectedDepartment(item.role)} aria-pressed={selectedDepartment === item.role} className={`permission-metric-card permission-metric-card--${['blue', 'orange', 'purple'][index % 3]} ${selectedDepartment === item.role ? 'permission-metric-card--selected' : ''}`}><p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{roleLabelMap[item.role]}</p><p className="mt-2 text-2xl font-black text-slate-800">{item.total}</p><p className="mt-1 text-[11px] text-emerald-700">{item.approved} allowed · {item.denied} denied</p></button>)}
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="permission-panel permission-panel--purple rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <div className="flex items-center justify-between gap-3"><div className="flex items-center gap-2"><BarChart3 className="text-cyan-700" size={18} /><h2 className="font-display text-base font-bold text-slate-800">Permission requests by department</h2></div><button type="button" onClick={() => setSelectedDepartment('all')} className="text-xs font-bold text-cyan-700">Show all</button></div>
           <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {departmentCounts.map((item) => <button type="button" key={item.role} onClick={() => setSelectedDepartment(item.role)} className={`text-left ${selectedDepartment !== 'all' && selectedDepartment !== item.role ? 'opacity-40' : ''}`}><div className="mb-1 flex justify-between text-xs font-bold text-slate-600"><span>{roleLabelMap[item.role]}</span><span>{item.total}</span></div><div className="h-3 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-cyan-600 transition-all" style={{ width: `${requests.length ? Math.max(6, (item.total / requests.length) * 100) : 0}%` }} /></div></button>)}
@@ -154,25 +198,25 @@ export default function PermissionPage({ user, t, onBack }) {
       </section>}
 
       {!isAdmin && (
-        <form onSubmit={submitRequest} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+        <form onSubmit={submitRequest} className="permission-panel permission-panel--blue rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
           <div className="mb-5 flex items-center gap-2">
             <FileText className="text-cyan-700" size={18} />
-            <h2 className="font-display text-xl font-bold text-slate-800">New permission request</h2>
+            <h2 className="font-display text-xl font-bold text-slate-800">{user?.role === 'doctor' ? 'Medical permission for a student' : 'New permission request'}</h2>
           </div>
 
           <div className="grid gap-4 md:grid-cols-2">
             <label className="space-y-2 md:col-span-2">
               <span className="text-xs font-bold uppercase tracking-wide text-slate-500">Title</span>
-              <input value={form.title} onChange={(event) => setForm((current) => ({ ...current, title: event.target.value }))} required placeholder="Example: Medical leave request" className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm outline-none focus:border-cyan-600" />
+              <input value={form.title} onChange={(event) => setForm((current) => ({ ...current, title: event.target.value }))} required placeholder={user?.role === 'doctor' ? 'Medical permission request' : 'Example: Medical leave request'} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm outline-none focus:border-cyan-600" />
             </label>
 
-            {user?.role === 'parent' && (
+            {['parent', 'doctor'].includes(user?.role) && (
               <label className="space-y-2 md:col-span-2">
-                <span className="text-xs font-bold uppercase tracking-wide text-slate-500">Child</span>
-                <select value={form.studentId} onChange={(event) => setForm((current) => ({ ...current, studentId: event.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm outline-none focus:border-cyan-600">
-                  <option value="">Choose child</option>
-                  {children.map((child) => (
-                    <option key={child.id} value={child.id}>{child.fullName}</option>
+                <span className="text-xs font-bold uppercase tracking-wide text-slate-500">{user.role === 'parent' ? 'Child' : 'Student'}</span>
+                <select required value={form.studentId} onChange={(event) => setForm((current) => ({ ...current, studentId: event.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm outline-none focus:border-cyan-600">
+                  <option value="">Choose {user.role === 'parent' ? 'child' : 'student'}</option>
+                  {(user.role === 'parent' ? children : students).map((student) => (
+                    <option key={student.id} value={student.id}>{student.fullName}{student.className ? ` · ${student.className}` : ''}</option>
                   ))}
                 </select>
               </label>
@@ -190,7 +234,7 @@ export default function PermissionPage({ user, t, onBack }) {
 
             <label className="space-y-2 md:col-span-2">
               <span className="text-xs font-bold uppercase tracking-wide text-slate-500">Reason</span>
-              <input value={form.reason} onChange={(event) => setForm((current) => ({ ...current, reason: event.target.value }))} required placeholder="Brief reason for this permission" className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm outline-none focus:border-cyan-600" />
+              <input value={form.reason} onChange={(event) => setForm((current) => ({ ...current, reason: event.target.value }))} required placeholder={user?.role === 'doctor' ? 'Briefly explain the student’s illness or health concern' : 'Brief reason for this permission'} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm outline-none focus:border-cyan-600" />
             </label>
 
             <label className="space-y-2 md:col-span-2">
@@ -216,7 +260,7 @@ export default function PermissionPage({ user, t, onBack }) {
         </form>
       )}
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+      <section className="permission-panel permission-panel--orange permission-requests-panel rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
         <div className="mb-5 flex items-center gap-2">
           <Clock3 className="text-cyan-700" size={18} />
           <h2 className="font-display text-xl font-bold text-slate-800">{isAdmin ? 'Permission requests queue' : 'My permission requests'}</h2>
@@ -234,24 +278,25 @@ export default function PermissionPage({ user, t, onBack }) {
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-8 text-center text-sm text-slate-500">No permission requests yet.</div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[920px] border-collapse text-left text-xs">
+            <table className="permission-requests-table w-full min-w-[920px] border-collapse text-left">
               <thead><tr className="border-b border-slate-200 text-[10px] uppercase tracking-wide text-slate-400"><th className="px-3 py-3">Requester</th><th className="px-3 py-3">Title / reason</th><th className="px-3 py-3">Start</th><th className="px-3 py-3">End</th><th className="px-3 py-3">Status</th><th className="px-3 py-3">Action</th></tr></thead>
               <tbody>
-            {requests.map((request) => (
-              <tr id={`permission-${request.requesterRole}`} key={request.id} className="border-b border-slate-100 align-top last:border-0">
-                <td className="px-3 py-4"><p className="font-bold text-slate-800">{request.requesterName || 'System user'}</p><p className="mt-1 text-[10px] text-slate-500">{roleLabelMap[request.requesterRole] || request.requesterRole}</p>{request.studentName && <p className="mt-1 text-[10px] text-slate-500">Student: {request.studentName}</p>}</td>
-                <td className="max-w-xs px-3 py-4"><p className="font-bold text-slate-800">{request.title}</p><p className="mt-1 text-slate-600">{request.reason}</p>{request.description && <p className="mt-1 whitespace-pre-wrap text-slate-400">{request.description}</p>}</td>
-                <td className="px-3 py-4 text-slate-600">{request.permissionStart ? String(request.permissionStart).slice(0, 10) : '-'}</td>
-                <td className="px-3 py-4 text-slate-600">{request.permissionEnd ? String(request.permissionEnd).slice(0, 10) : '-'}</td>
-                <td className="px-3 py-4"><span className={`rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${request.status === 'approved' ? 'bg-emerald-100 text-emerald-700' : request.status === 'denied' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700'}`}>{request.status}</span>{request.decisionNote && <p className="mt-2 max-w-[180px] text-[10px] text-slate-500">{request.decisionNote}</p>}</td>
-                <td className="px-3 py-4">{isAdmin ? <div className="flex gap-2">{request.status === 'pending' && <><button onClick={() => openDecision(request, 'approved')} className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-2 text-[10px] font-bold text-white"><CheckCircle2 size={13} />Allow</button><button onClick={() => openDecision(request, 'denied')} className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-2 text-[10px] font-bold text-white"><CircleX size={13} />Deny</button></>}{request.status !== 'pending' && <button onClick={() => openDecision(request, request.status)} className="rounded-lg bg-slate-200 px-2.5 py-2 text-[10px] font-bold text-slate-700">Edit</button>}</div> : request.attachmentPath ? <a href={request.attachmentPath} target="_blank" rel="noreferrer" className="font-bold text-cyan-700">View letter</a> : '-'}</td>
-              </tr>
-            ))}
+                {requests.map((request) => (
+                  <tr id={`permission-${request.requesterRole}`} key={request.id} className="border-b border-slate-100 align-top last:border-0">
+                    <td className="px-3 py-4"><p className="font-bold text-slate-800">{request.requesterName || 'System user'}</p><p className="mt-1 text-[10px] text-slate-500">{roleLabelMap[request.requesterRole] || request.requesterRole}</p>{request.studentName && <p className="mt-1 text-[10px] text-slate-500">Student: {request.studentName}</p>}</td>
+                    <td className="max-w-xs px-3 py-4"><p className="font-bold text-slate-800">{request.title}</p><p className="mt-1 text-slate-600">{request.reason}</p>{request.description && <p className="mt-1 whitespace-pre-wrap text-slate-400">{request.description}</p>}</td>
+                    <td className="px-3 py-4 text-slate-600">{request.permissionStart ? String(request.permissionStart).slice(0, 10) : '-'}</td>
+                    <td className="px-3 py-4 text-slate-600">{request.permissionEnd ? String(request.permissionEnd).slice(0, 10) : '-'}</td>
+                    <td className="px-3 py-4"><span className={`rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${request.status === 'approved' ? 'bg-emerald-100 text-emerald-700' : request.status === 'denied' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700'}`}>{request.status}</span>{request.decisionNote && <p className="mt-2 max-w-[180px] text-[10px] text-slate-500">{request.decisionNote}</p>}</td>
+                    <td className="px-3 py-4"><div className="flex flex-wrap gap-2">{isAdmin && <>{request.status === 'pending' && <><button type="button" onClick={() => openDecision(request, 'approved')} className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-2 text-[10px] font-bold text-white"><CheckCircle2 size={13} />Allow</button><button type="button" onClick={() => openDecision(request, 'denied')} className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-2 text-[10px] font-bold text-white"><CircleX size={13} />Deny</button></>}{request.status !== 'pending' && <button type="button" onClick={() => openDecision(request, request.status)} className="rounded-lg bg-slate-200 px-2.5 py-2 text-[10px] font-bold text-slate-700">Edit</button>}</>}{request.qrToken && request.studentId && <button type="button" onClick={() => setSelectedSlip(request)} className="inline-flex items-center gap-1 rounded-lg bg-teal-700 px-2.5 py-2 text-[10px] font-bold text-white"><FileText size={13} />Permission slip</button>}{!isAdmin && request.attachmentPath && <a href={request.attachmentPath} target="_blank" rel="noreferrer" className="rounded-lg px-2.5 py-2 text-[10px] font-bold text-cyan-700">View letter</a>}{!isAdmin && !request.qrToken && !request.attachmentPath && <span className="text-xs text-slate-400">—</span>}</div></td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
         )}
       </section>
+      {selectedSlip && <PermissionSlip permission={selectedSlip} onClose={() => setSelectedSlip(null)} />}
     </div>
   );
 }

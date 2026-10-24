@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, CheckCircle2, Clock3, DoorOpen, ImagePlus, Mail, Phone, Search, ShieldCheck, UploadCloud, UserPlus, XCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock3, DoorOpen, ImagePlus, Mail, Phone, Search, ShieldCheck, UploadCloud, UserPlus, Users, XCircle } from 'lucide-react';
 import api from '../lib/api';
 
 const storageKey = 'fkams_security_requests_v1';
@@ -308,7 +308,7 @@ export default function SecurityGuardPage({ user, onBack, language = 'en' }) {
   };
 
   const renderForm = () => (activeTab === 'guest' ? (
-    <form onSubmit={handleGuestSubmit} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+    <form onSubmit={handleGuestSubmit} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
       <h3 className="mb-4 font-display text-xl font-bold text-slate-800">Guest visit request</h3>
       <div className="grid gap-4 md:grid-cols-2">
         <Field label="Full name"><input value={guestForm.fullName} onChange={(event) => setGuestForm((current) => ({ ...current, fullName: event.target.value }))} className="security-input" /></Field>
@@ -319,10 +319,10 @@ export default function SecurityGuardPage({ user, onBack, language = 'en' }) {
         <Field label="Photo"><input type="file" accept="image/*" capture="environment" onChange={(event) => handleFileToBase64(event.target.files?.[0], (photo) => setGuestForm((current) => ({ ...current, photo })))} className="security-input file:mr-3 file:rounded-full file:border-0 file:bg-cyan-600 file:px-3 file:py-2 file:text-xs file:font-bold file:text-white" /><small className="mt-1 block text-slate-400">Camera access is enabled for the photo capture step.</small></Field>
         <div className="md:col-span-2"><Field label="More description"><textarea value={guestForm.description} onChange={(event) => setGuestForm((current) => ({ ...current, description: event.target.value }))} rows="6" className="security-input security-textarea" /></Field></div>
       </div>
-      <button type="submit" className="mt-5 inline-flex items-center gap-2 rounded-xl bg-cyan-700 px-5 py-3 text-xs font-bold text-white"><ShieldCheck size={15} />Request permission</button>
+      <button type="submit" className="mt-5 inline-flex items-center gap-2 rounded-xl bg-cyan-700 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-cyan-800"><ShieldCheck size={17} />Request permission</button>
     </form>
   ) : (
-    <form onSubmit={handleParentSubmit} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+    <form onSubmit={handleParentSubmit} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
       <h3 className="mb-4 font-display text-xl font-bold text-slate-800">Parent visit request</h3>
       <div className="grid gap-4 md:grid-cols-2">
         <Field label="Parent full name"><input value={parentForm.fullName} onChange={(event) => setParentForm((current) => ({ ...current, fullName: event.target.value }))} className="security-input" /></Field>
@@ -334,43 +334,49 @@ export default function SecurityGuardPage({ user, onBack, language = 'en' }) {
         <Field label="Photo"><input type="file" accept="image/*" capture="environment" onChange={(event) => handleFileToBase64(event.target.files?.[0], (photo) => setParentForm((current) => ({ ...current, photo })))} className="security-input file:mr-3 file:rounded-full file:border-0 file:bg-cyan-600 file:px-3 file:py-2 file:text-xs file:font-bold file:text-white" /><small className="mt-1 block text-slate-400">Camera access is enabled for the photo capture step.</small></Field>
         <div className="md:col-span-2"><Field label="More description"><textarea value={parentForm.description} onChange={(event) => setParentForm((current) => ({ ...current, description: event.target.value }))} rows="6" className="security-input security-textarea" /></Field></div>
       </div>
-      <button type="submit" className="mt-5 inline-flex items-center gap-2 rounded-xl bg-cyan-700 px-5 py-3 text-xs font-bold text-white"><ShieldCheck size={15} />Request permission</button>
+      <button type="submit" className="mt-5 inline-flex items-center gap-2 rounded-xl bg-cyan-700 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-cyan-800"><ShieldCheck size={17} />Request permission</button>
     </form>
   ));
 
   return (
-    <div className="space-y-6 p-5 sm:p-8">
-      <button onClick={onBack} className="flex items-center gap-2 text-xs font-bold text-cyan-700"><AlertCircle size={15} />Overview</button>
+    <div className="space-y-6 p-4 sm:p-8">
+      <button onClick={onBack} className="flex items-center gap-2 text-sm font-bold text-cyan-700 transition hover:text-cyan-900"><AlertCircle size={17} />Overview</button>
 
-      <header className="rounded-3xl bg-[#17333d] p-6 text-white shadow-xl sm:p-8">
-        <div className="flex items-start justify-between gap-5">
+      <header className="relative overflow-hidden rounded-3xl bg-[#17333d] p-6 text-white shadow-xl sm:p-8">
+        <div className="absolute -right-12 -top-16 h-56 w-56 rounded-full bg-cyan-400/10 blur-3xl" />
+        <div className="relative flex flex-col items-center gap-5 text-center sm:flex-row sm:items-center sm:justify-between sm:text-left">
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-teal-200">Security guard</p>
-            <h1 className="mt-3 font-display text-2xl font-bold sm:text-3xl">Visitor management dashboard</h1>
-            <p className="mt-3 max-w-2xl text-sm text-slate-300">Track visit requests, review new arrivals, approve or reject entries, and mark exit times for guests and parents.</p>
+            <p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-200">Security guard</p>
+            <h1 className="mt-3 font-display text-3xl font-bold sm:text-4xl">Visitor management dashboard</h1>
+            <p className="mt-3 max-w-2xl text-base leading-7 text-slate-300">Track visit requests, review new arrivals, approve or reject entries, and mark exit times for guests and parents.</p>
           </div>
-          <ShieldCheck size={30} className="hidden text-teal-300 sm:block" />
+          <div className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl border border-white/10 bg-white/10 text-teal-200 shadow-inner">
+            <ShieldCheck size={34} />
+          </div>
         </div>
       </header>
 
-      {error && <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</div>}
-      {notice && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{notice}</div>}
+      {error && <div role="alert" className="flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"><XCircle size={19} className="mt-0.5 shrink-0" />{error}</div>}
+      {notice && <div role="status" className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700"><CheckCircle2 size={19} className="mt-0.5 shrink-0" />{notice}</div>}
 
-      <section className="grid gap-4 md:grid-cols-4">
-        <SummaryCard label="Total" value={stats.total} tone="cyan" />
-        <SummaryCard label="Pending" value={stats.pending} tone="amber" />
-        <SummaryCard label="Approved" value={stats.approved} tone="emerald" />
-        <SummaryCard label="Rejected" value={stats.rejected} tone="rose" />
+      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <SummaryCard label="Total requests" value={stats.total} tone="cyan" icon={Users} />
+        <SummaryCard label="Pending review" value={stats.pending} tone="amber" icon={Clock3} />
+        <SummaryCard label="Approved" value={stats.approved} tone="emerald" icon={CheckCircle2} />
+        <SummaryCard label="Rejected" value={stats.rejected} tone="rose" icon={XCircle} />
       </section>
 
       {['admin', 'dos', 'doc'].includes(user?.role) && (
-        <form onSubmit={handleGrantRole} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="mb-4 flex items-center gap-2">
-            <UserPlus className="text-cyan-700" size={18} />
-            <h2 className="font-display text-xl font-bold text-slate-800">Add security guard role</h2>
+        <form onSubmit={handleGrantRole} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+          <div className="mb-5 flex items-start gap-3">
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-cyan-50 text-cyan-700"><UserPlus size={21} /></span>
+            <div>
+              <h2 className="font-display text-xl font-bold text-slate-800">Add security guard role</h2>
+              <p className="mt-1 text-sm text-slate-500">Set the guard’s review permission period.</p>
+            </div>
           </div>
-          <div className="mb-4 flex items-center gap-3 rounded-xl border border-cyan-100 bg-cyan-50 px-3 py-2 text-xs font-bold text-cyan-800">
-            <span className="inline-flex h-2.5 w-2.5 rounded-full bg-cyan-600" />
+          <div className="mb-4 flex items-center gap-3 rounded-xl border border-cyan-100 bg-cyan-50 px-4 py-3 text-sm font-bold text-cyan-800">
+            <span className={`inline-flex h-2.5 w-2.5 rounded-full ${guardReviewEnabled ? 'bg-emerald-500' : 'bg-amber-500'}`} />
             {guardReviewEnabled ? 'Security guard review is enabled.' : 'Security guard review is currently disabled.'}
           </div>
           <div className="grid gap-4 md:grid-cols-2">
@@ -381,90 +387,117 @@ export default function SecurityGuardPage({ user, onBack, language = 'en' }) {
               <textarea value={guardAssignment.description} onChange={(event) => setGuardAssignment((current) => ({ ...current, description: event.target.value }))} rows="4" className="security-input security-textarea" placeholder="Describe the access or security reason" />
             </Field>
           </div>
-          <button type="submit" className="mt-4 inline-flex items-center gap-2 rounded-xl bg-slate-800 px-5 py-3 text-xs font-bold text-white"><ShieldCheck size={15} />Confirm</button>
+          <button type="submit" className="mt-4 inline-flex items-center gap-2 rounded-xl bg-cyan-700 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-cyan-800"><ShieldCheck size={17} />Confirm permission</button>
         </form>
       )}
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap gap-2 rounded-xl bg-slate-100 p-1">
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+        <div className="mb-5 flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+          <div className="flex flex-wrap gap-2 rounded-xl bg-slate-100 p-1.5">
             {['all', 'guest', 'parent'].map((tab) => (
-              <button key={tab} type="button" onClick={() => { setRequestView(tab); if (tab !== 'all') setActiveTab(tab); }} className={`rounded-lg px-4 py-2 text-xs font-bold uppercase tracking-wide ${requestView === tab ? 'bg-cyan-700 text-white' : 'text-slate-600'}`}>
+              <button key={tab} type="button" onClick={() => { setRequestView(tab); if (tab !== 'all') setActiveTab(tab); }} className={`rounded-lg px-4 py-2.5 text-sm font-bold uppercase tracking-wide transition ${requestView === tab ? 'bg-cyan-700 text-white shadow-sm' : 'text-slate-600 hover:bg-white hover:text-cyan-800'}`}>
                 {tab === 'all' ? 'All requests' : tab === 'guest' ? 'Guest visit' : 'Parent visit'}
               </button>
             ))}
           </div>
-          <label className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-xs">
-            <Search size={15} className="text-slate-400" />
-            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search visitor" className="w-32 bg-transparent outline-none" />
+          <label className="flex w-full items-center gap-3 rounded-xl border border-slate-200 px-4 py-3 text-sm transition focus-within:border-cyan-500 focus-within:ring-4 focus-within:ring-cyan-600/10 xl:w-80">
+            <Search size={18} className="shrink-0 text-slate-400" />
+            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search visitor" className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-slate-400" />
           </label>
         </div>
 
         {renderForm()}
       </section>
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="font-display text-xl font-bold text-slate-800">Request list</h2>
-          <span className="rounded-full bg-slate-100 px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-slate-600">{filtered.length} shown</span>
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+        <div className="mb-5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className="grid h-10 w-10 place-items-center rounded-xl bg-cyan-50 text-cyan-700"><DoorOpen size={20} /></span>
+            <div><h2 className="font-display text-xl font-bold text-slate-800">Request list</h2><p className="mt-0.5 text-sm text-slate-500">Review visitor access and arrival details.</p></div>
+          </div>
+          <span className="rounded-full bg-cyan-50 px-3 py-1.5 text-xs font-bold uppercase tracking-wide text-cyan-800">{filtered.length} shown</span>
         </div>
 
         <div className="space-y-3">
           {filtered.map((item) => (
-            <article key={item.id} className="rounded-2xl border border-slate-200 p-4">
+            <article key={item.id} className="rounded-2xl border border-slate-200 bg-gradient-to-br from-white to-slate-50/80 p-4 shadow-sm transition hover:border-cyan-200 hover:shadow-md sm:p-5">
               <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
                 <div className="flex items-start gap-3">
-                  {item.photo ? <img src={item.photo} alt={item.fullName} className="h-14 w-14 rounded-full object-cover" /> : <div className="grid h-14 w-14 place-items-center rounded-full bg-slate-100 text-slate-500"><ImagePlus size={18} /></div>}
+                  {item.photo ? <img src={item.photo} alt={item.fullName} className="h-14 w-14 rounded-2xl border-2 border-white object-cover shadow-sm" /> : <div className="grid h-14 w-14 place-items-center rounded-2xl bg-cyan-50 text-cyan-700"><ImagePlus size={20} /></div>}
                   <div>
                     <div className="flex items-center gap-2">
-                      <h3 className="font-bold text-slate-800">{item.fullName}</h3>
+                      <h3 className="text-base font-bold text-slate-800">{item.fullName}</h3>
                       <StatusBadge status={item.status} />
                     </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
-                      <span className="inline-flex items-center gap-1"><Mail size={12} />{item.email}</span>
-                      <span className="inline-flex items-center gap-1"><Phone size={12} />{item.phone}</span>
-                      {item.studentName && <span className="inline-flex items-center gap-1"><UserPlus size={12} />{item.studentName}</span>}
+                    <div className="mt-2 flex flex-wrap items-center gap-3 text-sm text-slate-500">
+                      <span className="inline-flex items-center gap-1.5"><Mail size={14} />{item.email}</span>
+                      <span className="inline-flex items-center gap-1.5"><Phone size={14} />{item.phone}</span>
+                      {item.studentName && <span className="inline-flex items-center gap-1.5"><UserPlus size={14} />{item.studentName}</span>}
                     </div>
-                    <p className="mt-2 text-xs text-slate-600">{item.purpose || 'Visit'} · {new Date(item.arrivalTime).toLocaleString()} · {item.description || 'No extra description.'}</p>
+                    <p className="mt-2 text-sm leading-6 text-slate-600">{item.purpose || 'Visit'} · {new Date(item.arrivalTime).toLocaleString()} · {item.description || 'No extra description.'}</p>
                   </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
                   {canDecide && item.status === 'pending' && (
                     <>
-                      <button type="button" onClick={() => updateDecision(item.id, 'approved', 'Approved by the review team.')} className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-2 text-[11px] font-bold text-white"><CheckCircle2 size={12} />Approve</button>
-                      <button type="button" onClick={() => updateDecision(item.id, 'rejected', 'Rejected by the review team.')} className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-2 text-[11px] font-bold text-white"><XCircle size={12} />Reject</button>
+                      <button type="button" onClick={() => updateDecision(item.id, 'approved', 'Approved by the review team.')} className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-700"><CheckCircle2 size={16} />Approve</button>
+                      <button type="button" onClick={() => updateDecision(item.id, 'rejected', 'Rejected by the review team.')} className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-rose-700"><XCircle size={16} />Reject</button>
                     </>
                   )}
                   {item.status === 'approved' && (
-                    <button type="button" onClick={() => updateDecision(item.id, 'out', 'Guest exited the school grounds.')} className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-3 py-2 text-[11px] font-bold text-white"><DoorOpen size={12} />Out gate</button>
+                    <button type="button" onClick={() => updateDecision(item.id, 'out', 'Guest exited the school grounds.')} className="inline-flex items-center gap-2 rounded-xl bg-[#17333d] px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-[#214957]"><DoorOpen size={16} />Out gate</button>
                   )}
                 </div>
               </div>
 
-              {item.comment && <p className="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-[11px] text-slate-600">Comment: {item.comment}</p>}
-              {item.message && <p className="mt-3 rounded-xl border border-cyan-100 bg-cyan-50 px-3 py-2 text-[11px] text-cyan-800">{item.message}</p>}
+              {item.comment && <p className="mt-3 rounded-xl bg-slate-100 px-4 py-3 text-sm text-slate-600">Comment: {item.comment}</p>}
+              {item.message && <p className="mt-3 rounded-xl border border-cyan-100 bg-cyan-50 px-4 py-3 text-sm leading-6 text-cyan-800">{item.message}</p>}
             </article>
           ))}
 
-          {!filtered.length && <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-sm text-slate-500">No visitor requests found.</div>}
+          {!filtered.length && <div className="rounded-2xl border border-dashed border-cyan-200 bg-cyan-50/50 p-10 text-center text-base text-slate-500">No visitor requests found.</div>}
         </div>
       </section>
 
       {guardAssignments.length > 0 && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="mb-4 flex items-center gap-2">
-            <ShieldCheck className="text-cyan-700" size={18} />
-            <h2 className="font-display text-xl font-bold text-slate-800">Security guard assignment log</h2>
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+          <div className="mb-5 flex items-center gap-3">
+            <span className="grid h-11 w-11 place-items-center rounded-xl bg-cyan-50 text-cyan-700"><ShieldCheck size={21} /></span>
+            <div>
+              <h2 className="font-display text-xl font-bold text-slate-800">Security guard assignment log</h2>
+              <p className="mt-1 text-sm text-slate-500">Review guard permissions and their active periods.</p>
+            </div>
           </div>
-          <div className="space-y-3">
-            {guardAssignments.map((item) => (
-              <div key={item.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
-                <b>{item.title}</b>
-                <p className="mt-1 text-slate-500">{item.description || 'No description provided.'}</p>
-                <p className="mt-2 text-[11px] font-bold uppercase tracking-[0.12em] text-cyan-700">{item.permissionStart || '—'} to {item.permissionEnd || '—'}</p>
-              </div>
-            ))}
+          <div className="overflow-hidden rounded-2xl border border-slate-200">
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-left text-base">
+                <thead className="text-xs uppercase tracking-wider text-slate-600">
+                  <tr>
+                    <th colSpan="3" className="bg-cyan-700 px-5 py-3 text-center font-bold text-white" scope="colgroup">Assignment details</th>
+                    <th colSpan="2" className="bg-[#17333d] px-5 py-3 text-center font-bold text-white" scope="colgroup">Permission period</th>
+                  </tr>
+                  <tr className="bg-cyan-50">
+                    <th className="whitespace-nowrap px-5 py-4 font-bold" scope="col">No.</th>
+                    <th className="whitespace-nowrap px-5 py-4 font-bold" scope="col">Title</th>
+                    <th className="min-w-64 px-5 py-4 font-bold" scope="col">Description</th>
+                    <th className="whitespace-nowrap px-5 py-4 font-bold" scope="col">Starts</th>
+                    <th className="whitespace-nowrap px-5 py-4 font-bold" scope="col">Ends</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {guardAssignments.map((item, index) => (
+                    <tr key={item.id} className={`transition hover:bg-cyan-100/60 ${index % 2 === 0 ? 'bg-cyan-50/70' : ''}`}>
+                      <td className="whitespace-nowrap px-5 py-5 font-bold text-cyan-800">{index + 1}</td>
+                      <td className="whitespace-nowrap px-5 py-5 font-semibold text-slate-800">{item.title || '—'}</td>
+                      <td className="min-w-64 px-5 py-5 leading-6 text-slate-700">{item.description || 'No description provided.'}</td>
+                      <td className="whitespace-nowrap px-5 py-5 text-slate-700">{formatPermissionDate(item.permissionStart)}</td>
+                      <td className="whitespace-nowrap px-5 py-5 text-slate-700">{formatPermissionDate(item.permissionEnd)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </section>
       )}
@@ -472,43 +505,59 @@ export default function SecurityGuardPage({ user, onBack, language = 'en' }) {
   );
 }
 
+function formatPermissionDate(value) {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
 function Field({ label, children }) {
   return (
     <label className="block">
-      <span className="mb-2 block text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">{label}</span>
-      <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-1 shadow-sm transition focus-within:border-cyan-400 focus-within:bg-white">
+      <span className="mb-2 block text-xs font-bold uppercase tracking-[0.16em] text-slate-500">{label}</span>
+      <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-1 shadow-sm transition focus-within:border-cyan-400 focus-within:bg-white focus-within:shadow-[0_0_0_3px_rgba(34,197,212,0.12)]">
         {children}
       </div>
     </label>
   );
 }
 
-function SummaryCard({ label, value, tone }) {
+function SummaryCard({ label, value, tone, icon: Icon }) {
   const tones = {
-    cyan: 'bg-cyan-50 text-cyan-700 border-cyan-200',
-    amber: 'bg-amber-50 text-amber-700 border-amber-200',
-    emerald: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-    rose: 'bg-rose-50 text-rose-700 border-rose-200',
+    cyan: { card: 'border-cyan-200 from-cyan-50 to-white', icon: 'bg-cyan-100 text-cyan-800', label: 'text-cyan-800' },
+    amber: { card: 'border-amber-200 from-amber-50 to-white', icon: 'bg-amber-100 text-amber-800', label: 'text-amber-800' },
+    emerald: { card: 'border-emerald-200 from-emerald-50 to-white', icon: 'bg-emerald-100 text-emerald-800', label: 'text-emerald-800' },
+    rose: { card: 'border-rose-200 from-rose-50 to-white', icon: 'bg-rose-100 text-rose-800', label: 'text-rose-800' },
   };
 
   return (
-    <div className={`rounded-2xl border p-4 shadow-sm ${tones[tone] || tones.cyan}`}>
-      <p className="text-[10px] font-bold uppercase tracking-[0.18em]">{label}</p>
-      <p className="mt-3 text-3xl font-black">{value}</p>
+    <div className={`group relative overflow-hidden rounded-2xl border bg-gradient-to-br p-5 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-lg ${tones[tone]?.card || tones.cyan.card}`}>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className={`text-xs font-bold uppercase tracking-[0.16em] ${tones[tone]?.label || tones.cyan.label}`}>{label}</p>
+          <p className="mt-3 font-display text-4xl font-black leading-none text-[#17333d]">{value}</p>
+        </div>
+        <span className={`grid h-12 w-12 shrink-0 place-items-center rounded-2xl shadow-sm transition group-hover:scale-105 ${tones[tone]?.icon || tones.cyan.icon}`}>
+          <Icon size={23} strokeWidth={2.2} />
+        </span>
+      </div>
+      <div className="mt-5 h-1.5 overflow-hidden rounded-full bg-white/80">
+        <div className={`h-full w-2/5 rounded-full ${tone === 'amber' ? 'bg-amber-400' : tone === 'emerald' ? 'bg-emerald-500' : tone === 'rose' ? 'bg-rose-400' : 'bg-cyan-500'}`} />
+      </div>
     </div>
   );
 }
 
 function StatusBadge({ status }) {
   const map = {
-    pending: 'bg-amber-100 text-amber-700',
-    approved: 'bg-emerald-100 text-emerald-700',
+    pending: 'bg-amber-100 text-amber-800 ring-1 ring-inset ring-amber-200',
+    approved: 'bg-cyan-100 text-cyan-800 ring-1 ring-inset ring-cyan-200',
     rejected: 'bg-rose-100 text-rose-700',
-    out: 'bg-slate-200 text-slate-700',
+    out: 'bg-slate-100 text-slate-700 ring-1 ring-inset ring-slate-200',
   };
 
   return (
-    <span className={`rounded-full px-2 py-1 text-[10px] font-bold uppercase tracking-wide ${map[status] || map.pending}`}>
+    <span className={`rounded-full px-3 py-1.5 text-xs font-bold uppercase tracking-wide ${map[status] || map.pending}`}>
       {status || 'pending'}
     </span>
   );

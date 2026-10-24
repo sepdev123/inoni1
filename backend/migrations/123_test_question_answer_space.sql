@@ -1,0 +1,2 @@
+ALTER TABLE public.test_questions
+  ADD COLUMN IF NOT EXISTS answer_space SMALLINT NOT NULL DEFAULT 5;

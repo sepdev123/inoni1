@@ -7,12 +7,16 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from app.models import AssessmentGenerationResult, QuestionModel
+from app.services.local_model_service import LocalModelService
+
+BOOKS_DIR = Path(__file__).resolve().parents[2] / "data" / "books"
 
 
 class AssessmentService:
     """Generates structured assessment questions from curriculum context."""
 
-    def __init__(self):
+    def __init__(self, model_service: LocalModelService | None = None):
+        self.model_service = model_service
         dataset_path = Path(__file__).resolve().parents[2] / "data" / "curriculum_dataset.json"
         advanced_path = Path(__file__).resolve().parents[2] / "data" / "advanced_question_bank.json"
         trained_path = Path(__file__).resolve().parents[2] / "data" / "trained_question_bank.json"
@@ -76,9 +80,17 @@ class AssessmentService:
                 seen_prompts.add(question.prompt.lower())
                 question.id = f"{question_type}-{len(questions) + 1}"
                 question.metadata = {**question.metadata, "subject": subject, "unit": unit, "topic": topic, "source": "uploaded_book" if book_sources else question.metadata.get("source", "curriculum_dataset"), "book_evaluated": bool(book_sources)}
+                illustration = self._select_book_illustration(question, book_context)
+                if illustration:
+                    question.metadata.update(illustration)
                 if str(request.get("output_language", "English")).lower() == "kinyarwanda":
                     question.metadata = self._localize_metadata(question.metadata)
                 questions.append(question)
+
+        generation_provider = "local_templates"
+        if questions and self.model_service and self.model_service.status().get("available"):
+            questions = self._generate_with_local_model(questions, request)
+            generation_provider = getattr(self.model_service, "provider_name", "local_model")
 
         total_points = sum(question.points for question in questions)
         return AssessmentGenerationResult(
@@ -88,10 +100,280 @@ class AssessmentService:
             class_name=class_name,
             difficulty=difficulty,
             book_evaluated=bool(book_sources),
+            generation_provider=generation_provider,
             total_questions=len(questions),
             total_points=total_points,
             questions=questions,
         )
+
+    def _generate_with_local_model(self, templates: List[QuestionModel], request: Dict[str, Any]) -> List[QuestionModel]:
+        approved_sources = [
+            {
+                "title": str(source.get("title") or "Approved curriculum source")[:200],
+                "subject": str(source.get("subject") or "")[:100],
+                "topic": str(source.get("topic") or "")[:100],
+                "text": str(source.get("text") or "")[:1200],
+            }
+            for source in request.get("book_context", [])
+            if source.get("verified") is True
+        ]
+        questions = []
+        seen_prompts = set()
+        for offset in range(0, len(templates), 5):
+            batch = templates[offset:offset + 5]
+            examples = [
+                {
+                    "type": question.type,
+                    "prompt": question.prompt,
+                    "options": question.options,
+                    "answer": question.answer,
+                    "points": question.points,
+                    "source": question.metadata.get("source"),
+                    "learning_outcome": question.metadata.get("learning_outcome"),
+                }
+                for question in batch
+            ]
+            instruction = (
+                "Create new age-appropriate, curriculum-aligned school assessment questions in "
+                f"{request.get('output_language', 'English')}. Use approved sources and teacher-reviewed examples when supplied. "
+                "If visual_context is supplied, create questions from the visible image details, avoid guessing unclear details, "
+                "and use the provided image as the question stimulus. "
+                "If no relevant source is supplied, use general curriculum knowledge and do not claim the result is textbook-verified. "
+                "Do not copy example questions verbatim. "
+                "Return JSON with exactly one top-level field, questions, containing exactly the requested number "
+                "of items in the same order and with the same types as question_specs. Each item must have type, "
+                "prompt, options (a string list or null), answer, points (positive integer), and metadata (object). "
+                "For multiple_choice, options must have 2-6 distinct choices and answer must be the zero-based integer "
+                "index of exactly one correct choice. For match, metadata must include left and right string lists, and "
+                "answer must map every left item to one right item. For rearrange, options must be individual words or "
+                "punctuation tokens, and answer must contain every option exactly once in the correct order. For "
+                "fill_in_gap, answer must be a non-empty string. For drag_and_drop, metadata must include items and "
+                "groups lists, and answer must map each item to a valid group. For open_question, include a concise "
+                "sample/reference answer when the question permits one, and a marking rubric in metadata.rubric. "
+                "If no single correct answer exists, set answer to null. Keep points and difficulty appropriate for "
+                "the class. Generated questions are unverified and require teacher review."
+            )
+            generation_data = {
+                "scope": {
+                    "subject": request.get("subject_name"),
+                    "unit": request.get("unit"),
+                    "topic": request.get("topic"),
+                    "class_name": request.get("class_name"),
+                    "difficulty": request.get("difficulty"),
+                },
+                "question_specs": [{"type": question.type, "points": question.points} for question in batch],
+                "approved_sources": approved_sources,
+                "visual_context": str(request.get("visual_context") or "")[:2000],
+                "teacher_reviewed_examples": examples,
+            }
+            last_validation_error = None
+            for attempt in range(2):
+                if attempt:
+                    generation_data["validation_feedback"] = (
+                        f"The previous response failed validation: {last_validation_error}. "
+                        "Regenerate the whole batch, strictly correcting every answer/options shape. "
+                        "For rearrange, answer must contain each options token exactly once."
+                    )
+                analysis = self.model_service.generate_json(instruction, generation_data)
+                generated = analysis.get("questions")
+                if not isinstance(generated, list) or len(generated) != len(batch):
+                    last_validation_error = "wrong number of questions"
+                    continue
+
+                batch_questions = []
+                batch_prompts = set()
+                try:
+                    for batch_index, (item, template) in enumerate(zip(generated, batch)):
+                        if not isinstance(item, dict) or item.get("type") != template.type:
+                            raise RuntimeError("unexpected assessment question type")
+                        prompt = item.get("prompt")
+                        points = item.get("points")
+                        metadata = item.get("metadata", {})
+                        if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 2000:
+                            raise RuntimeError("empty or invalid assessment question")
+                        normalized_prompt = re.sub(r"\s+", " ", prompt).strip().casefold()
+                        if normalized_prompt in seen_prompts or normalized_prompt in batch_prompts:
+                            raise RuntimeError("duplicate assessment questions")
+                        batch_prompts.add(normalized_prompt)
+                        if isinstance(points, bool) or not isinstance(points, int) or not 1 <= points <= 100:
+                            raise RuntimeError("invalid assessment points")
+                        if not isinstance(metadata, dict):
+                            raise RuntimeError("invalid assessment metadata")
+                        options = item.get("options")
+                        answer = item.get("answer")
+                        if template.type == "rearrange":
+                            options, answer = self._normalize_rearrangement(options, answer)
+                        elif template.type == "drag_and_drop":
+                            options, answer, metadata = self._normalize_drag_and_drop(options, answer, metadata)
+                        elif template.type == "open_question" and (
+                            not isinstance(metadata.get("rubric"), list)
+                            or not metadata["rubric"]
+                            or any(not isinstance(item, str) or not item.strip() for item in metadata["rubric"])
+                        ):
+                            metadata["rubric"] = ["accuracy", "reasoning", "use of relevant examples"]
+                        self._validate_generated_answer(template.type, options, answer, metadata)
+                        batch_questions.append(QuestionModel(
+                            id=f"{template.type}-{offset + batch_index + 1}",
+                            type=template.type,
+                            prompt=prompt.strip(),
+                            options=options,
+                            answer=answer,
+                            points=points,
+                            difficulty=template.difficulty,
+                            metadata={
+                                **metadata,
+                                **{
+                                    key: template.metadata[key]
+                                    for key in ("subject", "unit", "topic", "class_name", "source", "book_evaluated", "learning_outcome", "image_url", "image_alt", "image_page")
+                                    if key in template.metadata
+                                },
+                                "generated_by": getattr(self.model_service, "provider_name", "local_model"),
+                                "needs_teacher_review": True,
+                            },
+                        ))
+                except RuntimeError as error:
+                    last_validation_error = str(error)
+                    continue
+
+                questions.extend(batch_questions)
+                seen_prompts.update(batch_prompts)
+                last_validation_error = None
+                break
+
+            if last_validation_error:
+                raise RuntimeError(
+                    f"The AI provider returned questions that failed answer validation after one retry: {last_validation_error}."
+                )
+        return questions
+
+    @staticmethod
+    def _normalize_rearrangement(options: Any, answer: Any) -> tuple[Any, Any]:
+        if not isinstance(answer, list) or any(not isinstance(token, str) for token in answer):
+            return options, answer
+        if len(answer) > 1 and all(token.rstrip().endswith((".", "?", "!")) for token in answer):
+            answer = answer[:1]
+        tokens = re.findall(
+            r"\w+(?:['’]\w+)*[.,!?;:]?|[^\w\s]",
+            " ".join(answer).strip(),
+            flags=re.UNICODE,
+        )
+        if len(tokens) < 2:
+            return options, answer
+        shuffled = tokens.copy()
+        random.shuffle(shuffled)
+        if shuffled == tokens:
+            shuffled = shuffled[1:] + shuffled[:1]
+        return shuffled, tokens
+
+    @staticmethod
+    def _normalize_drag_and_drop(
+        options: Any,
+        answer: Any,
+        metadata: Dict[str, Any],
+    ) -> tuple[Any, Any, Dict[str, Any]]:
+        items = metadata.get("items")
+        groups = metadata.get("groups")
+        if (
+            not isinstance(items, list)
+            or not isinstance(groups, list)
+            or not isinstance(answer, dict)
+            or any(not isinstance(item, str) for item in items)
+            or any(not isinstance(group, str) for group in groups)
+        ):
+            return options, answer, metadata
+        if all(group in groups and isinstance(group_items, list) for group, group_items in answer.items()):
+            answer = {
+                item: group
+                for group, group_items in answer.items()
+                for item in group_items
+                if isinstance(item, str)
+            }
+        valid_assignments = {
+            item: group
+            for item, group in answer.items()
+            if item in items and group in groups
+        }
+        covered_items = [item for item in items if item in valid_assignments]
+        if len(covered_items) < 2:
+            return options, answer, metadata
+        normalized_answer = {item: valid_assignments[item] for item in covered_items}
+        used_groups = list(dict.fromkeys(normalized_answer.values()))
+        metadata = {**metadata, "items": covered_items, "groups": used_groups}
+        if isinstance(options, list):
+            options = covered_items
+        return options, normalized_answer, metadata
+
+    @staticmethod
+    def _validate_generated_answer(question_type: str, options: Any, answer: Any, metadata: Dict[str, Any]) -> None:
+        if question_type == "multiple_choice":
+            if (
+                not isinstance(options, list)
+                or not 2 <= len(options) <= 6
+                or any(not isinstance(option, str) or not option.strip() for option in options)
+                or len({option.strip().casefold() for option in options}) != len(options)
+                or isinstance(answer, bool)
+                or not isinstance(answer, int)
+                or not 0 <= answer < len(options)
+            ):
+                raise RuntimeError("The local model returned an invalid multiple-choice question.")
+        elif question_type == "match":
+            left = metadata.get("left")
+            right = metadata.get("right")
+            if (
+                not isinstance(left, list)
+                or not left
+                or any(not isinstance(item, str) or not item.strip() for item in left)
+                or len(set(left)) != len(left)
+                or not isinstance(right, list)
+                or not right
+                or any(not isinstance(item, str) or not item.strip() for item in right)
+                or len(set(right)) != len(right)
+                or not isinstance(answer, dict)
+                or set(answer) != set(left)
+                or any(value not in right for value in answer.values())
+            ):
+                raise RuntimeError("The local model returned an invalid matching question.")
+        elif question_type == "fill_in_gap":
+            if not isinstance(answer, str) or not answer.strip():
+                raise RuntimeError("The local model returned a fill-in question without an answer.")
+        elif question_type == "rearrange":
+            if (
+                not isinstance(options, list)
+                or len(options) < 2
+                or any(not isinstance(item, str) or not item.strip() for item in options)
+                or len(set(options)) != len(options)
+                or not isinstance(answer, list)
+                or any(not isinstance(item, str) for item in answer)
+                or sorted(answer) != sorted(options)
+            ):
+                raise RuntimeError("The local model returned an invalid rearrangement question.")
+        elif question_type == "drag_and_drop":
+            items = metadata.get("items")
+            groups = metadata.get("groups")
+            if (
+                not isinstance(items, list)
+                or not items
+                or any(not isinstance(item, str) or not item.strip() for item in items)
+                or len(set(items)) != len(items)
+                or not isinstance(groups, list)
+                or not groups
+                or any(not isinstance(group, str) or not group.strip() for group in groups)
+                or len(set(groups)) != len(groups)
+                or not isinstance(answer, dict)
+                or set(answer) != set(items)
+                or any(value not in groups for value in answer.values())
+            ):
+                raise RuntimeError("The local model returned an invalid drag-and-drop question.")
+        elif question_type == "open_question":
+            rubric = metadata.get("rubric")
+            if not isinstance(rubric, list) or not rubric or any(not isinstance(item, str) or not item.strip() for item in rubric):
+                raise RuntimeError("The local model returned an open question without a valid marking rubric.")
+
+    @staticmethod
+    def _is_table_of_contents_page(document: Dict[str, Any]) -> bool:
+        text = str(document.get("text") or "")
+        leaders = len(re.findall(r"(?:\.{3,}|…{2,})\s*\d+", text))
+        return leaders >= 8 and leaders / max(len(text), 1) >= 0.007
 
     @staticmethod
     def _evaluate_book(documents: List[Dict[str, Any]], subject: str, unit: str, class_name: str | None) -> List[Dict[str, Any]]:
@@ -99,20 +381,126 @@ class AssessmentService:
         sources = []
         unit_terms = {term for term in re.findall(r"[a-z0-9]+", unit.lower()) if term != "unit"}
         for document in documents:
+            if document.get("verified") is not True or AssessmentService._is_table_of_contents_page(document):
+                continue
             text = str(document.get("text", ""))
             lower_text = text.lower()
             if unit_terms and not any(term in lower_text for term in unit_terms):
                 continue
             lines = [re.sub(r"\s+", " ", line).strip(" -") for line in text.splitlines()]
-            candidates = [line for line in lines if len(line) >= 18 and ("activity" in line.lower() or "question" in line.lower() or "exercise" in line.lower() or "?" in line or re.match(r"^\d+[.)]", line))]
+            candidates = []
+            for line in lines:
+                question_sentences = [
+                    sentence.strip(" -")
+                    for sentence in re.split(r"(?<=[.!?])\s+", line)
+                    if sentence.strip().endswith("?")
+                ]
+                if question_sentences:
+                    candidates.extend(question for question in question_sentences if len(question) >= 8)
+                elif len(line) >= 8 and re.match(
+                    r"^(?:\d+[.)]\s*)?(?:name|identify|explain|describe|give|list|compare|"
+                    r"write|tell|who|what|where|when|why|how|which|nomin|sobanura|"
+                    r"garagaza|tanga|andika|qui|quel|quelle|quels|quelles|comment|"
+                    r"pourquoi)\b",
+                    line,
+                    re.I,
+                ):
+                    candidates.append(line)
             for line in candidates[:20]:
                 sources.append({
                     "prompt": line,
                     "answer": None,
                     "points": 2,
-                    "metadata": {"source": "uploaded_book", "subject": subject, "unit": unit, "class_name": class_name, "book_title": document.get("title"), "page": document.get("page")},
+                    "metadata": {
+                        "source": "uploaded_book",
+                        "subject": subject,
+                        "unit": unit,
+                        "class_name": class_name,
+                        "book_title": document.get("title"),
+                        "page": document.get("page"),
+                        "source_book_id": document.get("source_book_id"),
+                    },
                 })
         return sources
+
+    @staticmethod
+    def _select_book_illustration(question: QuestionModel, documents: List[Dict[str, Any]]) -> Dict[str, Any]:
+        source_book_id = question.metadata.get("source_book_id")
+        source_page = question.metadata.get("page")
+        for document in documents:
+            if (
+                document.get("verified") is True
+                and document.get("source_book_id") == source_book_id
+                and document.get("page") == source_page
+            ):
+                illustration = AssessmentService._available_book_illustration(document)
+                if illustration:
+                    return illustration
+
+        stop_words = {
+            "about", "after", "again", "among", "and", "are", "correct", "describe",
+            "from", "into", "which", "what", "where", "when", "with", "your",
+            "the", "this", "that", "them", "then", "their", "there", "these",
+            "les", "des", "une", "dans", "pour", "avec", "est", "sont",
+            "activity", "introduction", "primary", "question", "selected", "unit",
+        }
+        terms = {
+            term for term in re.findall(r"[a-z0-9]+", question.prompt.lower())
+            if len(term) > 2 and term not in stop_words
+        }
+        ranked = []
+        for document in documents:
+            if document.get("verified") is not True:
+                continue
+            image_refs = document.get("image_refs")
+            if not isinstance(image_refs, list) or not image_refs:
+                continue
+            if not AssessmentService._available_book_illustration(document):
+                continue
+            if AssessmentService._is_table_of_contents_page(document):
+                continue
+            text = str(document.get("text") or "").lower()
+            page_terms = set(re.findall(r"[a-z0-9]+", text))
+            score = len(terms & page_terms)
+            if score >= 2:
+                ranked.append((score, document))
+        if not ranked:
+            return {}
+        ranked.sort(key=lambda item: item[0], reverse=True)
+        document = ranked[0][1]
+        return AssessmentService._book_illustration(document, 0)
+
+    @staticmethod
+    def _book_illustration(document: Dict[str, Any], image_number: int) -> Dict[str, Any]:
+        book_id = str(document.get("source_book_id") or "")
+        page_number = document.get("page")
+        image_refs = document.get("image_refs")
+        if (
+            not re.fullmatch(r"[a-f0-9]{32}", book_id)
+            or not isinstance(page_number, int)
+            or page_number < 1
+            or not isinstance(image_refs, list)
+            or not 0 <= image_number < len(image_refs)
+        ):
+            return {}
+        return {
+            "image_url": f"/api/books/{book_id}/pages/{page_number}/images/{image_number}",
+            "image_alt": f"Illustration from {document.get('source_file') or document.get('title')}, page {page_number}",
+            "image_page": page_number,
+        }
+
+    @staticmethod
+    def _available_book_illustration(document: Dict[str, Any]) -> Dict[str, Any]:
+        image_refs = document.get("image_refs")
+        if not isinstance(image_refs, list) or not image_refs:
+            return {}
+        book_image_dir = BOOKS_DIR / str(document["source_book_id"])
+        for image_number, image_ref in enumerate(image_refs):
+            illustration = AssessmentService._book_illustration(document, image_number)
+            image_path = (book_image_dir / Path(str(image_ref)).name).resolve()
+            if illustration and image_path.is_relative_to(book_image_dir.resolve()) and image_path.is_file():
+                return illustration
+        return {}
 
     def train(self, questions: List[Dict[str, Any]]) -> Dict[str, int]:
         existing = {str(item.get("prompt", "")).strip().lower() for item in self.trained}
@@ -195,7 +583,7 @@ class AssessmentService:
     @staticmethod
     def normalize_class_name(value: Any) -> str:
         text = re.sub(r"[^a-z0-9]", "", str(value or "").lower())
-        match = re.fullmatch(r"(?:p|primary)(\d+)", text)
+        match = re.fullmatch(r"(?:p|primary|level)(\d+)", text)
         return f"P{match.group(1)}" if match else str(value or "").strip()
 
     @classmethod
@@ -550,10 +938,15 @@ class AssessmentService:
 
     def _generate_open_question(self, subject: str, topic: str, unit: str, class_name: str | None, index: int, difficulty: str, bank: List[Dict[str, Any]]) -> QuestionModel:
         source = self._source(bank, index)
+        default_prompt = (
+            f"Write two sentences using words you have learned in {subject}. Give an example."
+            if not unit and topic.endswith(" activities")
+            else f"Explain how {topic} applies in {unit or 'the selected unit'} of {subject}. Provide examples and justify your answer."
+        )
         return QuestionModel(
             id=f"open-{index + 1}",
             type="open_question",
-            prompt=source.get("prompt", f"Explain how {topic} applies in {unit or 'the selected unit'} of {subject}. Provide examples and justify your answer."),
+            prompt=source.get("prompt", default_prompt),
             answer=source.get("answer"),
             points=source.get("points", 5),
             difficulty=difficulty,

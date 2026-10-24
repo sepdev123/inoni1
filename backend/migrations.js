@@ -8,15 +8,84 @@ const path = require('path');
 const { normalizeSql } = require('./db');
 
 function splitStatements(sql) {
-    return sql
+    const filtered = sql
         .split(/\r?\n/)
         .filter(line => !line.trim().startsWith('--'))
-        .join('\n')
-        .split(';')
-        .map(stmt => stmt.trim())
-        .filter(stmt => stmt.length > 0 && !stmt.startsWith('--'))
-        .filter(stmt => !/^(SET|PREPARE|EXECUTE|DEALLOCATE)\b/i.test(stmt))
-        .map(normalizeSql);
+        .join('\n');
+
+    const statements = [];
+    let current = '';
+    let state = 'normal';
+    let quote = null;
+    let dollarTag = null;
+
+    for (let index = 0; index < filtered.length; index += 1) {
+        const char = filtered[index];
+        const next = filtered[index + 1];
+
+        if (state === 'single') {
+            current += char;
+            if (char === "'" && filtered[index - 1] !== '\\') state = 'normal';
+            continue;
+        }
+
+        if (state === 'double') {
+            current += char;
+            if (char === '"' && filtered[index - 1] !== '\\') state = 'normal';
+            continue;
+        }
+
+        if (state === 'dollar') {
+            if (filtered.startsWith(dollarTag, index)) {
+                current += dollarTag;
+                index += dollarTag.length - 1;
+                state = 'normal';
+                dollarTag = null;
+                continue;
+            }
+            current += char;
+            continue;
+        }
+
+        if (state === 'normal') {
+            if (char === "'") {
+                current += char;
+                state = 'single';
+                continue;
+            }
+            if (char === '"') {
+                current += char;
+                state = 'double';
+                continue;
+            }
+            if (char === '$') {
+                const match = filtered.slice(index).match(/^\$[A-Za-z_][A-Za-z0-9_]*\$/) || filtered.slice(index).match(/^\$\$/);
+                if (match) {
+                    dollarTag = match[0];
+                    current += dollarTag;
+                    index += dollarTag.length - 1;
+                    state = 'dollar';
+                    continue;
+                }
+            }
+            if (char === ';') {
+                const statement = current.trim();
+                if (statement && !/^(SET|PREPARE|EXECUTE|DEALLOCATE)\b/i.test(statement)) {
+                    statements.push(normalizeSql(statement));
+                }
+                current = '';
+                continue;
+            }
+            current += char;
+        }
+    }
+
+    const trailing = current.trim();
+    if (trailing && !/^(SET|PREPARE|EXECUTE|DEALLOCATE)\b/i.test(trailing)) {
+        statements.push(normalizeSql(trailing));
+    }
+
+    return statements;
 }
 
 function isIgnorableMigrationError(error) {

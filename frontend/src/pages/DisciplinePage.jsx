@@ -1,8 +1,14 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Plus, RefreshCw, Shield, Trash2 } from 'lucide-react';
+import { AlertTriangle, Download, Plus, RefreshCw, Search, Shield, Trash2, Users, X } from 'lucide-react';
 import api from '../lib/api';
 
 const emptyForm = { studentId: '', category: 'good', note: '' };
+
+function csvCell(value) {
+    const text = String(value ?? '');
+    const safeText = /^[\s]*[=+\-@]/.test(text) ? `'${text}` : text;
+    return `"${safeText.replaceAll('"', '""')}"`;
+}
 
 export default function DisciplinePage({ user, t, onBack }) {
     const canModify = ['admin', 'dos', 'teacher'].includes(user?.role);
@@ -11,6 +17,7 @@ export default function DisciplinePage({ user, t, onBack }) {
     const [records, setRecords] = useState([]);
     const [scores, setScores] = useState({});
     const [form, setForm] = useState(emptyForm);
+    const [search, setSearch] = useState('');
     const [showForm, setShowForm] = useState(false);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
@@ -45,6 +52,25 @@ export default function DisciplinePage({ user, t, onBack }) {
     };
 
     useEffect(() => { load(); }, [user?.role]);
+    const normalizedSearch = search.trim().toLocaleLowerCase();
+    const filteredRecords = records.filter((record) => {
+        if (!normalizedSearch) return true;
+        const createdAt = record.createdAt ? new Date(record.createdAt) : null;
+        const dateValues = createdAt && !Number.isNaN(createdAt.getTime())
+            ? [createdAt.toLocaleDateString(), createdAt.toISOString().slice(0, 10)]
+            : [];
+        const searchableValues = [
+            record.student?.fullName,
+            record.student?.admissionNumber,
+            record.student?.className,
+            record.note,
+            record.category?.replaceAll('_', ' '),
+            record.scoreAfter ?? scores[record.student?.id] ?? 100,
+            ...dateValues,
+        ];
+        return searchableValues.some((value) => String(value ?? '').toLocaleLowerCase().includes(normalizedSearch));
+    });
+    const numberedRecords = filteredRecords.map((record, index) => ({ ...record, rowNumber: index + 1 }));
 
     const saveRecord = async (event) => {
         event.preventDefault();
@@ -72,54 +98,142 @@ export default function DisciplinePage({ user, t, onBack }) {
         }
     };
 
+    const downloadRecords = () => {
+        const headers = ['No.', 'Student', 'Admission number', 'Class', 'Score', 'Category', 'Note', 'Date'];
+        const rows = filteredRecords.map((record, index) => {
+            const createdAt = record.createdAt ? new Date(record.createdAt) : null;
+            const date = createdAt && !Number.isNaN(createdAt.getTime()) ? createdAt.toLocaleDateString() : '';
+            return [
+                index + 1,
+                record.student?.fullName,
+                record.student?.admissionNumber,
+                record.student?.className,
+                `${record.scoreAfter ?? scores[record.student?.id] ?? 100}/100${record.deduction > 0 ? ` (-${record.deduction})` : ''}`,
+                record.category?.replaceAll('_', ' '),
+                record.note,
+                date,
+            ].map(csvCell).join(',');
+        });
+        const csv = `\uFEFF${[headers.map(csvCell).join(','), ...rows].join('\r\n')}`;
+        const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `discipline-records-${new Date().toISOString().slice(0, 10)}.csv`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+
     return (
         <div className="space-y-6">
-            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-                <div>
-                    <button onClick={onBack} className="mb-3 text-xs font-bold text-cyan-700">← {t.overview}</button>
-                    <h1 className="flex items-center gap-2 font-display text-2xl font-bold text-slate-800">
-                        <Shield size={24} className="text-cyan-700" /> Discipline & Behavior
-                    </h1>
-                    <p className="mt-1 text-sm text-slate-500">
-                        {isStudent ? 'View your behavior records.' : 'Review and manage student behavior records.'}
-                    </p>
-                </div>
-                <div className="flex gap-2">
-                    <button onClick={load} className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs font-bold text-slate-600">
-                        <RefreshCw size={15} /> Refresh
+            <button onClick={onBack} className="flex items-center gap-2 text-sm font-bold text-cyan-700 transition hover:text-cyan-900">
+                <span aria-hidden="true">←</span> {t.overview}
+            </button>
+
+            <section className="relative rounded-3xl bg-[#17333d] p-6 text-center text-white shadow-xl sm:p-8">
+                <p className="text-xs font-bold uppercase tracking-[0.18em] text-teal-200">Student wellbeing</p>
+                <h1 className="mt-2 flex items-center justify-center gap-3 font-display text-3xl font-bold sm:text-4xl">
+                    <Shield size={30} className="text-teal-200" /> Discipline &amp; Behavior
+                </h1>
+                <p className="mt-3 text-base leading-7 text-slate-300">
+                    {isStudent ? 'View your behavior records.' : 'Review and manage student behavior records.'}
+                </p>
+                <div className="mt-5 flex justify-center gap-3 sm:absolute sm:right-8 sm:top-1/2 sm:mt-0 sm:-translate-y-1/2">
+                    <button onClick={load} className="flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-sm font-bold text-white transition hover:bg-white/20">
+                        <RefreshCw size={17} /> Refresh
                     </button>
-                    {canModify && <button onClick={() => setShowForm((value) => !value)} className="flex items-center gap-2 rounded-xl bg-cyan-700 px-4 py-3 text-xs font-bold text-white">
-                        <Plus size={16} /> Add record
+                    {canModify && <button onClick={() => setShowForm((value) => !value)} className="flex items-center gap-2 rounded-xl bg-teal-300 px-4 py-3 text-sm font-bold text-[#17333d] transition hover:bg-teal-200">
+                        <Plus size={18} /> Add record
                     </button>}
                 </div>
-            </div>
+            </section>
 
             {error && <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800"><AlertTriangle size={16} /> {error}</div>}
 
-            {showForm && canModify && <form onSubmit={saveRecord} className="grid gap-3 rounded-2xl border border-cyan-100 bg-cyan-50/50 p-5 sm:grid-cols-2">
-                <select required value={form.studentId} onChange={(event) => setForm({ ...form, studentId: event.target.value })} className="rounded-xl border border-slate-200 bg-white px-3 py-3 text-xs">
+            {showForm && canModify && <form onSubmit={saveRecord} className="grid gap-4 rounded-2xl border border-cyan-100 bg-cyan-50/50 p-5 sm:grid-cols-2">
+                <select required value={form.studentId} onChange={(event) => setForm({ ...form, studentId: event.target.value })} className="rounded-xl border border-slate-200 bg-white px-4 py-3.5 text-base">
                     <option value="">Select student</option>
                     {students.map((student) => <option key={student.id} value={student.id}>{student.fullName} · {student.admissionNumber}</option>)}
                 </select>
-                <select value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })} className="rounded-xl border border-slate-200 bg-white px-3 py-3 text-xs">
+                <select value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })} className="rounded-xl border border-slate-200 bg-white px-4 py-3.5 text-base">
                     <option value="excellent">Excellent</option>
                     <option value="good">Good</option>
                     <option value="needs_improvement">Needs improvement</option>
                     <option value="discipline">Discipline</option>
                 </select>
-                <textarea required value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} placeholder="Behavior note" className="min-h-24 rounded-xl border border-slate-200 bg-white px-3 py-3 text-xs sm:col-span-2" />
+                <textarea required value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} placeholder="Behavior note" className="min-h-24 rounded-xl border border-slate-200 bg-white px-4 py-3.5 text-base sm:col-span-2" />
                 <div className="flex gap-2 sm:col-span-2">
-                    <button type="submit" disabled={saving} className="rounded-xl bg-cyan-700 px-4 py-3 text-xs font-bold text-white disabled:opacity-50">{saving ? 'Saving...' : 'Save record'}</button>
-                    <button type="button" onClick={() => setShowForm(false)} className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs font-bold text-slate-600">Cancel</button>
+                    <button type="submit" disabled={saving} className="rounded-xl bg-cyan-700 px-5 py-3 text-sm font-bold text-white transition hover:bg-cyan-800 disabled:opacity-50">{saving ? 'Saving...' : 'Save record'}</button>
+                    <button type="button" onClick={() => setShowForm(false)} className="rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-bold text-slate-600 transition hover:bg-slate-50">Cancel</button>
                 </div>
             </form>}
 
-            {loading ? <div className="rounded-2xl border border-slate-200 bg-white p-14 text-center text-xs text-slate-400">{t.loading}</div> : <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
-                <table className="w-full text-left text-xs">
-                    <thead className="border-b border-slate-100 bg-slate-50 text-[10px] uppercase text-slate-500"><tr><th className="px-4 py-3">Student</th><th className="px-4 py-3">Score</th><th className="px-4 py-3">Category</th><th className="px-4 py-3">Note</th><th className="px-4 py-3">Date</th>{canModify && <th className="px-4 py-3 text-right">Action</th>}</tr></thead>
-                    <tbody>{records.length === 0 ? <tr><td colSpan={canModify ? 6 : 5} className="px-4 py-12 text-center text-slate-400">No behavior records found.</td></tr> : records.map((record) => <tr key={record.id} className="border-b border-slate-100 last:border-0"><td className="px-4 py-3 font-bold text-slate-700">{record.student.fullName}</td><td className="px-4 py-3 font-bold text-cyan-700">{record.scoreAfter ?? scores[record.student.id] ?? 100}/100{record.deduction > 0 && <span className="ml-1 text-rose-600">(-{record.deduction})</span>}</td><td className="px-4 py-3 capitalize">{record.category.replace('_', ' ')}</td><td className="max-w-md px-4 py-3 text-slate-600">{record.note}</td><td className="px-4 py-3 text-slate-400">{record.createdAt ? new Date(record.createdAt).toLocaleDateString() : '-'}</td>{canModify && <td className="px-4 py-3 text-right"><button onClick={() => deleteRecord(record.id)} className="rounded-lg p-2 text-rose-600 hover:bg-rose-50" title="Delete"><Trash2 size={15} /></button></td>}</tr>)}</tbody>
-                </table>
-            </div>}
+            <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3 px-1 text-sm text-slate-600">
+                    <span className="inline-flex items-center gap-2 font-semibold"><Users size={18} className="text-cyan-700" /> Behavior records</span>
+                    <div className="flex flex-wrap items-center gap-3">
+                        <span className="rounded-full bg-cyan-50 px-3 py-1.5 font-bold text-cyan-800">{filteredRecords.length} of {records.length} shown</span>
+                        <button
+                            type="button"
+                            onClick={downloadRecords}
+                            disabled={loading || filteredRecords.length === 0}
+                            className="inline-flex items-center gap-2 rounded-xl bg-cyan-700 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-cyan-800 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                            <Download size={17} />
+                            Download CSV
+                        </button>
+                    </div>
+                </div>
+                <label className="relative mb-5 block">
+                    <span className="sr-only">Search behavior records</span>
+                    <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={19} />
+                    <input
+                        type="search"
+                        value={search}
+                        onChange={(event) => setSearch(event.target.value)}
+                        placeholder="Search by student, admission number, class, category, note or date"
+                        className="w-full rounded-xl border border-slate-200 py-3.5 pl-12 pr-12 text-base outline-none transition placeholder:text-slate-400 focus:border-cyan-600 focus:ring-4 focus:ring-cyan-600/10"
+                    />
+                    {search && <button type="button" onClick={() => setSearch('')} aria-label="Clear search" className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"><X size={17} /></button>}
+                </label>
+                {loading
+                    ? <div className="rounded-2xl bg-slate-50 p-14 text-center text-sm text-slate-500">{t.loading}</div>
+                    : <div className="overflow-x-auto rounded-2xl border border-slate-200">
+                        <table className="min-w-full text-left text-base">
+                            <thead className="border-b border-slate-100 uppercase tracking-wider text-xs text-slate-600">
+                                <tr>
+                                    <th colSpan={6} className="bg-cyan-700 px-5 py-3 text-center font-bold text-white" scope="colgroup">Behavior record</th>
+                                    {canModify && <th className="bg-[#17333d] px-5 py-3 text-center font-bold text-white" scope="colgroup">Management</th>}
+                                </tr>
+                                <tr className="bg-cyan-50">
+                                    <th className="px-5 py-4 font-bold" scope="col">No.</th>
+                                    <th className="px-5 py-4 font-bold" scope="col">Student</th>
+                                    <th className="px-5 py-4 font-bold" scope="col">Score</th>
+                                    <th className="px-5 py-4 font-bold" scope="col">Category</th>
+                                    <th className="px-5 py-4 font-bold" scope="col">Note</th>
+                                    <th className="px-5 py-4 font-bold" scope="col">Date</th>
+                                    {canModify && <th className="px-5 py-4 text-right font-bold" scope="col">Action</th>}
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                                {numberedRecords.length === 0
+                                    ? <tr><td colSpan={canModify ? 7 : 6} className="px-5 py-16 text-center text-base text-slate-400">{normalizedSearch ? 'No behavior records match your search.' : 'No behavior records found.'}</td></tr>
+                                    : numberedRecords.map((record, index) => (
+                                        <tr key={record.id} className={`transition hover:bg-cyan-100/60 ${index % 2 === 0 ? 'bg-cyan-50/70' : ''}`}>
+                                            <td className="whitespace-nowrap px-5 py-5 font-bold text-cyan-800">{record.rowNumber}</td>
+                                            <td className="whitespace-nowrap px-5 py-5 font-semibold text-slate-800">{record.student.fullName}</td>
+                                            <td className="whitespace-nowrap px-5 py-5 font-bold text-cyan-800">{record.scoreAfter ?? scores[record.student.id] ?? 100}/100{record.deduction > 0 && <span className="ml-1 text-rose-600">(-{record.deduction})</span>}</td>
+                                            <td className="whitespace-nowrap px-5 py-5 capitalize text-slate-700">{record.category.replace('_', ' ')}</td>
+                                            <td className="min-w-56 max-w-md px-5 py-5 text-slate-700">{record.note}</td>
+                                            <td className="whitespace-nowrap px-5 py-5 text-slate-600">{record.createdAt ? new Date(record.createdAt).toLocaleDateString() : '-'}</td>
+                                            {canModify && <td className="whitespace-nowrap px-5 py-5 text-right"><button onClick={() => deleteRecord(record.id)} className="rounded-lg p-2 text-rose-600 transition hover:bg-rose-50" title="Delete"><Trash2 size={18} /></button></td>}
+                                        </tr>
+                                    ))}
+                            </tbody>
+                        </table>
+                    </div>}
+            </section>
         </div>
     );
 }

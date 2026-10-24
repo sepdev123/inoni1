@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Clock3, Eye, FileCheck2, GripVertical, ShieldAlert } from 'lucide-react';
 import api from '../lib/api';
+import BookIllustration from '../components/BookIllustration';
+
+const AI_ENGINE_URL = import.meta.env.VITE_AI_ENGINE_URL || 'http://localhost:8001';
 
 export default function TestRunnerPage({ onBack }) {
     const [tests, setTests] = useState([]);
@@ -141,6 +144,7 @@ export default function TestRunnerPage({ onBack }) {
                                 <div className="flex flex-col gap-5 lg:flex-row">
                                     <div className="w-full min-w-0 flex-1">
                                         <h2 className="text-xl font-bold leading-relaxed text-slate-800">{current.prompt}</h2>
+                                        {current.imageUrl && <BookIllustration src={`${AI_ENGINE_URL}${current.imageUrl}`} alt={current.imageAlt || 'Textbook illustration'} caption={imageCaption(current.imageUrl)} className="max-h-96 w-auto max-w-full rounded-lg border border-slate-200 bg-white object-contain" />}
                                         <div className="mt-5">
                                             <QuestionAnswer question={current} value={answers[current.id]} onChange={(value) => setAnswers((all) => ({ ...all, [current.id]: value }))} />
                                         </div>
@@ -185,6 +189,11 @@ export default function TestRunnerPage({ onBack }) {
             </div>
         </div>
     );
+}
+
+function imageCaption(imageUrl) {
+    const page = imageUrl.match(/\/pages\/(\d+)\/images\//)?.[1];
+    return page ? `Question image · page ${page}` : 'Question image';
 }
 
 function Instructions({ test, onCancel, onStart }) { return <div className="rounded-2xl border border-cyan-200 bg-cyan-50 p-5"><h2 className="font-display text-lg font-bold">Test instructions</h2><p className="mt-2 text-sm text-slate-600">{test.description || 'Read each question carefully. The timer starts when you start the test.'}</p><p className="mt-3 text-xs text-slate-700">Duration: {test.durationMinutes} minutes · Fullscreen required</p><div className="mt-5 flex gap-2"><button onClick={onCancel} className="rounded-xl border bg-white px-4 py-2 text-xs font-bold">Cancel</button><button onClick={onStart} className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white">Start test</button></div></div>; }

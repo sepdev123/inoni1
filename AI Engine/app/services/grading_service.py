@@ -20,7 +20,8 @@ class GradingService:
             points = int(question.get("points", 0))
             total_points += points
 
-            rubric = question.get("metadata", {}).get("marking_scheme") or question.get("metadata", {}).get("grading")
+            metadata = question.get("metadata", {})
+            rubric = metadata.get("marking_scheme") or metadata.get("grading") or metadata.get("rubric")
             is_manual_review = question.get("type") == "open_question" and rubric
             manual_score = submitted.get("score") if is_manual_review else None
             if manual_score is not None:

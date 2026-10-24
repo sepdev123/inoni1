@@ -1,0 +1,1177 @@
+const express = require('express');
+const crypto = require('node:crypto');
+
+const MANAGER_ROLES = new Set(['dos']);
+
+function positiveInteger(value) {
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number > 0 ? number : null;
+}
+
+function uniquePositiveIntegers(values) {
+  if (!Array.isArray(values)) return null;
+  const result = [...new Set(values.map(positiveInteger))];
+  return result.length === values.length && result.every(Boolean) ? result : null;
+}
+
+function interleaveClasses(students) {
+  const byClass = new Map();
+  for (const student of students) {
+    const bucket = byClass.get(student.classId) || [];
+    bucket.push(student);
+    byClass.set(student.classId, bucket);
+  }
+  const queues = [...byClass.entries()]
+    .sort(([left], [right]) => left - right)
+    .map(([, queue]) => queue);
+  const result = [];
+  while (queues.some((queue) => queue.length)) {
+    for (const queue of queues) {
+      if (queue.length) result.push(queue.shift());
+    }
+  }
+  return result;
+}
+
+function seededShuffle(items, seed) {
+  let state = Number(seed) >>> 0;
+  if (!state) state = 1;
+  const result = [...items];
+  for (let index = result.length - 1; index > 0; index -= 1) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    const swap = state % (index + 1);
+    [result[index], result[swap]] = [result[swap], result[index]];
+  }
+  return result;
+}
+
+function seatIsBlocked(roomId, rowNumber, seatNumber, settings) {
+  const explicit = Array.isArray(settings.blockedSeats) && settings.blockedSeats.some((seat) => (
+    Number(seat.roomId) === Number(roomId)
+    && Number(seat.rowNumber) === Number(rowNumber)
+    && Number(seat.seatNumber) === Number(seatNumber)
+  ));
+  if (explicit) return true;
+  const emptySeatEvery = Math.max(0, Math.min(10, Number(settings.emptySeatEvery) || 0));
+  if (!emptySeatEvery) return false;
+  const index = (rowNumber - 1) * Number(settings.seatsPerRow || 1) + seatNumber;
+  return index % emptySeatEvery === 0;
+}
+
+function createSeatPlan(students, rooms, settings = {}, requestedSeed = null) {
+  if (!rooms.length) throw Object.assign(new Error('Select at least one active examination room.'), { statusCode: 400 });
+  const emptySeatEvery = Math.max(0, Math.min(10, Number(settings.emptySeatEvery) || 0));
+  const capacityAfterEmptySeats = (room) => {
+    let capacity = 0;
+    for (let index = 0; index < room.capacity; index += 1) {
+      const rowNumber = Math.floor(index / room.seatsPerRow) + 1;
+      const seatNumber = (index % room.seatsPerRow) + 1;
+      const explicit = Array.isArray(settings.blockedSeats) && settings.blockedSeats.some((seat) => (
+        Number(seat.roomId) === Number(room.id)
+        && Number(seat.rowNumber) === rowNumber
+        && Number(seat.seatNumber) === seatNumber
+      ));
+      const recurring = emptySeatEvery > 0 && (index + 1) % emptySeatEvery === 0;
+      if (!explicit && !recurring) capacity += 1;
+    }
+    return capacity;
+  };
+  const usableCapacity = rooms.reduce((total, room) => total + capacityAfterEmptySeats(room), 0);
+  const totalCapacity = rooms.reduce((total, room) => total + room.capacity, 0);
+  if (students.length > usableCapacity) {
+    const additionalSeats = students.length - usableCapacity;
+    throw Object.assign(
+      new Error(`There are ${students.length} students but only ${usableCapacity} seats are usable with these settings. Add ${additionalSeats} more ${additionalSeats === 1 ? 'seat' : 'seats'} or select additional rooms.`),
+      { statusCode: 409 },
+    );
+  }
+
+  const seed = settings.randomizationEnabled
+    ? (Number.isSafeInteger(Number(requestedSeed)) && Number(requestedSeed) !== 0
+      ? Number(requestedSeed) >>> 0
+      : crypto.randomInt(1, 0x7fffffff))
+    : null;
+  const mixesClasses = settings.mixClasses !== false;
+  let orderedStudents;
+  if (seed === null) {
+    orderedStudents = mixesClasses
+      ? interleaveClasses(students)
+      : [...students].sort((left, right) => left.classId - right.classId || left.id - right.id);
+  } else if (mixesClasses) {
+    const classGroups = new Map();
+    for (const student of students) {
+      const group = classGroups.get(student.classId) || [];
+      group.push(student);
+      classGroups.set(student.classId, group);
+    }
+    const randomizedGroups = [...classGroups.entries()].sort(([left], [right]) => left - right)
+      .map(([classId, group], index) => seededShuffle(group, seed + classId + index));
+    const queues = randomizedGroups;
+    orderedStudents = [];
+    while (queues.some((queue) => queue.length)) {
+      for (const queue of queues) {
+        if (queue.length) orderedStudents.push(queue.shift());
+      }
+    }
+  } else {
+    orderedStudents = seededShuffle(students, seed);
+  }
+  const perRoom = rooms.map((room) => ({ room, students: [] }));
+  const availableRooms = () => perRoom.filter(({ room, students: assigned }) => assigned.length < capacityAfterEmptySeats(room));
+  if (settings.keepClassesTogether) {
+    const classGroups = new Map();
+    for (const student of orderedStudents) {
+      const queue = classGroups.get(student.classId) || [];
+      queue.push(student);
+      classGroups.set(student.classId, queue);
+    }
+    for (const queue of classGroups.values()) {
+      while (queue.length) {
+        const available = availableRooms();
+        const destination = available
+          .filter(({ room, students: assigned }) => capacityAfterEmptySeats(room) - assigned.length >= queue.length)
+          .sort((left, right) => {
+            const leftGroup = left.students.some((student) => student.classId === queue[0].classId) ? 0 : left.students.length ? 2 : 1;
+            const rightGroup = right.students.some((student) => student.classId === queue[0].classId) ? 0 : right.students.length ? 2 : 1;
+            return leftGroup - rightGroup
+              || (capacityAfterEmptySeats(left.room) - left.students.length)
+                - (capacityAfterEmptySeats(right.room) - right.students.length)
+              || left.room.id - right.room.id;
+          })[0]
+          || available.sort((left, right) => (
+            capacityAfterEmptySeats(right.room) - right.students.length
+            - capacityAfterEmptySeats(left.room) + left.students.length
+          ) || left.room.id - right.room.id)[0];
+        if (!destination) throw new Error('The selected rooms do not have enough capacity.');
+        const remaining = capacityAfterEmptySeats(destination.room) - destination.students.length;
+        destination.students.push(...queue.splice(0, remaining));
+      }
+    }
+  } else {
+    for (const student of orderedStudents) {
+      const available = availableRooms();
+      const destination = settings.spreadAcrossRooms === false
+        ? available[0]
+        : available.sort((left, right) => left.students.length - right.students.length || left.room.id - right.room.id)[0];
+      if (!destination) throw new Error('The selected rooms do not have enough capacity.');
+      destination.students.push(student);
+    }
+  }
+
+  const allocations = [];
+  let separationLimitations = 0;
+  for (const { room, students: assigned } of perRoom) {
+    const seats = [];
+    for (let row = 1; row <= room.numberOfRows && seats.length < room.capacity; row += 1) {
+      for (let seat = 1; seat <= room.seatsPerRow && seats.length < room.capacity; seat += 1) {
+        seats.push({ rowNumber: row, seatNumber: seat });
+      }
+    }
+    const usableSeats = seats.filter((seat) => !seatIsBlocked(room.id, seat.rowNumber, seat.seatNumber, {
+      ...settings,
+      seatsPerRow: room.seatsPerRow,
+    }));
+    if (usableSeats.length < assigned.length) {
+      throw Object.assign(
+        new Error(`Leaving seats empty reduces ${room.roomName} to ${usableSeats.length} usable seats, but ${assigned.length} students are assigned there.`),
+        { statusCode: 409 },
+      );
+    }
+    const pending = [...assigned];
+    const seated = [];
+    while (pending.length) {
+      const student = pending.shift();
+      const minGap = settings.separateSameClass
+        ? Math.max(1, Math.min(8, Number(settings.minimumSameClassGap) || 1))
+        : 0;
+      const candidateIndex = usableSeats.findIndex((seat) => !seated.some((placed) => (
+        placed.student.classId === student.classId
+        && placed.seat.rowNumber === seat.rowNumber
+        && Math.abs(placed.seat.seatNumber - seat.seatNumber) <= minGap
+      )));
+      const seatIndex = candidateIndex < 0 ? 0 : candidateIndex;
+      if (candidateIndex < 0 && minGap > 0) separationLimitations += 1;
+      const [seat] = usableSeats.splice(seatIndex, 1);
+      seated.push({ student, seat });
+      allocations.push({
+        studentId: student.id,
+        classId: student.classId,
+        roomId: room.id,
+        rowNumber: seat.rowNumber,
+        seatNumber: seat.seatNumber,
+        seatLabel: `R${seat.rowNumber}-S${seat.seatNumber}`,
+      });
+    }
+  }
+  return {
+    allocations,
+    seed,
+    totalStudents: students.length,
+    totalCapacity,
+    usableCapacity,
+    separationLimitations,
+  };
+}
+
+function createExamAllocationRouter({ pool, requireAuth, authorize }) {
+  const router = express.Router();
+  router.get('/student/allocations', requireAuth, authorize('admin', 'dos', 'teacher', 'student'), async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    if (!schoolId) return;
+    const [allocations] = await pool.query(`
+      SELECT es.id AS "sessionId", es.exam_name AS "examName",
+        es.academic_year AS "academicYear", es.term, es.exam_date AS "examDate",
+        es.start_time AS "startTime", es.end_time AS "endTime", es.status AS "sessionStatus",
+        r.room_name AS "roomName", r.room_code AS "roomCode", r.location,
+        a.row_number AS "rowNumber", a.seat_number AS "seatNumber",
+        a.seat_label AS "seatLabel", c.name AS "className"
+      FROM students s
+      JOIN exam_allocations a ON a.student_id = s.id AND a.school_id = s.school_id
+      JOIN examination_sessions es ON es.id = a.examination_session_id AND es.school_id = a.school_id
+      JOIN examination_rooms r ON r.id = a.room_id AND r.school_id = a.school_id
+      LEFT JOIN student_classes sc ON sc.student_id = s.id AND sc.school_id = s.school_id
+      LEFT JOIN classes c ON c.id = sc.class_id AND c.school_id = sc.school_id
+      WHERE s.school_id = ? AND s.user_id = ? AND es.status IN ('published', 'completed')
+      ORDER BY es.exam_date, es.start_time`, [schoolId, req.user.sub]);
+    res.json({ allocations });
+  });
+  router.get('/parent/allocations', requireAuth, authorize('parent'), async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    if (!schoolId) return;
+    const [allocations] = await pool.query(`
+      SELECT s.id AS "studentId", s.full_name AS "studentName",
+        es.id AS "sessionId", es.exam_name AS "examName",
+        es.academic_year AS "academicYear", es.term, es.exam_date AS "examDate",
+        es.start_time AS "startTime", es.end_time AS "endTime", es.status AS "sessionStatus",
+        r.room_name AS "roomName", r.room_code AS "roomCode", r.location,
+        a.row_number AS "rowNumber", a.seat_number AS "seatNumber",
+        a.seat_label AS "seatLabel",
+        (SELECT c.name FROM student_classes sc
+         JOIN classes c ON c.id = sc.class_id AND c.school_id = sc.school_id
+         WHERE sc.student_id = s.id AND sc.school_id = s.school_id
+         ORDER BY sc.class_id LIMIT 1) AS "className"
+      FROM parent_students ps
+      JOIN students s ON s.id = ps.student_id AND s.school_id = ps.school_id
+      JOIN exam_allocations a ON a.student_id = s.id AND a.school_id = s.school_id
+      JOIN examination_sessions es ON es.id = a.examination_session_id AND es.school_id = a.school_id
+      JOIN examination_rooms r ON r.id = a.room_id AND r.school_id = a.school_id
+      WHERE ps.school_id = ? AND ps.parent_id = ? AND es.status IN ('published', 'completed')
+      ORDER BY s.full_name, es.exam_date, es.start_time`,
+    [schoolId, req.user.sub]);
+    res.json({ allocations });
+  });
+  router.use(requireAuth, authorize('admin', 'dos', 'teacher'));
+
+  function schoolIdFor(req, res) {
+    const schoolId = positiveInteger(req.user?.schoolId ?? req.user?.school_id);
+    if (!schoolId) {
+      res.status(403).json({ error: 'This account must be assigned to a school to use exam allocation.' });
+      return null;
+    }
+    return schoolId;
+  }
+
+  function requireManager(req, res) {
+    if (!MANAGER_ROLES.has(req.user?.role)) {
+      res.status(403).json({ error: 'Only the DOS can manage examination allocations.' });
+      return false;
+    }
+    return true;
+  }
+
+  function validSessionId(req, res) {
+    const sessionId = positiveInteger(req.params.id);
+    if (!sessionId) {
+      res.status(400).json({ error: 'A valid examination session is required.' });
+      return null;
+    }
+    return sessionId;
+  }
+
+  async function insertAudit(connection, schoolId, sessionId, action, userId, details) {
+    await connection.query(
+      'INSERT INTO exam_allocation_audit_logs (school_id, examination_session_id, action, performed_by, details) VALUES (?, ?, ?, ?, ?::jsonb)',
+      [schoolId, sessionId, action, userId, JSON.stringify(details || {})],
+    );
+  }
+
+  async function getSession(connection, schoolId, sessionId, lock = false) {
+    const [rows] = await connection.query(
+      `SELECT id, exam_name AS "examName", academic_year AS "academicYear", term,
+        exam_date AS "examDate", start_time AS "startTime", end_time AS "endTime", status
+       FROM examination_sessions
+       WHERE school_id = ? AND id = ?${lock ? ' FOR UPDATE' : ''}`,
+      [schoolId, sessionId],
+    );
+    return rows[0] || null;
+  }
+
+  async function getParticipatingStudents(connection, schoolId, sessionId) {
+    const [students] = await connection.query(`
+      SELECT DISTINCT ON (s.id) s.id, s.full_name AS "fullName",
+        s.admission_number AS "admissionNumber", c.id AS "classId", c.name AS "className"
+      FROM examination_session_classes esc
+      JOIN classes c ON c.id = esc.class_id AND c.school_id = esc.school_id AND c.is_active = TRUE
+      JOIN student_classes sc ON sc.class_id = c.id AND sc.school_id = esc.school_id
+      JOIN students s ON s.id = sc.student_id AND s.school_id = esc.school_id AND s.status = 'active'
+      WHERE esc.school_id = ? AND esc.examination_session_id = ?
+      ORDER BY s.id, c.id`,
+      [schoolId, sessionId],
+    );
+    return students;
+  }
+
+  async function buildAllocationPreview(connection, schoolId, sessionId, seed) {
+    const session = await getSession(connection, schoolId, sessionId);
+    if (!session) throw Object.assign(new Error('Examination session not found.'), { statusCode: 404 });
+    const [rooms] = await connection.query(`
+      SELECT r.id, r.room_name AS "roomName", r.room_code AS "roomCode", r.location,
+        r.capacity, r.number_of_rows AS "numberOfRows", r.seats_per_row AS "seatsPerRow"
+      FROM examination_session_rooms esr
+      JOIN examination_rooms r ON r.id = esr.room_id AND r.school_id = esr.school_id
+      WHERE esr.school_id = ? AND esr.examination_session_id = ? AND r.is_active = TRUE
+      ORDER BY r.id`, [schoolId, sessionId]);
+    const students = await getParticipatingStudents(connection, schoolId, sessionId);
+    const [settingRows] = await connection.query(
+      'SELECT settings_json AS settings FROM exam_allocation_settings WHERE school_id = ? AND examination_session_id = ?',
+      [schoolId, sessionId],
+    );
+    const settings = settingRows[0]?.settings || {};
+    const plan = createSeatPlan(students, rooms, settings, seed);
+    if (students.length) {
+      const studentIds = students.map((student) => student.id);
+      const [conflicts] = await connection.query(`
+        SELECT DISTINCT s.full_name AS "fullName", es.exam_name AS "examName"
+        FROM exam_allocations a
+        JOIN examination_sessions es ON es.id = a.examination_session_id AND es.school_id = a.school_id
+        JOIN students s ON s.id = a.student_id AND s.school_id = a.school_id
+        WHERE a.school_id = ? AND a.student_id IN (?)
+          AND es.id <> ? AND es.exam_date = ?
+          AND es.start_time < ? AND es.end_time > ?
+          AND es.status IN ('allocated', 'published', 'completed')`,
+      [schoolId, studentIds, sessionId, session.examDate, session.endTime, session.startTime]);
+      if (conflicts.length) {
+        throw Object.assign(new Error(
+          `Some students already have an overlapping examination allocation: ${conflicts.slice(0, 3).map((entry) => `${entry.fullName} (${entry.examName})`).join(', ')}.`,
+        ), { statusCode: 409 });
+      }
+    }
+    const classByStudent = new Map(students.map((student) => [student.id, student]));
+    const previewStudents = plan.allocations.map((allocation) => {
+      const student = classByStudent.get(allocation.studentId);
+      const room = rooms.find((candidate) => candidate.id === allocation.roomId);
+      return {
+        ...student,
+        ...allocation,
+        roomName: room?.roomName,
+        allocationId: null,
+        isPreview: true,
+      };
+    });
+    const previewRooms = rooms.map((room) => {
+      const occupiedSeats = plan.allocations.filter((allocation) => allocation.roomId === room.id).length;
+      return { ...room, occupiedSeats, emptySeats: room.capacity - occupiedSeats };
+    });
+    return {
+      session,
+      rooms: previewRooms,
+      students: previewStudents,
+      settings,
+      preview: {
+        totalStudents: plan.totalStudents,
+        totalCapacity: plan.totalCapacity,
+        usableCapacity: plan.usableCapacity,
+        randomizationSeed: plan.seed,
+        separationLimitations: plan.separationLimitations,
+      },
+    };
+  }
+
+  async function readSessionBundle(schoolId, sessionId) {
+    const connection = await pool.getConnection();
+    try {
+      const session = await getSession(connection, schoolId, sessionId);
+      if (!session) return null;
+      const [classes] = await connection.query(`
+          SELECT c.id, c.name, c.academic_year AS "academicYear"
+          FROM examination_session_classes esc
+          JOIN classes c ON c.id = esc.class_id AND c.school_id = esc.school_id
+          WHERE esc.school_id = ? AND esc.examination_session_id = ? ORDER BY c.name`, [schoolId, sessionId]);
+      const [rooms] = await connection.query(`
+          SELECT r.id, r.room_name AS "roomName", r.room_code AS "roomCode", r.location,
+            r.capacity, r.number_of_rows AS "numberOfRows", r.seats_per_row AS "seatsPerRow",
+            r.is_active AS "isActive"
+          FROM examination_session_rooms esr
+          JOIN examination_rooms r ON r.id = esr.room_id AND r.school_id = esr.school_id
+          WHERE esr.school_id = ? AND esr.examination_session_id = ? ORDER BY r.room_name`, [schoolId, sessionId]);
+      const [settings] = await connection.query(
+        'SELECT settings_json AS settings FROM exam_allocation_settings WHERE school_id = ? AND examination_session_id = ?',
+        [schoolId, sessionId],
+      );
+      const [students] = await connection.query(`
+          SELECT DISTINCT ON (s.id) s.id, s.full_name AS "fullName",
+            s.admission_number AS "admissionNumber", c.id AS "classId", c.name AS "className",
+            a.id AS "allocationId", a.room_id AS "roomId", r.room_name AS "roomName",
+            a.row_number AS "rowNumber", a.seat_number AS "seatNumber", a.seat_label AS "seatLabel",
+            a.status AS "allocationStatus"
+          FROM examination_session_classes esc
+          JOIN classes c ON c.id = esc.class_id AND c.school_id = esc.school_id AND c.is_active = TRUE
+          JOIN student_classes sc ON sc.class_id = c.id AND sc.school_id = esc.school_id
+          JOIN students s ON s.id = sc.student_id AND s.school_id = esc.school_id AND s.status = 'active'
+          LEFT JOIN exam_allocations a ON a.school_id = s.school_id
+            AND a.examination_session_id = esc.examination_session_id AND a.student_id = s.id
+          LEFT JOIN examination_rooms r ON r.id = a.room_id AND r.school_id = a.school_id
+          WHERE esc.school_id = ? AND esc.examination_session_id = ?
+          ORDER BY s.id, c.id`, [schoolId, sessionId]);
+      return { session, classes, rooms, settings: settings[0]?.settings || {}, students };
+    } finally {
+      connection.release();
+    }
+  }
+
+  router.get('/dashboard', async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    if (!schoolId) return;
+    const [sessions] = await pool.query(`
+      SELECT es.id, es.exam_name AS "examName", es.academic_year AS "academicYear",
+        es.term, es.exam_date AS "examDate", es.start_time AS "startTime",
+        es.end_time AS "endTime", es.status,
+        COUNT(DISTINCT esc.class_id) AS "classCount",
+        COUNT(DISTINCT er.id) AS "roomCount",
+        COUNT(DISTINCT a.student_id) AS "allocatedCount"
+      FROM examination_sessions es
+      LEFT JOIN examination_session_classes esc
+        ON esc.school_id = es.school_id AND esc.examination_session_id = es.id
+      LEFT JOIN examination_session_rooms esr
+        ON esr.school_id = es.school_id AND esr.examination_session_id = es.id
+      LEFT JOIN examination_rooms er ON er.id = esr.room_id AND er.school_id = es.school_id
+      LEFT JOIN exam_allocations a ON a.school_id = es.school_id AND a.examination_session_id = es.id
+      WHERE es.school_id = ?
+      GROUP BY es.id ORDER BY es.exam_date DESC, es.id DESC`, [schoolId]);
+    const sessionId = positiveInteger(req.query.sessionId) || sessions[0]?.id;
+    const [[classes], [rooms], [activities], [rawStats]] = await Promise.all([
+      pool.query('SELECT id, name, academic_year AS "academicYear" FROM classes WHERE school_id = ? AND is_active = TRUE ORDER BY name', [schoolId]),
+      pool.query(`
+        SELECT r.id, r.room_name AS "roomName", r.room_code AS "roomCode", r.location,
+          r.capacity, r.number_of_rows AS "numberOfRows", r.seats_per_row AS "seatsPerRow",
+          r.is_active AS "isActive",
+          COALESCE((SELECT COUNT(*) FROM exam_allocations a WHERE a.school_id = r.school_id
+            AND a.room_id = r.id AND a.examination_session_id = ?), 0) AS "occupiedSeats"
+        FROM examination_rooms r WHERE r.school_id = ? ORDER BY r.is_active DESC, r.room_name`, [sessionId || null, schoolId]),
+      pool.query(`
+        SELECT action, details, created_at AS "createdAt"
+        FROM exam_allocation_audit_logs WHERE school_id = ?
+        ORDER BY created_at DESC LIMIT 8`, [schoolId]),
+      sessionId ? pool.query(`
+        SELECT
+          (SELECT COUNT(DISTINCT s.id)
+           FROM examination_session_classes esc
+           JOIN student_classes sc ON sc.class_id = esc.class_id AND sc.school_id = esc.school_id
+           JOIN students s ON s.id = sc.student_id AND s.school_id = esc.school_id AND s.status = 'active'
+           WHERE esc.school_id = ? AND esc.examination_session_id = ?) AS "selectedStudents",
+          (SELECT COUNT(*) FROM exam_allocations
+           WHERE school_id = ? AND examination_session_id = ?) AS "allocatedStudents",
+          (SELECT COALESCE(SUM(r.capacity), 0)
+           FROM examination_session_rooms esr
+           JOIN examination_rooms r ON r.id = esr.room_id AND r.school_id = esr.school_id
+           WHERE esr.school_id = ? AND esr.examination_session_id = ? AND r.is_active = TRUE) AS "totalAvailableSeats"`,
+      [schoolId, sessionId, schoolId, sessionId, schoolId, sessionId])
+        : Promise.resolve([[]]),
+    ]);
+    const stats = rawStats[0] || { selectedStudents: 0, allocatedStudents: 0, totalAvailableSeats: 0 };
+    const sessionBundle = sessionId ? await readSessionBundle(schoolId, sessionId) : null;
+    const unallocatedStudents = (sessionBundle?.students || []).filter((student) => !student.allocationId);
+    res.json({
+      sessions,
+      classes,
+      rooms,
+      activities,
+      currentSession: sessionBundle,
+      stats: {
+        ...stats,
+        unallocatedStudents: unallocatedStudents.length,
+        occupancyRate: Number(stats.totalAvailableSeats)
+          ? Math.round((Number(stats.allocatedStudents) / Number(stats.totalAvailableSeats)) * 100)
+          : 0,
+      },
+    });
+  });
+
+  router.get('/sessions/:id/students', async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    const sessionId = validSessionId(req, res);
+    if (!schoolId || !sessionId) return;
+    const bundle = await readSessionBundle(schoolId, sessionId);
+    if (!bundle) return res.status(404).json({ error: 'Examination session not found.' });
+    res.json({ students: bundle.students });
+  });
+
+  router.get('/sessions/:id/allocations', async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    const sessionId = validSessionId(req, res);
+    if (!schoolId || !sessionId) return;
+    const bundle = await readSessionBundle(schoolId, sessionId);
+    if (!bundle) return res.status(404).json({ error: 'Examination session not found.' });
+    res.json(bundle);
+  });
+
+  router.get('/sessions/:id/preview', async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    const sessionId = validSessionId(req, res);
+    if (!schoolId || !sessionId) return;
+    const connection = await pool.getConnection();
+    try {
+      const preview = await buildAllocationPreview(connection, schoolId, sessionId, req.query.seed);
+      res.json(preview);
+    } finally {
+      connection.release();
+    }
+  });
+
+  router.get('/sessions/:id/reports', async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    const sessionId = validSessionId(req, res);
+    if (!schoolId || !sessionId) return;
+    const reportType = String(req.query.type || 'allocations');
+    const supportedReports = new Set(['allocations', 'room-attendance', 'unallocated', 'classes', 'capacity']);
+    if (!supportedReports.has(reportType)) {
+      return res.status(400).json({ error: 'Choose allocations, room-attendance, unallocated, classes or capacity.' });
+    }
+    const bundle = await readSessionBundle(schoolId, sessionId);
+    if (!bundle) return res.status(404).json({ error: 'Examination session not found.' });
+    const allStudents = bundle.students;
+    let rows;
+    let title;
+    let columns;
+    if (reportType === 'unallocated') {
+      rows = allStudents.filter((student) => !student.allocationId);
+      title = 'Students without seats';
+      columns = ['admissionNumber', 'fullName', 'className'];
+    } else if (reportType === 'room-attendance') {
+      const roomId = positiveInteger(req.query.roomId);
+      rows = allStudents.filter((student) => student.allocationId && (!roomId || Number(student.roomId) === roomId));
+      title = 'Room attendance list';
+      columns = ['admissionNumber', 'fullName', 'className', 'roomName', 'rowNumber', 'seatNumber', 'seatLabel'];
+    } else if (reportType === 'classes') {
+      rows = bundle.classes.map((classItem) => {
+        const classStudents = allStudents.filter((student) => Number(student.classId) === Number(classItem.id));
+        return {
+          classId: classItem.id,
+          className: classItem.name,
+          totalStudents: classStudents.length,
+          allocatedStudents: classStudents.filter((student) => student.allocationId).length,
+          unallocatedStudents: classStudents.filter((student) => !student.allocationId).length,
+        };
+      });
+      title = 'Class allocation summary';
+      columns = ['className', 'totalStudents', 'allocatedStudents', 'unallocatedStudents'];
+    } else if (reportType === 'capacity') {
+      rows = bundle.rooms.map((room) => {
+        const occupied = allStudents.filter((student) => Number(student.roomId) === Number(room.id)).length;
+        return { ...room, occupiedSeats: occupied, emptySeats: Math.max(room.capacity - occupied, 0) };
+      });
+      title = 'Room capacity';
+      columns = ['roomName', 'roomCode', 'capacity', 'occupiedSeats', 'emptySeats'];
+    } else {
+      rows = allStudents.filter((student) => student.allocationId);
+      title = 'Student seating allocations';
+      columns = ['admissionNumber', 'fullName', 'className', 'roomName', 'rowNumber', 'seatNumber', 'seatLabel', 'allocationStatus'];
+    }
+    const roomId = reportType === 'room-attendance' ? positiveInteger(req.query.roomId) : null;
+    if (reportType === 'room-attendance' && req.query.roomId && !roomId) {
+      return res.status(400).json({ error: 'Choose a valid examination room.' });
+    }
+    res.json({
+      reportType,
+      title,
+      columns,
+      generatedAt: new Date().toISOString(),
+      session: bundle.session,
+      rooms: bundle.rooms,
+      rows,
+    });
+  });
+
+  router.get('/rooms', async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    if (!schoolId) return;
+    const [rooms] = await pool.query(`
+      SELECT r.id, r.room_name AS "roomName", r.room_code AS "roomCode", r.location,
+        r.capacity, r.number_of_rows AS "numberOfRows", r.seats_per_row AS "seatsPerRow",
+        r.description, r.is_active AS "isActive", r.created_at AS "createdAt"
+      FROM examination_rooms r WHERE r.school_id = ? ORDER BY r.is_active DESC, r.room_name`, [schoolId]);
+    res.json({ rooms });
+  });
+
+  router.post('/rooms', async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    if (!schoolId || !requireManager(req, res)) return;
+    const roomName = String(req.body?.roomName || '').trim();
+    const roomCode = String(req.body?.roomCode || '').trim().toUpperCase();
+    const capacity = positiveInteger(req.body?.capacity);
+    const numberOfRows = positiveInteger(req.body?.numberOfRows);
+    const seatsPerRow = positiveInteger(req.body?.seatsPerRow);
+    if (!roomName || roomName.length > 120 || !roomCode || roomCode.length > 40
+      || !capacity || !numberOfRows || !seatsPerRow || capacity > numberOfRows * seatsPerRow) {
+      return res.status(400).json({ error: 'Enter a room name, unique code, positive capacity, and row layout that can fit that capacity.' });
+    }
+    try {
+      const [result] = await pool.query(`
+        INSERT INTO examination_rooms (school_id, room_name, room_code, location, capacity,
+          number_of_rows, seats_per_row, description)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [schoolId, roomName, roomCode, String(req.body.location || '').trim() || null, capacity,
+        numberOfRows, seatsPerRow, String(req.body.description || '').trim() || null]);
+      res.status(201).json({ id: result.insertId, message: 'Examination room created.' });
+    } catch (error) {
+      if (error.code === '23505') return res.status(409).json({ error: 'A room with this name or code already exists.' });
+      throw error;
+    }
+  });
+
+  router.put('/rooms/:id', async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    const roomId = positiveInteger(req.params.id);
+    if (!schoolId || !requireManager(req, res)) return;
+    const roomName = String(req.body?.roomName || '').trim();
+    const roomCode = String(req.body?.roomCode || '').trim().toUpperCase();
+    const capacity = positiveInteger(req.body?.capacity);
+    const numberOfRows = positiveInteger(req.body?.numberOfRows);
+    const seatsPerRow = positiveInteger(req.body?.seatsPerRow);
+    if (!roomId || !roomName || roomName.length > 120 || !roomCode || roomCode.length > 40
+      || !capacity || !numberOfRows || !seatsPerRow || capacity > numberOfRows * seatsPerRow) {
+      return res.status(400).json({ error: 'Enter a room name, unique code, positive capacity, and row layout that can fit that capacity.' });
+    }
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [[seatUsage]] = await connection.query(`
+        SELECT COUNT(*) AS count, COALESCE(MAX(row_number), 0) AS "maxRow",
+          COALESCE(MAX(seat_number), 0) AS "maxSeat"
+        FROM exam_allocations WHERE school_id = ? AND room_id = ?`,
+      [schoolId, roomId]);
+      if (!seatUsage || Number(seatUsage.count) > capacity
+        || Number(seatUsage.maxRow) > numberOfRows || Number(seatUsage.maxSeat) > seatsPerRow) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'The updated room layout cannot fit its existing allocated seats. Reset or move those allocations first.' });
+      }
+      const [result] = await connection.query(`
+        UPDATE examination_rooms SET room_name = ?, room_code = ?, location = ?, capacity = ?,
+          number_of_rows = ?, seats_per_row = ?, description = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE school_id = ? AND id = ?`,
+      [roomName, roomCode, String(req.body.location || '').trim() || null, capacity,
+        numberOfRows, seatsPerRow, String(req.body.description || '').trim() || null, schoolId, roomId]);
+      if (!result.affectedRows) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Examination room not found.' });
+      }
+      await connection.commit();
+      res.json({ message: 'Examination room updated.' });
+    } catch (error) {
+      await connection.rollback();
+      if (error.code === '23505') return res.status(409).json({ error: 'A room with this name or code already exists.' });
+      throw error;
+    } finally {
+      connection.release();
+    }
+  });
+
+  router.delete('/rooms/:id', async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    const roomId = positiveInteger(req.params.id);
+    if (!schoolId || !requireManager(req, res)) return;
+    if (!roomId) return res.status(400).json({ error: 'Choose a valid examination room.' });
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [rooms] = await connection.query(
+        'SELECT id FROM examination_rooms WHERE school_id = ? AND id = ? FOR UPDATE',
+        [schoolId, roomId],
+      );
+      if (!rooms.length) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Examination room not found.' });
+      }
+      const [references] = await connection.query(`
+        SELECT
+          (SELECT COUNT(*) FROM examination_session_rooms
+           WHERE school_id = ? AND room_id = ?) AS "sessionCount",
+          (SELECT COUNT(*) FROM exam_allocations
+           WHERE school_id = ? AND room_id = ?) AS "allocationCount"`,
+      [schoolId, roomId, schoolId, roomId]);
+      if (Number(references[0]?.sessionCount) || Number(references[0]?.allocationCount)) {
+        await connection.rollback();
+        return res.status(409).json({
+          error: 'This room is used by examination sessions or has student allocations. Remove it from all sessions and allocations before deleting; you can deactivate it instead.',
+        });
+      }
+      await connection.query(
+        'DELETE FROM examination_rooms WHERE school_id = ? AND id = ? RETURNING id',
+        [schoolId, roomId],
+      );
+      await connection.commit();
+      res.json({ message: 'Examination room deleted.' });
+    } catch (error) {
+      await connection.rollback();
+      if (error.code === '23503') {
+        return res.status(409).json({
+          error: 'This room is referenced by an examination session or allocation and cannot be deleted. Deactivate it instead.',
+        });
+      }
+      throw error;
+    } finally {
+      connection.release();
+    }
+  });
+
+  router.patch('/rooms/:id/status', async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    const roomId = positiveInteger(req.params.id);
+    if (!schoolId || !requireManager(req, res)) return;
+    if (!roomId || typeof req.body?.isActive !== 'boolean') {
+      return res.status(400).json({ error: 'Choose whether this room should be active.' });
+    }
+    const [result] = await pool.query(`
+      UPDATE examination_rooms SET is_active = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE school_id = ? AND id = ?`, [req.body.isActive, schoolId, roomId]);
+    if (!result.affectedRows) return res.status(404).json({ error: 'Examination room not found.' });
+    res.json({ message: req.body.isActive ? 'Room activated.' : 'Room deactivated.' });
+  });
+
+  async function saveSessionLinks(connection, schoolId, sessionId, classIds, roomIds) {
+    const [classCount] = await connection.query(
+      'SELECT COUNT(*) AS count FROM classes WHERE school_id = ? AND is_active = TRUE AND id = ANY(?::INTEGER[])',
+      [schoolId, classIds],
+    );
+    let roomCount;
+    if (roomIds.length) {
+      [roomCount] = await connection.query(
+        'SELECT COUNT(*) AS count FROM examination_rooms WHERE school_id = ? AND is_active = TRUE AND id = ANY(?::BIGINT[])',
+        [schoolId, roomIds],
+      );
+    } else {
+      roomCount = [{ count: 0 }];
+    }
+    if (Number(classCount[0]?.count) !== classIds.length) throw Object.assign(new Error('One or more selected classes are unavailable.'), { statusCode: 400 });
+    if (Number(roomCount[0]?.count) !== roomIds.length) throw Object.assign(new Error('One or more selected rooms are inactive or unavailable.'), { statusCode: 400 });
+    await connection.query('DELETE FROM examination_session_classes WHERE school_id = ? AND examination_session_id = ?', [schoolId, sessionId]);
+    await connection.query('DELETE FROM examination_session_rooms WHERE school_id = ? AND examination_session_id = ?', [schoolId, sessionId]);
+    for (const classId of classIds) {
+      await connection.query(
+        'INSERT INTO examination_session_classes (examination_session_id, class_id, school_id) VALUES (?, ?, ?) RETURNING examination_session_id',
+        [sessionId, classId, schoolId],
+      );
+    }
+    for (const roomId of roomIds) {
+      await connection.query(
+        'INSERT INTO examination_session_rooms (examination_session_id, room_id, school_id) VALUES (?, ?, ?) RETURNING examination_session_id',
+        [sessionId, roomId, schoolId],
+      );
+    }
+  }
+
+  function parseSessionInput(body) {
+    const examName = String(body?.examName || '').trim();
+    const academicYear = String(body?.academicYear || '').trim();
+    const term = String(body?.term || '').trim();
+    const examDate = String(body?.examDate || '').trim();
+    const startTime = String(body?.startTime || '').trim();
+    const endTime = String(body?.endTime || '').trim();
+    const parsedDate = new Date(`${examDate}T00:00:00Z`);
+    const startParts = startTime.split(':').map(Number);
+    const endParts = endTime.split(':').map(Number);
+    if (!examName || examName.length > 160 || !academicYear || academicYear.length > 30
+      || !term || term.length > 60 || !/^\d{4}-\d{2}-\d{2}$/.test(examDate)
+      || Number.isNaN(parsedDate.valueOf()) || parsedDate.toISOString().slice(0, 10) !== examDate
+      || !/^\d{2}:\d{2}$/.test(startTime) || !/^\d{2}:\d{2}$/.test(endTime)
+      || startParts[0] > 23 || endParts[0] > 23 || startParts[1] > 59 || endParts[1] > 59
+      || endTime <= startTime) {
+      return { error: 'Enter an examination name, academic year, term, date, and a valid start/end time.' };
+    }
+    const classIds = uniquePositiveIntegers(body.classIds);
+    const roomIds = uniquePositiveIntegers(body.roomIds);
+    if (!classIds || !classIds.length || !roomIds) {
+      return { error: 'Select at least one class and provide a valid list of rooms.' };
+    }
+    return { values: { examName, academicYear, term, examDate, startTime, endTime, classIds, roomIds } };
+  }
+
+  router.get('/sessions', async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    if (!schoolId) return;
+    const [sessions] = await pool.query(`
+      SELECT es.id, es.exam_name AS "examName", es.academic_year AS "academicYear",
+        es.term, es.exam_date AS "examDate", es.start_time AS "startTime",
+        es.end_time AS "endTime", es.status,
+        ARRAY(SELECT esc.class_id FROM examination_session_classes esc
+          WHERE esc.school_id = es.school_id AND esc.examination_session_id = es.id) AS "classIds",
+        ARRAY(SELECT esr.room_id FROM examination_session_rooms esr
+          WHERE esr.school_id = es.school_id AND esr.examination_session_id = es.id) AS "roomIds"
+      FROM examination_sessions es WHERE es.school_id = ?
+      ORDER BY es.exam_date DESC, es.id DESC`, [schoolId]);
+    res.json({ sessions });
+  });
+
+  router.post('/sessions', async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    if (!schoolId || !requireManager(req, res)) return;
+    const parsed = parseSessionInput(req.body);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const { examName, academicYear, term, examDate, startTime, endTime, classIds, roomIds } = parsed.values;
+      const [result] = await connection.query(`
+        INSERT INTO examination_sessions (school_id, exam_name, academic_year, term, exam_date,
+          start_time, end_time, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [schoolId, examName, academicYear, term, examDate, startTime, endTime, req.user.sub]);
+      await saveSessionLinks(connection, schoolId, result.insertId, classIds, roomIds);
+      await connection.query(`
+        INSERT INTO exam_allocation_settings (examination_session_id, school_id, updated_by)
+        VALUES (?, ?, ?) ON CONFLICT (examination_session_id) DO NOTHING
+        RETURNING examination_session_id`,
+      [result.insertId, schoolId, req.user.sub]);
+      await insertAudit(connection, schoolId, result.insertId, 'session_created', req.user.sub, { examName });
+      await connection.commit();
+      res.status(201).json({ id: result.insertId, message: 'Examination session created.' });
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  });
+
+  router.put('/sessions/:id', async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    const sessionId = validSessionId(req, res);
+    if (!schoolId || !sessionId || !requireManager(req, res)) return;
+    const parsed = parseSessionInput(req.body);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const session = await getSession(connection, schoolId, sessionId, true);
+      if (!session) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Examination session not found.' });
+      }
+      if (session.status !== 'draft') {
+        await connection.rollback();
+        return res.status(409).json({ error: 'Reset the current allocation before changing the examination session.' });
+      }
+      const { examName, academicYear, term, examDate, startTime, endTime, classIds, roomIds } = parsed.values;
+      await connection.query(`
+        UPDATE examination_sessions SET exam_name = ?, academic_year = ?, term = ?,
+          exam_date = ?, start_time = ?, end_time = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE school_id = ? AND id = ?`,
+      [examName, academicYear, term, examDate, startTime, endTime, schoolId, sessionId]);
+      await saveSessionLinks(connection, schoolId, sessionId, classIds, roomIds);
+      await insertAudit(connection, schoolId, sessionId, 'session_updated', req.user.sub, {});
+      await connection.commit();
+      res.json({ message: 'Examination session updated.' });
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  });
+
+  router.put('/sessions/:id/settings', async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    const sessionId = validSessionId(req, res);
+    if (!schoolId || !sessionId || !requireManager(req, res)) return;
+    const settings = req.body?.settings;
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+      return res.status(400).json({ error: 'Provide valid allocation settings.' });
+    }
+    const normalized = {
+      mixClasses: settings.mixClasses !== false,
+      spreadAcrossRooms: settings.spreadAcrossRooms !== false,
+      keepClassesTogether: Boolean(settings.keepClassesTogether),
+      separateSameClass: Boolean(settings.separateSameClass),
+      minimumSameClassGap: Math.max(0, Math.min(8, Number(settings.minimumSameClassGap) || 0)),
+      emptySeatEvery: Math.max(0, Math.min(10, Number(settings.emptySeatEvery) || 0)),
+      randomizationEnabled: Boolean(settings.randomizationEnabled),
+      blockedSeats: Array.isArray(settings.blockedSeats) ? settings.blockedSeats : [],
+    };
+    if (normalized.blockedSeats.length > 200 || normalized.blockedSeats.some((seat) => (
+      !positiveInteger(seat.roomId) || !positiveInteger(seat.rowNumber) || !positiveInteger(seat.seatNumber)
+    ))) {
+      return res.status(400).json({ error: 'Provide up to 200 valid room/row/seat exclusions.' });
+    }
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const session = await getSession(connection, schoolId, sessionId, true);
+      if (!session) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Examination session not found.' });
+      }
+      if (session.status !== 'draft') {
+        await connection.rollback();
+        return res.status(409).json({ error: 'Reset the current allocation before changing its settings.' });
+      }
+      const [sessionRooms] = await connection.query(`
+        SELECT r.id, r.number_of_rows AS "numberOfRows", r.seats_per_row AS "seatsPerRow", r.capacity
+        FROM examination_session_rooms esr
+        JOIN examination_rooms r ON r.id = esr.room_id AND r.school_id = esr.school_id
+        WHERE esr.school_id = ? AND esr.examination_session_id = ?`,
+      [schoolId, sessionId]);
+      const roomsById = new Map(sessionRooms.map((room) => [Number(room.id), room]));
+      const seenBlockedSeats = new Set();
+      for (const seat of normalized.blockedSeats) {
+        const room = roomsById.get(Number(seat.roomId));
+        const seatKey = `${seat.roomId}:${seat.rowNumber}:${seat.seatNumber}`;
+        if (!room || seat.rowNumber > room.numberOfRows || seat.seatNumber > room.seatsPerRow
+          || ((seat.rowNumber - 1) * room.seatsPerRow + seat.seatNumber) > room.capacity
+          || seenBlockedSeats.has(seatKey)) {
+          await connection.rollback();
+          return res.status(400).json({ error: 'Every excluded seat must be unique and inside an active room selected for this examination.' });
+        }
+        seenBlockedSeats.add(seatKey);
+      }
+      await connection.query(`
+        INSERT INTO exam_allocation_settings (examination_session_id, school_id, settings_json, updated_by)
+        VALUES (?, ?, ?::jsonb, ?)
+        ON CONFLICT (examination_session_id) DO UPDATE
+        SET settings_json = EXCLUDED.settings_json, updated_by = EXCLUDED.updated_by,
+            updated_at = CURRENT_TIMESTAMP
+        RETURNING examination_session_id`,
+      [sessionId, schoolId, JSON.stringify(normalized), req.user.sub]);
+      await insertAudit(connection, schoolId, sessionId, 'settings_updated', req.user.sub, {});
+      await connection.commit();
+      res.json({ message: 'Allocation settings saved.' });
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  });
+
+  router.post('/sessions/:id/generate', async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    const sessionId = validSessionId(req, res);
+    if (!schoolId || !sessionId || !requireManager(req, res)) return;
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const session = await getSession(connection, schoolId, sessionId, true);
+      if (!session) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Examination session not found.' });
+      }
+      if (['published', 'completed'].includes(session.status)) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'Published allocations cannot be overwritten.' });
+      }
+      if (session.status === 'allocated' && req.body?.replaceExisting !== true) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'This session already has a draft allocation. Confirm that you want to replace it.' });
+      }
+      const generated = await buildAllocationPreview(connection, schoolId, sessionId, req.body?.seed);
+      const plan = {
+        allocations: generated.students,
+        ...generated.preview,
+      };
+      await connection.query('DELETE FROM exam_allocations WHERE school_id = ? AND examination_session_id = ?', [schoolId, sessionId]);
+      for (const allocation of plan.allocations) {
+        await connection.query(`
+          INSERT INTO exam_allocations (school_id, examination_session_id, student_id, room_id,
+            row_number, seat_number, seat_label, status, allocated_by)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 'allocated', ?)`,
+        [schoolId, sessionId, allocation.studentId, allocation.roomId, allocation.rowNumber, allocation.seatNumber, allocation.seatLabel, req.user.sub]);
+      }
+      await connection.query(`
+        UPDATE examination_sessions SET status = 'allocated', updated_at = CURRENT_TIMESTAMP
+        WHERE school_id = ? AND id = ?`, [schoolId, sessionId]);
+      await insertAudit(connection, schoolId, sessionId, 'allocation_generated', req.user.sub, {
+        students: plan.totalStudents,
+        capacity: plan.totalCapacity,
+        seed: plan.seed,
+        separationLimitations: plan.separationLimitations,
+      });
+      await connection.commit();
+      res.json({
+        message: 'Student seating allocation generated.',
+        totalStudents: plan.totalStudents,
+        totalCapacity: plan.totalCapacity,
+        randomizationSeed: plan.seed,
+        separationLimitations: plan.separationLimitations,
+      });
+    } catch (error) {
+      await connection.rollback();
+      if (error.statusCode) return res.status(error.statusCode).json({ error: error.message });
+      throw error;
+    } finally {
+      connection.release();
+    }
+  });
+
+  router.patch('/allocations/:id/seat', async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    const allocationId = positiveInteger(req.params.id);
+    if (!schoolId || !requireManager(req, res)) return;
+    const roomId = positiveInteger(req.body?.roomId);
+    const rowNumber = positiveInteger(req.body?.rowNumber);
+    const seatNumber = positiveInteger(req.body?.seatNumber);
+    if (!allocationId || !roomId || !rowNumber || !seatNumber) {
+      return res.status(400).json({ error: 'Choose a valid room, row and seat.' });
+    }
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [rows] = await connection.query(`
+        SELECT a.id, a.examination_session_id AS "sessionId"
+        FROM exam_allocations a JOIN examination_sessions es
+          ON es.id = a.examination_session_id AND es.school_id = a.school_id
+        WHERE a.school_id = ? AND a.id = ? AND es.status = 'allocated' FOR UPDATE`,
+      [schoolId, allocationId]);
+      const allocation = rows[0];
+      if (!allocation) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Editable allocation not found.' });
+      }
+      const [seatRooms] = await connection.query(`
+        SELECT r.id FROM examination_session_rooms esr
+        JOIN examination_rooms r ON r.id = esr.room_id AND r.school_id = esr.school_id
+        WHERE esr.school_id = ? AND esr.examination_session_id = ?
+          AND r.id = ? AND r.is_active = TRUE
+          AND ? <= r.number_of_rows AND ? <= r.seats_per_row
+          AND ((? - 1) * r.seats_per_row + ?) <= r.capacity`,
+      [schoolId, allocation.sessionId, roomId, rowNumber, seatNumber, rowNumber, seatNumber]);
+      if (!seatRooms.length) {
+        await connection.rollback();
+        return res.status(400).json({ error: 'That seat is outside the selected active rooms or its capacity.' });
+      }
+      await connection.query(`
+        UPDATE exam_allocations SET room_id = ?, row_number = ?, seat_number = ?, seat_label = ?
+        WHERE school_id = ? AND id = ?`,
+      [roomId, rowNumber, seatNumber, `R${rowNumber}-S${seatNumber}`, schoolId, allocationId]);
+      await insertAudit(connection, schoolId, allocation.sessionId, 'seat_adjusted', req.user.sub, { allocationId, roomId, rowNumber, seatNumber });
+      await connection.commit();
+      res.json({ message: 'Student seat updated.' });
+    } catch (error) {
+      await connection.rollback();
+      if (error.code === '23505') return res.status(409).json({ error: 'That seat is already assigned to another student.' });
+      throw error;
+    } finally {
+      connection.release();
+    }
+  });
+
+  router.post('/sessions/:id/publish', async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    const sessionId = validSessionId(req, res);
+    if (!schoolId || !sessionId || !requireManager(req, res)) return;
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const session = await getSession(connection, schoolId, sessionId, true);
+      if (!session) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Examination session not found.' });
+      }
+      if (session.status !== 'allocated') {
+        await connection.rollback();
+        return res.status(409).json({ error: 'Generate an allocation before publishing it.' });
+      }
+      const [allocationCount] = await connection.query(
+        'SELECT COUNT(*) AS count FROM exam_allocations WHERE school_id = ? AND examination_session_id = ?',
+        [schoolId, sessionId],
+      );
+      const [studentCount] = await connection.query(`
+          SELECT COUNT(DISTINCT s.id) AS count
+          FROM examination_session_classes esc
+          JOIN student_classes sc ON sc.class_id = esc.class_id AND sc.school_id = esc.school_id
+          JOIN students s ON s.id = sc.student_id AND s.school_id = esc.school_id AND s.status = 'active'
+          WHERE esc.school_id = ? AND esc.examination_session_id = ?`, [schoolId, sessionId]);
+      if (Number(allocationCount[0].count) !== Number(studentCount[0].count)) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'Every participating student must have a seat before publishing.' });
+      }
+      await connection.query(`
+        UPDATE exam_allocations SET status = 'published'
+        WHERE school_id = ? AND examination_session_id = ?`, [schoolId, sessionId]);
+      await connection.query(`
+        UPDATE examination_sessions SET status = 'published', updated_at = CURRENT_TIMESTAMP
+        WHERE school_id = ? AND id = ?`, [schoolId, sessionId]);
+      await insertAudit(connection, schoolId, sessionId, 'allocation_published', req.user.sub, {});
+      await connection.commit();
+      res.json({ message: 'Examination seating allocation published.' });
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  });
+
+  router.patch('/sessions/:id/status', async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    const sessionId = validSessionId(req, res);
+    if (!schoolId || !sessionId || !requireManager(req, res)) return;
+    if (req.body?.status !== 'completed') {
+      return res.status(400).json({ error: 'The only supported session status change is marking a published examination completed.' });
+    }
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const session = await getSession(connection, schoolId, sessionId, true);
+      if (!session) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Examination session not found.' });
+      }
+      if (session.status !== 'published') {
+        await connection.rollback();
+        return res.status(409).json({ error: 'Only a published examination can be marked completed.' });
+      }
+      await connection.query(`
+        UPDATE examination_sessions SET status = 'completed', updated_at = CURRENT_TIMESTAMP
+        WHERE school_id = ? AND id = ?`, [schoolId, sessionId]);
+      await insertAudit(connection, schoolId, sessionId, 'session_completed', req.user.sub, {});
+      await connection.commit();
+      res.json({ message: 'Examination session marked completed.' });
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  });
+
+  router.post('/sessions/:id/reset', async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    const sessionId = validSessionId(req, res);
+    if (!schoolId || !sessionId || !requireManager(req, res)) return;
+    if (req.body?.confirmation !== true) return res.status(400).json({ error: 'Confirm that you want to reset this session allocation.' });
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const session = await getSession(connection, schoolId, sessionId, true);
+      if (!session) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Examination session not found.' });
+      }
+      await connection.query('DELETE FROM exam_allocations WHERE school_id = ? AND examination_session_id = ?', [schoolId, sessionId]);
+      await connection.query(`
+        UPDATE examination_sessions SET status = 'draft', updated_at = CURRENT_TIMESTAMP
+        WHERE school_id = ? AND id = ?`, [schoolId, sessionId]);
+      await insertAudit(connection, schoolId, sessionId, 'allocation_reset', req.user.sub, { previousStatus: session.status });
+      await connection.commit();
+      res.json({ message: 'Allocation reset. The session is now a draft.' });
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  });
+
+  return router;
+}
+
+module.exports = { createExamAllocationRouter, createSeatPlan, interleaveClasses };

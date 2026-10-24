@@ -15,7 +15,7 @@
 // ============================================
 
 
-module.exports = ({ app, pool, requireAuth, authorize, bodyErrors, positiveNumber }) => {
+module.exports = ({ app, pool, requireAuth, authorize, bodyErrors, positiveNumber, sendNotificationToUser }) => {
 
     // Create a new test as draft
     app.post('/api/teacher/tests/draft', requireAuth, authorize('teacher'), async (req, res) => {
@@ -450,12 +450,14 @@ module.exports = ({ app, pool, requireAuth, authorize, bodyErrors, positiveNumbe
             );
 
             // Create announcement
+            const title = `New Test: ${test.title}`;
+            const message = `A new test "${test.title}" has been posted. Click to view and take the test.`;
             const [announcement] = await pool.query(
                 `INSERT INTO announcements (title, message, type, related_test_id, created_by)
        VALUES (?, ?, 'test_published', ?, ?)`,
                 [
-                    `New Test: ${test.title}`,
-                    `A new test "${test.title}" has been posted. Click to view and take the test.`,
+                    title,
+                    message,
                     testId,
                     req.user.sub
                 ]
@@ -468,6 +470,14 @@ module.exports = ({ app, pool, requireAuth, authorize, bodyErrors, positiveNumbe
                     'INSERT INTO announcement_recipients (announcement_id, user_id) VALUES ?',
                     [recipientInserts.map(r => [r[0], r[1]])]
                 );
+            }
+            if (typeof sendNotificationToUser === 'function') {
+                await Promise.allSettled(students.map((student) => sendNotificationToUser({
+                    recipientId: student.userId,
+                    title,
+                    message,
+                    context: 'FKAMS test publication announcement',
+                })));
             }
 
             res.json({

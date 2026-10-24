@@ -5,6 +5,7 @@ import ParticipantsTab from './ParticipantsTab';
 import GradesTab from './GradesTab';
 import ActivitiesTab from './ActivitiesTab';
 import CompetenciesTab from './CompetenciesTab';
+import RichTextEditor from '../../components/RichTextEditor';
 
 const emptyNoteForm = () => ({ name: '', header: '' });
 
@@ -55,8 +56,8 @@ export default function UnitDetailPage({ subject, unit, user, onBack }) {
 
         const name = noteForm.name.trim();
         const header = noteForm.header.trim();
-        if (!name || !header) {
-            setError('Uploaded name and note header are required.');
+        if (!name || !header.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim()) {
+            setError('A note title and lesson content are required.');
             return;
         }
 
@@ -144,7 +145,7 @@ export default function UnitDetailPage({ subject, unit, user, onBack }) {
                                     </div>
                                 )}
                             </div>
-                            <p className="mt-2 whitespace-pre-line text-sm text-slate-600">{note.header}</p>
+                            <div className="lesson-rich-content prose prose-slate mt-3 max-w-none text-sm text-slate-600 [&_img]:my-3 [&_img]:h-auto [&_img]:max-w-full [&_table]:my-4 [&_table]:w-full [&_td]:border [&_td]:border-slate-300 [&_td]:p-2 [&_th]:border [&_th]:border-slate-300 [&_th]:bg-slate-50 [&_th]:p-2 [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6" dangerouslySetInnerHTML={{ __html: note.header || '' }} />
                         </div>
                     )) : <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 text-sm text-slate-500">No notes have been added to this unit yet.</div>}
                 </div>
@@ -236,17 +237,15 @@ export default function UnitDetailPage({ subject, unit, user, onBack }) {
                                 </label>
                             </div>
 
-                            <label className="block text-sm font-semibold text-slate-600">
-                                Header of note
-                                <textarea
+                            <div>
+                                <p className="mb-1.5 text-sm font-semibold text-slate-600">Lesson note</p>
+                                <RichTextEditor
+                                    label="Lesson note content"
                                     value={noteForm.header}
-                                    onChange={(event) => setNoteForm((current) => ({ ...current, header: event.target.value }))}
-                                    rows={5}
-                                    placeholder="Write the lesson note or summary for this unit..."
-                                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none transition focus:border-cyan-300"
-                                    required
+                                    onChange={(header) => setNoteForm((current) => ({ ...current, header }))}
+                                    minHeight={280}
                                 />
-                            </label>
+                            </div>
 
                             <div className="mt-5 flex flex-wrap items-center gap-3">
                                 <button type="submit" disabled={saving} className="inline-flex items-center gap-2 rounded-xl bg-cyan-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-cyan-800 disabled:cursor-not-allowed disabled:bg-cyan-300">

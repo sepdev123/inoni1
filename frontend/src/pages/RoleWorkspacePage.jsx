@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Activity, Award, BookOpen, Bus, CalendarDays, CheckCircle2, CircleDollarSign, ClipboardCheck, FileText, Library, MessageSquare, Package, QrCode, School, ShieldCheck, UserCheck, Users, Utensils, WalletCards } from 'lucide-react';
+import { Activity, ArrowLeft, Award, BookOpen, Bus, CalendarDays, CircleDollarSign, ClipboardCheck, FileText, Library, Mail, MessageSquare, Package, Phone, QrCode, School, Search, ShieldCheck, UserCheck, Users, UserX, Utensils, WalletCards } from 'lucide-react';
 import ActionCard from '../components/ActionCard';
 import DataTable from '../components/DataTable';
 import StatCard from '../components/StatCard';
 import api from '../lib/api';
+import SchoolTimetablePage from './SchoolTimetablePage';
 
 const roleCopy = {
   admin: { title: 'Administration centre', description: 'Full visibility across academic year, financial and operational work.', actions: [['Documents', FileText, 'Manage contracts, certificates and policies.', 'documents', 'violet'], ['School dashboard', Activity, 'Review the complete school pulse.', 'overview', 'cyan'], ['User access', ShieldCheck, 'Manage roles, accounts and security.', 'students', 'emerald']] },
   dos: { title: 'Director of studies workspace', description: 'Make decisions, approve applications and keep the academy moving.', actions: [['Academic Years', CalendarDays, 'Manage academic years, terms and promotions.', 'academic-years', 'violet'], ['Class & subject management', School, 'Create classes, subjects and teacher assignments.', 'class-management', 'cyan'], ['Review admissions', UserCheck, 'Approve students and teachers with comments.', 'admissions', 'amber'], ['Register records', Users, 'Register students who did not apply and new teachers.', 'registration', 'cyan'], ['Timetable', CalendarDays, 'Build classes, rooms and teacher schedules.', 'timetable', 'cyan'], ['Teacher management', Users, 'Contracts, attendance, payroll and assignments.', 'teachers', 'violet'], ['Student reports', Award, 'Prepare complete report cards and rankings.', 'reports', 'emerald'], ['School notices', MessageSquare, 'Publish updates for the community.', 'notices', 'rose']] },
+  doctor: { title: 'Doctor / health worker workspace', description: 'View all students in your school and request medical permission when a student is unwell.', actions: [['Student directory', Users, 'Read-only access to all students in your school.', 'students', 'cyan'], ['Medical permission', ShieldCheck, 'Request permission for a student who is ill.', 'permission', 'amber']] },
   teacher: { title: 'Teacher workspace', description: 'Everything you need for your classes, assessments and daily teaching.', actions: [['My students', Users, 'Only students in your assigned classes.', 'students', 'cyan'], ['Take attendance', ClipboardCheck, 'Mark present, absent or late.', 'attendance', 'emerald'], ['Create assessment', BookOpen, 'Choice, fill and match tests with a timer.', 'academics', 'violet'], ['Homework', FileText, 'Publish work and track due dates.', 'homework', 'amber'], ['My timetable', CalendarDays, 'See your classes and rooms.', 'timetable', 'cyan'], ['Submit report', MessageSquare, 'Send an academic year update to DOS.', 'reports', 'rose']] },
   student: { title: 'Student portal', description: 'Your classes, tests, results and school life in one place.', actions: [['My Courses', BookOpen, 'See the subjects and lessons assigned to your class.', 'my-courses', 'cyan'], ['Our Programs', BookOpen, 'Explore the school’s learning pathways and programmes.', 'our-programs', 'emerald'], ['Take a test', ClipboardCheck, 'Continue a published timed assessment.', 'test-runner', 'violet'], ['My report', Award, 'Grades, behavior and attendance report.', 'reports', 'emerald'], ['Digital ID & profile', QrCode, 'Your QR pass and photo-only profile edit.', 'profile', 'amber'], ['Homework', FileText, 'View work and due dates.', 'homework', 'rose'], ['School notices', MessageSquare, 'Announcements from the academy.', 'notices', 'cyan']] },
   parent: { title: 'Parent portal', description: 'A clear view of your child’s progress, wellbeing and school life.', actions: [['My children', Users, 'Profiles and class information.', 'students', 'cyan'], ['Fees & balances', CircleDollarSign, 'Invoices, payments and outstanding balances.', 'finance', 'amber'], ['Attendance', CalendarDays, 'Know when your child is present or late.', 'attendance', 'emerald'], ['Results & behavior', Award, 'Grades, reports and behavior notes.', 'reports', 'violet'], ['Transport', Bus, 'Route and pickup information.', 'transport', 'cyan'], ['Feeding', Utensils, 'School meal records.', 'feeding', 'rose']] },
@@ -17,6 +19,7 @@ const roleCopy = {
 
 const roleStats = {
   dos: [['students', '0', 'School students', 'active records', 'blue'], ['teachers', '0', 'Teachers', 'managed staff', 'mint'], ['admissions', '0', 'Pending admissions', 'need review', 'violet']],
+  doctor: [['students', '0', 'School students', 'read-only access', 'blue'], ['permissions', '0', 'My medical requests', 'submitted by you', 'violet']],
   teacher: [['students', '0', 'My students', 'assigned classes', 'blue'], ['attendance', '0%', 'Today attendance', 'your classes', 'mint'], ['academics', '0', 'Active assessments', 'this term', 'violet']],
   student: [['students', '-', 'My class', 'current class', 'blue'], ['attendance', '0%', 'My attendance', 'this term', 'mint'], ['academics', '0', 'My subjects', 'published tests', 'violet']],
   parent: [['students', '0', 'My children', 'linked profiles', 'blue'], ['attendance', '0%', 'Attendance', 'linked children', 'mint'], ['fees', '0 RWF', 'Outstanding fees', 'RWF balance', 'amber']],
@@ -38,6 +41,7 @@ const tableConfig = {
 export default function RoleWorkspacePage({ role, user, t, onNavigate, initialPage }) {
   const copy = roleCopy[role] || roleCopy.student; const [selected, setSelected] = useState(tableConfig[initialPage] ? initialPage : null); const [rows, setRows] = useState([]); const [error, setError] = useState(''); const [loading, setLoading] = useState(false);
   const [stats, setStats] = useState(roleStats[role] || roleStats.student);
+  const workspaceCardClass = role === 'teacher' ? 'teacher-workspace-card' : role === 'dos' ? 'dos-workspace-card' : '';
   useEffect(() => {
     let active = true;
     const loadStats = async () => {
@@ -56,11 +60,126 @@ export default function RoleWorkspacePage({ role, user, t, onNavigate, initialPa
     return <TimetableDocument user={user} onBack={() => setSelected(null)} />;
   }
 
+  if (selected === 'teachers') {
+    return <TeacherManagementView
+      rows={rows}
+      loading={loading}
+      error={error}
+      onBack={() => setSelected(null)}
+      onDashboard={() => onNavigate('overview')}
+      loadingLabel={t.loading}
+      emptyLabel={t.noData}
+    />;
+  }
+
   if (selected && tableConfig[selected]) { const item = tableConfig[selected]; return <div className="space-y-6"><button onClick={() => setSelected(null)} className="text-xs font-bold text-cyan-700">← Back to workspace</button><div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"><div><h1 className="font-display text-2xl font-bold text-slate-800">{item.title}</h1><p className="mt-1 text-xs text-slate-500">Role-scoped operational view</p></div><button onClick={() => onNavigate('overview')} className="rounded-xl bg-cyan-700 px-4 py-3 text-xs font-bold text-white">Dashboard</button></div>{error && <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">{error}</div>}{loading ? <div className="rounded-2xl border border-slate-200 bg-white p-14 text-center text-xs text-slate-400">{t.loading}</div> : <DataTable columns={item.columns} rows={rows} emptyLabel={t.noData} />}</div>; }
-  return <div className="space-y-7"><section className="rounded-3xl bg-[#17333d] p-6 text-white shadow-xl shadow-cyan-950/10 sm:p-8"><div className="flex items-start justify-between gap-5"><div><p className="text-[10px] font-bold uppercase tracking-[0.2em] text-teal-200">{t.app}</p><h1 className="mt-3 font-display text-2xl font-bold sm:text-3xl">{copy.title}</h1><p className="mt-3 max-w-2xl text-sm leading-6 text-slate-300">{copy.description}</p></div><ShieldCheck className="hidden text-teal-300 sm:block" size={28} /></div></section><section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{stats.map(([kind, value, title, detail, tone]) => <StatCard key={title} kind={kind} title={title} value={value} note="Live" detail={detail} tone={tone} />)}</section><section><div className="mb-4"><h2 className="font-display text-sm font-bold text-slate-800">Quick access</h2><p className="mt-1 text-xs text-slate-400">Open the tools available for your role.</p></div><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{copy.actions.map(([title, Icon, description, target, tone]) => <ActionCard key={title} icon={Icon} title={title} description={description} tone={tone} onClick={() => tableConfig[target] ? setSelected(target) : onNavigate(target)} />)}</div></section></div>;
+  return <div className={`role-workspace-page space-y-7 ${role === 'teacher' ? 'teacher-workspace-page' : role === 'dos' ? 'dos-workspace-page' : ''}`}><section className="rounded-3xl bg-[#17333d] p-6 text-white shadow-xl shadow-cyan-950/10 sm:p-8"><div className="flex items-start justify-between gap-5"><div><p className="text-[10px] font-bold uppercase tracking-[0.2em] text-teal-200">{t.app}</p><h1 className="mt-3 font-display text-2xl font-bold sm:text-3xl">{copy.title}</h1><p className="mt-3 max-w-2xl text-sm leading-6 text-slate-300">{copy.description}</p></div><ShieldCheck className="hidden text-teal-300 sm:block" size={28} /></div></section><section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{stats.map(([kind, value, title, detail, tone]) => <StatCard key={title} kind={kind} title={title} value={value} note="Live" detail={detail} tone={tone} className={workspaceCardClass} />)}</section><section><div className="mb-4"><h2 className="font-display text-sm font-bold text-slate-800">Quick access</h2><p className="mt-1 text-xs text-slate-400">Open the tools available for your role.</p></div><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{copy.actions.map(([title, Icon, description, target, tone]) => <ActionCard key={title} icon={Icon} title={title} description={description} tone={tone} className={workspaceCardClass} onClick={() => tableConfig[target] ? setSelected(target) : onNavigate(target)} />)}</div></section></div>;
+}
+
+function TeacherManagementView({ rows, loading, error, onBack, onDashboard, loadingLabel, emptyLabel }) {
+  const [search, setSearch] = useState('');
+  const activeCount = rows.filter((teacher) => teacher.isActive === true || teacher.isActive === 1 || teacher.isActive === '1').length;
+  const filteredRows = rows.filter((teacher) => [
+    teacher.fullName,
+    teacher.employeeNumber,
+    teacher.email,
+    teacher.phone,
+    teacher.contractType,
+  ].some((value) => String(value || '').toLowerCase().includes(search.trim().toLowerCase())));
+  const columns = [
+    {
+      key: 'fullName',
+      label: 'Teacher',
+      render: (teacher) => <div className="flex min-w-52 items-center gap-3">
+        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-cyan-50 font-bold text-cyan-800">
+          {teacher.fullName?.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase() || 'T'}
+        </span>
+        <span className="min-w-0">
+          <span className="block font-bold text-slate-800">{teacher.fullName || 'Unnamed teacher'}</span>
+          <span className="mt-1 flex items-center gap-1.5 text-sm text-slate-500"><Mail size={14} />{teacher.email || 'No email recorded'}</span>
+        </span>
+      </div>,
+    },
+    { key: 'employeeNumber', label: 'Employee no.', render: (teacher) => <span className="font-semibold text-slate-700">{teacher.employeeNumber || 'Not assigned'}</span> },
+    {
+      key: 'contractType',
+      label: 'Contract',
+      render: (teacher) => <span className="rounded-full bg-violet-50 px-3 py-1.5 text-sm font-bold capitalize text-violet-800">{teacher.contractType?.replaceAll('_', ' ') || 'Not recorded'}</span>,
+    },
+    { key: 'phone', label: 'Telephone', render: (teacher) => <span className="inline-flex items-center gap-2 text-slate-600"><Phone size={15} className="text-cyan-700" />{teacher.phone || 'Not recorded'}</span> },
+    {
+      key: 'contractDates',
+      label: 'Contract period',
+      render: (teacher) => {
+        const start = teacher.contractStart?.slice(0, 10);
+        const end = teacher.contractEnd?.slice(0, 10);
+        return <span className="inline-flex items-center gap-2 text-sm text-slate-600"><CalendarDays size={15} className="text-cyan-700" />{start || end ? `${start || '—'} – ${end || 'Ongoing'}` : 'Not recorded'}</span>;
+      },
+    },
+    {
+      key: 'isActive',
+      label: 'Status',
+      render: (teacher) => {
+        const isActive = teacher.isActive === true || teacher.isActive === 1 || teacher.isActive === '1';
+        return <span className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-sm font-bold ${isActive ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>
+          <span className={`h-2 w-2 rounded-full ${isActive ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+          {isActive ? 'Active' : 'Inactive'}
+        </span>;
+      },
+    },
+  ];
+
+  return <div className="teacher-management-page space-y-6">
+    <button onClick={onBack} className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-cyan-800 transition hover:text-cyan-950"><ArrowLeft size={17} />Back to workspace</button>
+    <header className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#17333d] via-[#175365] to-[#168594] p-6 text-white shadow-xl sm:p-8">
+      <div className="pointer-events-none absolute -right-12 -top-16 h-60 w-60 rounded-full border-[36px] border-white/5" />
+      <div className="relative flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-200">People &amp; staffing</p>
+          <h1 className="mt-2 font-display text-3xl font-bold text-white sm:text-4xl">Teacher management</h1>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-200">A clear directory of teacher contacts, employment details and account status.</p>
+        </div>
+        <button onClick={onDashboard} className="inline-flex min-h-11 items-center justify-center rounded-xl bg-white px-4 py-3 text-sm font-bold text-[#155466] shadow-sm transition hover:bg-teal-50">Dashboard</button>
+      </div>
+    </header>
+    <section aria-label="Teacher overview" className="grid gap-4 sm:grid-cols-3">
+      <TeacherMetric icon={Users} label="All teachers" value={rows.length} detail="Teacher records" tone="blue" />
+      <TeacherMetric icon={UserCheck} label="Active teachers" value={activeCount} detail="Currently active accounts" tone="orange" />
+      <TeacherMetric icon={UserX} label="Inactive teachers" value={rows.length - activeCount} detail="Accounts requiring review" tone="purple" />
+    </section>
+    <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+      <label className="relative block">
+        <Search className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={19} />
+        <input value={search} onChange={(event) => setSearch(event.target.value)} type="search" aria-label="Search teachers" placeholder="Search by teacher name, email, phone or employee number" className="min-h-12 w-full rounded-xl border border-slate-200 bg-slate-50 py-3 pl-12 pr-4 text-base text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-cyan-600 focus:bg-white focus:ring-4 focus:ring-cyan-100" />
+      </label>
+    </section>
+    {error && <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">{error}</div>}
+    {loading
+      ? <div className="rounded-2xl border border-slate-200 bg-white p-14 text-center text-base text-slate-500">{loadingLabel}</div>
+      : <DataTable columns={columns} rows={filteredRows} emptyLabel={search ? 'No teachers match your search.' : emptyLabel} largeText />}
+  </div>;
+}
+
+function TeacherMetric({ icon: Icon, label, value, detail, tone }) {
+  return <article className={`teacher-metric-card teacher-metric-card--${tone}`}>
+    <div className="teacher-metric-card__content">
+      <div className="teacher-metric-card__icon"><Icon size={23} strokeWidth={2.2} /></div>
+      <div className="min-w-0">
+        <p className="text-sm font-bold text-slate-600">{label}</p>
+        <p className="mt-1 font-display text-3xl font-bold leading-none text-slate-900 sm:text-4xl">{value}</p>
+      </div>
+    </div>
+    <p className="mt-5 border-t border-slate-100 pt-4 text-sm text-slate-500">{detail}</p>
+  </article>;
 }
 
 function TimetableDocument({ user, onBack }) {
+  const [showExample, setShowExample] = useState(false);
+  if (showExample) return <TimetableExample user={{ ...user, role: 'parent' }} onBack={() => setShowExample(false)} />;
+  return <SchoolTimetablePage user={user} onBack={onBack} onViewExample={() => setShowExample(true)} />;
+}
+
+function TimetableExample({ user, onBack }) {
   const inferLevel = () => {
     const classLabel = `${user?.className || user?.gradeLevel || user?.level || ''}`.toLowerCase();
     return classLabel.includes('nursery') || classLabel.includes('baby') || classLabel.includes('kg') ? 'nursery' : 'primary';
@@ -234,6 +353,16 @@ function TimetableDocument({ user, onBack }) {
 }
 
 async function fetchRoleStats(role) {
+  if (role === 'doctor') {
+    const [{ data: studentData }, { data: permissionData }] = await Promise.all([
+      api.get('/students'),
+      api.get('/permission-requests'),
+    ]);
+    return [
+      ['students', String((studentData.students || []).length), 'School students', 'read-only access', 'blue'],
+      ['permissions', String((permissionData.requests || []).length), 'My medical requests', 'submitted by you', 'violet'],
+    ];
+  }
   if (role === 'dos' || role === 'accountant') {
     const { data } = await api.get('/dashboard');
     if (role === 'dos') return [

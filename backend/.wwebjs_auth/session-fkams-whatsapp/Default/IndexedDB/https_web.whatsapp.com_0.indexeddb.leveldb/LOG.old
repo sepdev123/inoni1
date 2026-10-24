@@ -1,0 +1,27 @@
+2026/10/24-12:14:01.032 242c Creating DB D:\project\forever king\backend\.wwebjs_auth\session-fkams-whatsapp\Default\IndexedDB\https_web.whatsapp.com_0.indexeddb.leveldb since it was missing.
+2026/10/24-12:14:01.039 242c Reusing MANIFEST D:\project\forever king\backend\.wwebjs_auth\session-fkams-whatsapp\Default\IndexedDB\https_web.whatsapp.com_0.indexeddb.leveldb/MANIFEST-000001
+2026/10/24-12:14:02.202 242c Level-0 table #5: started
+2026/10/24-12:14:02.208 242c Level-0 table #5: 7988 bytes OK
+2026/10/24-12:14:02.211 242c Delete type=0 #3
+2026/10/24-12:14:02.212 242c Manual compaction at level-0 from '\x00\x01\x00\x00\x00' @ 72057594037927935 : 1 .. '\x00\x02\x00\x00\x00' @ 0 : 0; will stop at (end)
+2026/10/24-13:24:44.137 5d60 Level-0 table #7: started
+2026/10/24-13:24:44.229 5d60 Level-0 table #7: 1078315 bytes OK
+2026/10/24-13:24:44.237 5d60 Delete type=0 #4
+2026/10/24-13:37:53.684 242c Compacting 1@1 + 1@2 files
+2026/10/24-13:37:53.742 242c Generated table #8@1: 7494 keys, 423785 bytes
+2026/10/24-13:37:53.742 242c Compacted 1@1 + 1@2 files => 423785 bytes
+2026/10/24-13:37:53.744 242c compacted to: files[ 0 0 1 0 0 0 0 ]
+2026/10/24-13:37:53.746 242c Delete type=2 #5
+2026/10/24-13:37:53.747 242c Delete type=2 #7
+2026/10/24-14:07:05.095 1500 Level-0 table #10: started
+2026/10/24-14:07:05.191 1500 Level-0 table #10: 793682 bytes OK
+2026/10/24-14:07:05.203 1500 Delete type=0 #6
+2026/10/24-14:09:21.023 5d60 Compacting 1@1 + 1@2 files
+2026/10/24-14:09:21.144 5d60 Generated table #11@1: 10450 keys, 759359 bytes
+2026/10/24-14:09:21.145 5d60 Compacted 1@1 + 1@2 files => 759359 bytes
+2026/10/24-14:09:21.148 5d60 compacted to: files[ 0 0 1 0 0 0 0 ]
+2026/10/24-14:09:21.153 5d60 Delete type=2 #8
+2026/10/24-14:09:21.153 5d60 Delete type=2 #10
+2026/10/24-14:42:18.050 5d60 Level-0 table #13: started
+2026/10/24-14:42:18.088 5d60 Level-0 table #13: 707059 bytes OK
+2026/10/24-14:42:18.092 5d60 Delete type=0 #9

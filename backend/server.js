@@ -4,11 +4,34 @@ const express = require('express');
 const { runPendingMigrations } = require('./migrations');
 const cors = require('cors');
 const helmet = require('helmet');
+const sanitizeHtml = require('sanitize-html');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { createPool } = require('./db');
+const { runWithSchoolContext } = require('./schoolContext');
+const { createPlatformAdminRouter } = require('./platformAdminRoutes');
+const { createSchoolAIAnalyticsRouter } = require('./schoolAIAnalyticsRoutes');
+const { createTransportRouter } = require('./transportRoutes');
+const { createSchoolSupplyFinanceRouter } = require('./uniformFinanceRoutes');
+const { createFinancePaymentSummaryRouter } = require('./financePaymentSummaryRoutes');
+const { createFinancePaymentHistoryRouter } = require('./financePaymentHistoryRoutes');
+const { createFinancePaymentCategoryChangeRouter } = require('./financePaymentCategoryChangeRoutes');
+const { createMobilePaymentRouter } = require('./mobilePaymentRoutes');
+const { createUssdHandler } = require('./ussd');
+const { createStudyTripRouter } = require('./studyTripRoutes');
+const { createFeedingRouter } = require('./feedingRoutes');
+const { createLibraryRouter } = require('./libraryRoutes');
+const { createRecruitmentRouter } = require('./recruitmentRoutes');
+const { createExamAllocationRouter } = require('./examAllocationRoutes');
+const { createStudentsHealthRouter } = require('./healtherRoutes');
+const { createPocketMoneyRouter } = require('./pocketMoneyRoutes');
+const { createMoneyTrackingRouter } = require('./moneyTrackingRoutes');
+const { createBudgetRouter } = require('./budgetRoutes');
+const { buildBrandedEmailHtml, buildWhatsAppMessage } = require('./messageTemplates');
+const { resolveWhatsAppChatId } = require('./whatsappUtils');
 const crypto = require('crypto');
 const nodemailer = require('nodemailer');
+const { isIP } = require('node:net');
 
 
 
@@ -20,7 +43,7 @@ const whatsappModule = (() => {
     return null;
   }
 })();
-const { Client, LocalAuth } = whatsappModule || {};
+const { Client, LocalAuth, MessageMedia } = whatsappModule || {};
 const qrcode = (() => {
   try {
     return require('qrcode-terminal');
@@ -31,30 +54,130 @@ const qrcode = (() => {
 const path = require('path');
 const fs = require('fs');
 const multer = require('multer');
+const PDFDocument = require('pdfkit');
+const sharp = require('sharp');
+const QRCode = require('qrcode');
 
 const app = express();
 
 const port = Number(process.env.PORT || 4000);
 const uploadDirectory = path.join(__dirname, 'uploads');
+const chatUploadDirectory = path.join(__dirname, 'private-chat-uploads');
+const schoolUploadDirectory = path.join(uploadDirectory, 'schools');
+const messagePhotoPath = path.join(__dirname, 'assets', 'fkams-message-photo.png');
+const inoniLogoPath = path.join(__dirname, '..', 'frontend', 'public', 'inoni-logo.png');
+const defaultSchoolName = process.env.SCHOOL_NAME || 'Forever King Academy';
 fs.mkdirSync(uploadDirectory, { recursive: true });
+fs.mkdirSync(chatUploadDirectory, { recursive: true });
+fs.mkdirSync(schoolUploadDirectory, { recursive: true });
 const upload = multer({ dest: uploadDirectory, limits: { fileSize: 10 * 1024 * 1024 } });
+const schoolUpload = multer({
+  dest: schoolUploadDirectory,
+  limits: { fileSize: 5 * 1024 * 1024, files: 3 },
+  fileFilter: (_req, file, callback) => {
+    const allowed = ['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype);
+    callback(allowed ? null : Object.assign(new Error('Upload a JPG, PNG, or WebP image.'), { statusCode: 400 }), allowed);
+  },
+});
+const chatUpload = multer({
+  dest: chatUploadDirectory,
+  limits: { fileSize: 25 * 1024 * 1024 },
+  fileFilter: (_req, file, callback) => {
+    const allowed = /^(image\/|video\/|audio\/|application\/(pdf|msword|vnd\.|zip)|text\/plain)/i.test(file.mimetype);
+    callback(allowed ? null : Object.assign(new Error('Choose an image, video, audio recording or document.'), { statusCode: 400 }), allowed);
+  },
+});
+const studyTripMediaExtensions = {
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+  'video/mp4': '.mp4',
+  'video/webm': '.webm',
+  'video/quicktime': '.mov',
+};
+const studyTripUpload = multer({
+  storage: multer.diskStorage({
+    destination: uploadDirectory,
+    filename: (_req, file, callback) => callback(
+      null,
+      `${crypto.randomUUID()}${studyTripMediaExtensions[file.mimetype] || ''}`,
+    ),
+  }),
+  limits: { fileSize: 100 * 1024 * 1024, files: 11 },
+  fileFilter: (_req, file, callback) => {
+    const allowed = Object.hasOwn(studyTripMediaExtensions, file.mimetype);
+    callback(allowed ? null : Object.assign(new Error('Upload JPG, PNG, WebP photos or MP4, WebM, MOV videos.'), { statusCode: 400 }), allowed);
+  },
+});
+const blendedVideoUpload = multer({
+  storage: multer.diskStorage({
+    destination: uploadDirectory,
+    filename: (_req, file, callback) => callback(
+      null,
+      `${crypto.randomUUID()}${studyTripMediaExtensions[file.mimetype] || ''}`,
+    ),
+  }),
+  limits: { fileSize: 100 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, callback) => {
+    const allowed = ['video/mp4', 'video/webm', 'video/quicktime'].includes(file.mimetype);
+    callback(allowed ? null : Object.assign(new Error('Upload an MP4, WebM, or MOV video.'), { statusCode: 400 }), allowed);
+  },
+});
+const isValidTeacherPlanUnitImage = (value) => value == null || value === ''
+  || /^\/uploads\/[a-f0-9-]{36}-teacher-plan-unit\.jpg$/i.test(String(value));
+const teacherPlanUnitImageUpload = multer({
+  storage: multer.diskStorage({
+    destination: uploadDirectory,
+    filename: (_req, _file, callback) => callback(null, `${crypto.randomUUID()}-teacher-plan-unit.jpg`),
+  }),
+  limits: { fileSize: 8 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, callback) => {
+    const allowed = ['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype);
+    callback(allowed ? null : Object.assign(new Error('Choose a JPG, PNG, or WebP unit image.'), { statusCode: 400 }), allowed);
+  },
+});
 const jwtSecret = process.env.JWT_SECRET;
 const allowedOrigin = process.env.FRONTEND_ORIGIN || 'http://localhost:5173';
+const isLocalDevelopment = process.env.NODE_ENV !== 'production';
 const allowedOrigins = new Set([
   allowedOrigin,
-  'http://localhost:5173',
-  'http://localhost:5174',
-  'http://localhost:5175',
-  'http://127.0.0.1:5173',
-  'http://127.0.0.1:5174',
-  'http://127.0.0.1:5175',
+  ...(isLocalDevelopment ? [
+    'http://localhost:5173',
+    'http://localhost:5174',
+    'http://localhost:5175',
+    'http://127.0.0.1:5173',
+    'http://127.0.0.1:5174',
+    'http://127.0.0.1:5175',
+  ] : []),
 ].filter(Boolean));
-const otpRoles = new Set((process.env.OTP_ROLES || 'admin,dos,parent,teacher,accountant,librarian,security_guard').split(',').map((role) => role.trim()).filter(Boolean));
-const emailLoginRoles = new Set(['teacher', 'dos', 'admin', 'accountant', 'librarian', 'security_guard']);
+function isLocalDevelopmentOrigin(origin) {
+  if (!isLocalDevelopment) return false;
+  try {
+    const url = new URL(origin);
+    if (url.protocol !== 'http:' || !Number(url.port) || url.origin !== origin) return false;
+    if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) return true;
+    if (isIP(url.hostname) !== 4) return false;
+
+    const [first, second] = url.hostname.split('.').map(Number);
+    return first === 10
+      || (first === 172 && second >= 16 && second <= 31)
+      || (first === 192 && second === 168)
+      || (first === 169 && second === 254);
+  } catch {
+    return false;
+  }
+}
 const otpChannel = process.env.OTP_CHANNEL === 'sms' ? 'sms' : 'email';
 const otpExpiresMinutes = Math.max(1, Number(process.env.OTP_EXPIRES_MINUTES || 5));
+const schoolSignupOtpExpiresMinutes = 5;
 const otpMaxAttempts = Math.max(1, Number(process.env.OTP_MAX_ATTEMPTS || 5));
 const smtpPassword = String(process.env.SMTP_PASSWORD || '').replace(/\s/g, '');
+const emailConfigured = Boolean(
+  process.env.SMTP_HOST
+  && process.env.SMTP_USER
+  && smtpPassword.length >= 16
+  && !/^your-|^replace-/i.test(smtpPassword),
+);
 const whatsappEnabled = String(process.env.WHATSAPP_ENABLED || '').toLowerCase() === 'true' && Boolean(Client && LocalAuth);
 const whatsappDelayMs = Number(process.env.WHATSAPP_DELAY_MS || 3000);
 const whatsappDefaultCountryCode = String(process.env.WHATSAPP_DEFAULT_COUNTRY_CODE || '250').replace(/\D/g, '') || '250';
@@ -96,6 +219,14 @@ async function ensurePermissionRequestsTable() {
       CONSTRAINT fk_permission_student FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE SET NULL,
       CONSTRAINT fk_permission_approver FOREIGN KEY (approved_by) REFERENCES users(id) ON DELETE SET NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await pool.query(`
+    SELECT setval(
+      pg_get_serial_sequence('permission_requests', 'id'),
+      GREATEST(COALESCE(MAX(id), 1), 1),
+      COUNT(*) > 0
+    )
+    FROM permission_requests
   `);
 }
 
@@ -170,46 +301,98 @@ async function getActiveSecurityGuardPermission() {
   }
 }
 
-async function sendPermissionEmail({ to, subject, text, html }) {
-  if (!to || !to.includes('@')) return null;
-  if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !smtpPassword || smtpPassword.includes('PUT_YOUR_')) {
-    console.log(`[FKAMS email] ${subject} => ${to}`);
+async function sendPermissionEmail({ to, subject, text, html, attachments, schoolName }) {
+  if (!to || !String(to).includes('@')) {
+    console.error(`[FKAMS email] ${subject}: recipient email address is missing or invalid; message was not sent.`);
+    return null;
+  }
+  if (!emailConfigured) {
+    console.error(`[FKAMS email] ${subject}: SMTP is not configured; message was not sent.`);
     return null;
   }
 
   const transporter = createSmtpTransport();
-  await transporter.sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER, to, subject, text, html });
+  const brandedAttachments = [
+    ...(attachments || []),
+    { filename: 'fkams-message-photo.png', path: messagePhotoPath, cid: 'fkams-message-photo' },
+    { filename: 'inoni-logo.png', path: inoniLogoPath, cid: 'inoni-brand-logo' },
+  ];
+  await transporter.sendMail({
+    from: process.env.SMTP_FROM || process.env.SMTP_USER,
+    to,
+    subject,
+    text,
+    html: buildBrandedEmailHtml(html, { schoolName: schoolName || defaultSchoolName }),
+    attachments: brandedAttachments,
+  });
   return 'email';
+}
+
+async function sendNotificationToUser({ recipientId, user, title, message, context, channels = ['email', 'whatsapp'] }) {
+  let recipient = user;
+  if (!recipient) {
+    const [[row]] = await pool.query(
+      'SELECT full_name AS fullName, email, phone FROM users WHERE id = ? AND is_active = TRUE LIMIT 1',
+      [recipientId],
+    );
+    recipient = row;
+  }
+  if (!recipient) {
+    console.error(`[${context}] Notification recipient ${recipientId} is unavailable; email and WhatsApp were not sent.`);
+    return;
+  }
+
+  const requestedChannels = [...new Set(channels.filter((channel) => ['email', 'whatsapp'].includes(channel)))];
+  const deliveryJobs = requestedChannels.map((channel) => ({
+    channel,
+    contact: recipient[channel === 'email' ? 'email' : 'phone'],
+    promise: channel === 'email'
+      ? recipient.email
+        ? sendPermissionEmail({
+          to: recipient.email,
+          subject: title,
+          text: message,
+          html: `<h2 style="color:#1d7b91">${escapeHtml(title)}</h2><p>${escapeHtml(message).replace(/\n/g, '<br>')}</p>`,
+        })
+        : Promise.resolve(null)
+      : recipient.phone
+        ? sendWhatsAppNotification({ to: recipient.phone, name: recipient.fullName, message: `${title}\n\n${message}` })
+        : Promise.resolve(null),
+  }));
+  const deliveries = await Promise.allSettled(deliveryJobs.map(({ promise }) => promise));
+  const result = {};
+  for (const [index, delivery] of deliveries.entries()) {
+    const { channel, contact } = deliveryJobs[index];
+    if (!contact) {
+      result[channel] = 'missing_contact';
+      console.warn(`[${context}] ${channel} recipient contact is missing for user ${recipientId}.`);
+    } else if (delivery.status === 'rejected') {
+      result[channel] = 'not_sent';
+      console.error(`[${context}] ${channel} delivery failed for user ${recipientId}: ${delivery.reason?.message || 'Unknown error.'}`);
+    } else if (channel === 'email' ? delivery.value : delivery.value?.sent) {
+      result[channel] = 'sent';
+    } else {
+      result[channel] = 'not_sent';
+      console.error(`[${context}] ${channel} delivery did not complete for user ${recipientId}.`);
+    }
+  }
+  return result;
 }
 
 async function notifyPermissionRequest({ request, recipientId, title, message }) {
   if (!recipientId) return null;
   await pool.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, NOW())", [recipientId, title, message]);
+  await sendNotificationToUser({ recipientId, title, message, context: 'FKAMS permission notification' });
   return { recipientId, title, message };
 }
 
 async function notifyPermissionDecision({ request, recipientId, status }) {
   const action = status === 'approved' ? 'approved' : 'denied';
   const title = status === 'approved' ? 'Permission request approved' : 'Permission request denied';
-  const message = `${request.title}: your requested permission was ${action}. ${request.decision_note ? request.decision_note : 'Please review the decision in the system.'}`;
+  const approver = request.approved_by_name ? ` Approved by ${request.approved_by_name}${request.approved_by_role ? ` (${request.approved_by_role.toUpperCase()})` : ''}.` : '';
+  const period = status === 'approved' ? ` Valid from ${request.permission_start} until ${request.permission_end}.` : '';
+  const message = `${request.title}: the permission request was ${action}.${approver}${period} ${request.decision_note ? request.decision_note : 'Please review the decision in the system.'}`;
   await notifyPermissionRequest({ request, recipientId, title, message });
-  const [user] = await pool.query('SELECT email, full_name AS fullName, phone FROM users WHERE id = ? LIMIT 1', [recipientId]);
-  if (user?.[0]?.email) {
-    await sendPermissionEmail({
-      to: user[0].email,
-      subject: title,
-      text: message,
-      html: `<div style="font-family:Arial,sans-serif;max-width:600px;padding:24px;border-radius:12px;background:#f6fbff"><h2 style="color:#1d7b91;margin-bottom:8px">${title}</h2><p>${escapeHtml(request.title)}</p><p>${escapeHtml(message)}</p></div>`,
-    });
-  }
-  if (user?.[0]?.phone) {
-    await sendWhatsAppNotification({
-      to: user[0].phone,
-      name: user[0].fullName || 'Student',
-      message,
-    }).catch(() => { });
-  }
-  console.log(`[FKAMS WhatsApp] ${title}: ${message}`);
   return { title, message };
 }
 
@@ -277,10 +460,17 @@ async function ensureWhatsAppClient() {
   }
 }
 
-async function sendWhatsAppNotification({ to, name, message, delayMs = whatsappDelayMs }) {
-  if (!whatsappEnabled || !to || !message) return null;
+async function sendWhatsAppNotification({ to, name, message, delayMs = whatsappDelayMs, includeGreeting = true, schoolName = defaultSchoolName }) {
+  if (!to || !message) return { sent: false, reason: 'missing_contact_or_message' };
+  if (!whatsappEnabled) {
+    console.error('[FKAMS WhatsApp] delivery is disabled; message was not sent.');
+    return { sent: false, reason: 'not_configured' };
+  }
   const normalizedPhone = normalizeWhatsAppNumber(to);
-  if (!normalizedPhone) return null;
+  if (!normalizedPhone) {
+    console.error('[FKAMS WhatsApp] recipient phone number is invalid; message was not sent.');
+    return { sent: false, reason: 'invalid_phone' };
+  }
 
   if (delayMs > 0) {
     await new Promise((resolve) => setTimeout(resolve, delayMs));
@@ -288,17 +478,80 @@ async function sendWhatsAppNotification({ to, name, message, delayMs = whatsappD
 
   const client = await ensureWhatsAppClient();
   if (!client || !whatsappReady) {
-    console.log(`[FKAMS WhatsApp] queued for ${normalizedPhone}: Hello ${name || 'there'}, ${message}`);
-    return { queued: true, to: normalizedPhone };
+    console.error(`[FKAMS WhatsApp] delivery unavailable for ${normalizedPhone}; message was not queued.`);
+    return { sent: false, to: normalizedPhone, reason: 'client_unavailable' };
   }
 
+  let sendStage = 'recipient lookup';
   try {
-    await client.sendMessage(normalizedPhone, `Muraho ${name || 'there'}, ${message}`);
+    const recipient = await client.getNumberId(normalizedPhone.replace(/\D/g, ''));
+    if (!recipient) {
+      console.warn(`[FKAMS WhatsApp] ${normalizedPhone} is not registered on WhatsApp.`);
+      return { sent: false, to: normalizedPhone, reason: 'not_registered' };
+    }
+    const chatId = resolveWhatsAppChatId(recipient, normalizedPhone);
+    if (!chatId) {
+      console.error('[FKAMS WhatsApp] registered recipient did not provide a valid chat ID; message was not sent.');
+      return { sent: false, to: normalizedPhone, reason: 'invalid_chat_id' };
+    }
+    const text = buildWhatsAppMessage({ name, message, includeGreeting, schoolName });
+    sendStage = 'media preparation';
+    const media = MessageMedia.fromFilePath(messagePhotoPath);
+    sendStage = 'message send';
+    if (text.length <= 1000) {
+      await client.sendMessage(chatId, media, { caption: text });
+    } else {
+      await client.sendMessage(chatId, media, { caption: '*FOREVER KING ACADEMY · FKAMS*' });
+      await client.sendMessage(chatId, text);
+    }
     return { sent: true, to: normalizedPhone };
   } catch (error) {
-    console.error('[FKAMS WhatsApp] send failed:', error.message);
-    return null;
+    console.error(`[FKAMS WhatsApp] ${sendStage} failed:`, error.message);
+    return { sent: false, to: normalizedPhone, reason: `${sendStage.replaceAll(' ', '_')}_failed` };
   }
+}
+
+function schoolCommunicationLink() {
+  return `${allowedOrigin.replace(/\/+$/, '')}/?page=notices`;
+}
+
+function buildSchoolCommunicationNotice({ recipientName, message, outcome = 'invitation' }) {
+  const name = recipientName || 'FKAMS user';
+  const link = schoolCommunicationLink();
+  if (outcome === 'present') {
+    return { subject: `Thank you for attending: ${message.title}`, text: `Dear ${name}, Forever King Academy thanks you for attending the meeting "${message.title}" and for your valuable contributions.\n\nOpen Forever King Academy: ${link}`, link };
+  }
+  if (outcome === 'absent') {
+    return { subject: `Meeting attendance: ${message.title}`, text: `Dear ${name}, Forever King Academy notes that you did not attend the meeting "${message.title}". Please make every effort to attend future meetings.\n\nOpen Forever King Academy: ${link}`, link };
+  }
+
+  const meetingTime = message.messageType === 'meeting' && message.startsAt
+    ? `\nMeeting time: ${new Date(message.startsAt).toLocaleString()}.`
+    : '';
+  const intro = message.messageType === 'meeting'
+    ? `you are invited to a meeting at Forever King Academy: ${message.title}.${meetingTime}`
+    : `you have a new announcement from Forever King Academy: ${message.title}.`;
+  return { subject: message.title, text: `Dear ${name}, ${intro}\n\n${message.body}\n\nOpen Forever King Academy: ${link}`, link };
+}
+
+async function sendSchoolCommunicationNotification({ recipient, message, outcome = 'invitation' }) {
+  const notice = buildSchoolCommunicationNotice({ recipientName: recipient.fullName, message, outcome });
+  const deliveries = [];
+  if (recipient.email) {
+    deliveries.push(sendPermissionEmail({
+      to: recipient.email,
+      subject: notice.subject,
+      text: notice.text,
+      html: `<div style="font-family:Arial,sans-serif;max-width:600px;padding:24px"><p>${escapeHtml(notice.text).replace(/\n/g, '<br>')}</p><p><a href="${escapeHtml(notice.link)}">Open Forever King Academy</a></p></div>`,
+    }));
+  }
+  if (recipient.phone) {
+    deliveries.push(sendWhatsAppNotification({ to: recipient.phone, name: recipient.fullName, message: notice.text, includeGreeting: false }));
+  }
+  const results = await Promise.allSettled(deliveries);
+  results.forEach((result) => {
+    if (result.status === 'rejected') console.error(`[FKAMS school communication] ${result.reason?.message || 'Notification delivery failed.'}`);
+  });
 }
 
 function buildVisitorRequestMessage({ name, status, language = 'en', actorLabel = 'review team' }) {
@@ -328,36 +581,34 @@ function buildVisitorRequestMessage({ name, status, language = 'en', actorLabel 
   return messages[status]?.[language] || messages.pending[language] || messages.pending.en;
 }
 
-async function sendVisitorRequestNotification({ to, name, status, language = 'en', actorLabel = 'review team' }) {
+async function sendVisitorRequestNotification({ email, phone, name, status, language = 'en', actorLabel = 'review team' }) {
   const subject = status === 'approved' ? 'Visit approved' : status === 'rejected' ? 'Visit request update' : status === 'out' ? 'Visit ended' : 'Visit request received';
   const text = buildVisitorRequestMessage({ name, status, language, actorLabel });
+  const deliveries = [];
 
-  if (to && String(to).includes('@')) {
-    await sendPermissionEmail({
-      to,
+  if (email && String(email).includes('@')) {
+    deliveries.push(sendPermissionEmail({
+      to: email,
       subject,
       text,
       html: `<div style="font-family:Arial,sans-serif;max-width:600px;padding:24px;border-radius:12px;background:#f6fbff"><h2 style="color:#1d7b91;margin-bottom:8px">${escapeHtml(subject)}</h2><p>${escapeHtml(text)}</p></div>`,
-    });
+    }).then(() => 'email'));
   }
 
-  if (to && String(to).match(/\d/)) {
-    await sendWhatsAppNotification({
-      to,
+  if (phone && String(phone).match(/\d/)) {
+    deliveries.push(sendWhatsAppNotification({
+      to: phone,
       name,
       message: text,
-    }).catch(() => { });
+    }).then(() => 'WhatsApp'));
   }
 
+  const results = await Promise.allSettled(deliveries);
+  results.forEach((result) => {
+    if (result.status === 'rejected') console.error(`[FKAMS visitor notification] ${result.reason?.message || 'Delivery failed.'}`);
+  });
   return text;
 }
-
-ensurePermissionRequestsTable().catch((error) => {
-  console.error('[FKAMS permissions] Unable to initialize permission table.', error);
-});
-ensureSecurityGuardTables().catch((error) => {
-  console.error('[FKAMS security guard] Unable to initialize security guard tables.', error);
-});
 
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
@@ -377,16 +628,16 @@ app.use(helmet({
 }));
 app.use(cors({
   origin: (origin, callback) => {
-    if (!origin || allowedOrigins.has(origin)) {
+    if (!origin || allowedOrigins.has(origin) || isLocalDevelopmentOrigin(origin)) {
       callback(null, true);
       return;
     }
 
-    callback(new Error('Not allowed by CORS'));
+    callback(new Error(`Not allowed by CORS: ${origin}`));
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Idempotency-Key'],
 }));
 const rateLimitWindowMs = 60 * 1000;
 const rateLimitMaxRequests = 120;
@@ -400,21 +651,34 @@ app.use((req, res, next) => {
     bucket.resetAt = now + rateLimitWindowMs;
   }
   bucket.count += 1;
-  if (bucket.count > rateLimitMaxRequests) {
+  const isUssdCallback = req.path === '/' || req.path === '/api/ussd';
+  const requestLimit = isUssdCallback ? 30 : rateLimitMaxRequests;
+  if (bucket.count > requestLimit) {
     res.set('Retry-After', String(Math.ceil((bucket.resetAt - now) / 1000)));
+    if (isUssdCallback) {
+      return res.type('text/plain; charset=utf-8').status(429).send('END Too many requests. Please try again later.');
+    }
     return res.status(429).json({ error: 'Too many requests. Please try again later.' });
   }
   rateLimitStore.set(key, bucket);
   next();
 });
 app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: false, limit: '8kb' }));
+app.use('/api/ai-insights', createSchoolAIAnalyticsRouter({
+  pool,
+  requireAuth,
+  authorize,
+  teacherCanAccessStudent,
+  sendNotificationToUser,
+}));
 app.use('/uploads', express.static(uploadDirectory));
 
 const loginAttempts = new Map();
 const otpRequests = new Map();
 function validateLogin(body) {
-  if (!body || typeof body.identifier !== 'string' || typeof body.password !== 'string') return 'Username/email and password are required.';
-  if (!/^[^\s]{3,190}$/.test(body.identifier.trim())) return 'Enter a valid username or email address.';
+  if (!body || typeof body.identifier !== 'string' || typeof body.password !== 'string') return 'Email/student admission code and password are required.';
+  if (!/^[^\s]{3,190}$/.test(body.identifier.trim())) return 'Enter a valid email or student admission code.';
   if (body.password.length < 8) return 'Password must be at least 8 characters.';
   return null;
 }
@@ -463,11 +727,26 @@ function createSmtpTransport() {
     auth: { user: process.env.SMTP_USER, pass: smtpPassword },
   });
 }
-async function deliverOtp({ code, destination, channel }) {
+async function sendHealthEmail({ to, subject, text, html }) {
+  if (!emailConfigured) throw new Error('SMTP is not configured for email delivery.');
+  if (!to || !String(to).includes('@')) throw new Error('The linked parent has no valid email address.');
+  await sendPermissionEmail({ to, subject, text, html });
+}
+async function deliverOtp({ code, destination, channel, purpose = 'login' }) {
   if (channel === 'email' && process.env.SMTP_HOST && process.env.SMTP_USER && smtpPassword && !smtpPassword.includes('PUT_YOUR_')) {
-    const transporter = createSmtpTransport();
     try {
-      await transporter.sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER, to: destination, subject: 'FKAMS password verification code', text: `Your FKAMS verification code is ${code}. It expires in two minutes.`, html: `<p>Your FKAMS verification code is:</p><p style="font-size:24px;font-weight:700;letter-spacing:6px">${code}</p><p>This code expires in two minutes. If you did not request it, you can ignore this email.</p>` });
+      const registration = purpose === 'school_registration';
+      const expiresMinutes = registration ? schoolSignupOtpExpiresMinutes : otpExpiresMinutes;
+      const subject = registration ? 'FKAMS school registration verification code' : 'FKAMS password verification code';
+      const context = registration ? 'verify your school contact email' : 'verify your account';
+      const text = `Your FKAMS verification code is ${code}. Use it to ${context}. It expires in ${expiresMinutes} minutes.`;
+      const delivery = await sendPermissionEmail({
+        to: destination,
+        subject,
+        text,
+        html: `<h2 style="color:#1d7b91">Your verification code</h2><p style="font-size:24px;font-weight:700;letter-spacing:6px">${escapeHtml(code)}</p><p>Use it to ${escapeHtml(context)}. It expires in ${expiresMinutes} minutes. If you did not request it, you can ignore this email.</p>`,
+      });
+      if (!delivery) throw new Error('Verification email was not delivered.');
       return;
     } catch (error) {
       const friendlyError = explainSmtpError(error);
@@ -481,64 +760,90 @@ async function deliverOtp({ code, destination, channel }) {
   }
   throw Object.assign(new Error('OTP email delivery is not configured. Set OTP_PROVIDER=smtp and configure SMTP_* values in Render.'), { statusCode: 503 });
 }
-async function deliverAdmissionNotice({ destination, name, status, admissionNumber, username, temporaryPassword }) {
-  if (!destination || !destination.includes('@')) throw Object.assign(new Error('A valid parent email is required before changing the application status.'), { statusCode: 422 });
+async function deliverAdmissionNotice({ destination, phone, name, status, admissionNumber, username, temporaryPassword }) {
+  const hasEmail = Boolean(destination && destination.includes('@'));
+  if (!hasEmail && !phone) throw Object.assign(new Error('A parent email address or phone number is required before changing the application status.'), { statusCode: 422 });
   const approved = status === 'approved';
   const subject = approved ? 'FKAMS admission approved' : 'FKAMS admission application update';
   const text = approved
-    ? `Dear parent, ${name}'s application has been approved. Admission number: ${admissionNumber}. Login username: ${username}. Default password: ${temporaryPassword}. Please change the password after your first login.`
+    ? `Dear parent, ${name}'s application has been approved. Admission number: ${admissionNumber}. ${hasEmail ? 'Please check your email for the secure first-login details.' : 'Please contact the school admissions office to receive the secure first-login details.'}`
     : `Dear parent, ${name}'s application was not approved at this time. Please contact Forever King Academy admissions for more information.`;
-  if (destination.includes('@') && process.env.SMTP_HOST && process.env.SMTP_USER && smtpPassword && !smtpPassword.includes('PUT_YOUR_')) {
-    const transporter = createSmtpTransport();
+  if (hasEmail && emailConfigured) {
     const logoPath = path.join(__dirname, '..', 'frontend', 'public', 'forever.jpg');
     const logoUrl = fs.existsSync(logoPath) ? 'cid:fkams-logo' : (process.env.PUBLIC_LOGO_URL || `${allowedOrigin}/forever.jpg`);
     const html = approved
       ? `<div style="font-family:Arial,sans-serif;max-width:600px;color:#17333d"><img src="${escapeHtml(logoUrl)}" alt="Forever King Academy" style="max-width:220px;max-height:80px;object-fit:contain"><h2 style="color:#1d7b91">Application approved</h2><p>Dear parent,</p><p><strong>${escapeHtml(name)}</strong>'s application has been approved.</p><div style="background:#eef8f6;border-radius:10px;padding:16px"><p><strong>Admission number:</strong> ${escapeHtml(admissionNumber)}</p><p><strong>Login username:</strong> ${escapeHtml(username)}</p><p><strong>Default password:</strong> ${escapeHtml(temporaryPassword)}</p></div><p>Use the admission number as the username to access FKAMS. Please change the password after your first login.</p><p><a href="${escapeHtml(allowedOrigin)}" style="display:inline-block;background:#1d7b91;color:#fff;padding:12px 18px;border-radius:8px;text-decoration:none;font-weight:bold">Login now</a></p><p>Welcome to Forever King Academy.</p></div>`
       : `<div style="font-family:Arial,sans-serif;max-width:600px;color:#17333d"><img src="${escapeHtml(logoUrl)}" alt="Forever King Academy" style="max-width:220px;max-height:80px;object-fit:contain"><h2 style="color:#1d7b91">Application update</h2><p>Dear parent,</p><p>We are sorry to inform you that <strong>${escapeHtml(name)}</strong>'s application was not approved at this time.</p><p><a href="tel:+250788390989" style="display:inline-block;background:#1d7b91;color:#fff;padding:12px 18px;border-radius:8px;text-decoration:none;font-weight:bold">Contact admissions: +250 788 390 989</a></p></div>`;
     try {
-      await transporter.sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER, to: destination, subject, text, html, ...(fs.existsSync(logoPath) ? { attachments: [{ filename: 'forever.jpg', path: logoPath, cid: 'fkams-logo' }] } : {}) });
-      return 'email';
+      await sendPermissionEmail({ to: destination, subject, text, html, attachments: fs.existsSync(logoPath) ? [{ filename: 'forever.jpg', path: logoPath, cid: 'fkams-logo' }] : [] });
     } catch (error) {
       const friendlyError = explainSmtpError(error);
       console.error(`[FKAMS SMTP] ${friendlyError}`);
       throw new Error(friendlyError);
     }
   }
-  throw Object.assign(new Error('Gmail SMTP is not configured. The application status was not changed.'), { statusCode: 503 });
+  else if (hasEmail) throw Object.assign(new Error('Gmail SMTP is not configured. The application status was not changed.'), { statusCode: 503 });
+
+  let whatsappSent = false;
+  if (phone) {
+    const whatsappText = text;
+    const result = await sendWhatsAppNotification({ to: phone, name: 'Parent/Guardian', message: whatsappText });
+    whatsappSent = Boolean(result?.sent);
+    if (!whatsappSent) {
+      console.error('[FKAMS admission WhatsApp] Parent admission update was not delivered.');
+      if (!hasEmail) throw Object.assign(new Error('WhatsApp could not deliver the parent admission update.'), { statusCode: 503 });
+    }
+  }
+  return hasEmail && whatsappSent ? 'email and WhatsApp' : hasEmail ? 'email' : 'WhatsApp';
 }
-async function deliverApplicationReceived({ destination, name, applicationId, reviewCode }) {
-  if (!destination || !destination.includes('@')) throw Object.assign(new Error('A valid parent email is required.'), { statusCode: 422 });
-  if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !smtpPassword || smtpPassword.includes('PUT_YOUR_')) throw Object.assign(new Error('Gmail SMTP is not configured. The application was not submitted.'), { statusCode: 503 });
-  const transporter = createSmtpTransport();
+async function deliverApplicationReceived({ destination, phone, name, applicationId, reviewCode }) {
+  const hasEmail = Boolean(destination && destination.includes('@'));
+  if (!hasEmail && !phone) throw Object.assign(new Error('A parent email address or phone number is required.'), { statusCode: 422 });
+  if (hasEmail && !emailConfigured) throw Object.assign(new Error('Gmail SMTP is not configured. The application was not submitted.'), { statusCode: 503 });
   const logoPath = path.join(__dirname, '..', 'frontend', 'public', 'forever.jpg');
   const logoUrl = fs.existsSync(logoPath) ? 'cid:fkams-logo' : (process.env.PUBLIC_LOGO_URL || `${allowedOrigin}/forever.jpg`);
   const safeName = escapeHtml(name);
-  const text = `Congratulations. Dear parent, ${name}'s application was submitted successfully. Application number: ${applicationId}. Review code: ${reviewCode}. Use both on the Admissions Review card at ${allowedOrigin} to check whether the application is pending, approved, or rejected.`;
+  const text = `Congratulations. Dear parent, ${name}'s application was submitted successfully. Application number: ${applicationId}. ${hasEmail ? 'The review code and status-check instructions have been sent to your email.' : 'Please contact the school admissions office for application status updates.'}`;
+  const emailText = `Congratulations. Dear parent, ${name}'s application was submitted successfully. Application number: ${applicationId}. Review code: ${reviewCode}. Use both on the Admissions Review card at ${allowedOrigin} to check whether the application is pending, approved, or rejected.`;
   const html = `<div style="font-family:Arial,sans-serif;max-width:600px;color:#17333d"><img src="${escapeHtml(logoUrl)}" alt="Forever King Academy" style="max-width:220px;max-height:80px;object-fit:contain"><h2 style="color:#1d7b91">Congratulations, application submitted</h2><p>Dear parent,</p><p><strong>${safeName}</strong>'s application was submitted successfully.</p><div style="background:#eef8f6;border-radius:10px;padding:16px"><p>Our admissions team will review the application and contact you by email.</p><p><strong>Application number:</strong> ${applicationId}</p><p style="margin-bottom:0"><strong>Review code:</strong> ${escapeHtml(reviewCode)}</p></div><p>Open the Admissions Review card at ${escapeHtml(allowedOrigin)}, enter both values, and you will see whether the application is pending, approved, or rejected.</p></div>`;
-  try {
-    await transporter.sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER, to: destination, subject: 'Congratulations, FKAMS application submitted', text, html, ...(fs.existsSync(logoPath) ? { attachments: [{ filename: 'forever.jpg', path: logoPath, cid: 'fkams-logo' }] } : {}) });
-    return 'email';
-  } catch (error) {
-    const friendlyError = explainSmtpError(error);
-    console.error(`[FKAMS SMTP] ${friendlyError}`);
-    throw new Error(friendlyError);
+  if (hasEmail) {
+    try {
+      await sendPermissionEmail({ to: destination, subject: 'Congratulations, FKAMS application submitted', text: emailText, html, attachments: fs.existsSync(logoPath) ? [{ filename: 'forever.jpg', path: logoPath, cid: 'fkams-logo' }] : [] });
+    } catch (error) {
+      const friendlyError = explainSmtpError(error);
+      console.error(`[FKAMS SMTP] ${friendlyError}`);
+      throw new Error(friendlyError);
+    }
   }
+  let whatsappSent = false;
+  if (phone) {
+    const result = await sendWhatsAppNotification({ to: phone, name: 'Parent/Guardian', message: text });
+    whatsappSent = Boolean(result?.sent);
+    if (!whatsappSent) {
+      console.error('[FKAMS application WhatsApp] Parent application confirmation was not delivered.');
+      if (!hasEmail) throw Object.assign(new Error('WhatsApp could not deliver the application confirmation.'), { statusCode: 503 });
+    }
+  }
+  return hasEmail && whatsappSent ? 'email and WhatsApp' : hasEmail ? 'email' : 'WhatsApp';
 }
 async function notifyAdmission({ application, status, admissionNumber, username, temporaryPassword }) {
-  const destination = application.parent_email || application.parent_phone;
-  return deliverAdmissionNotice({ destination, name: application.applicant_name, status, admissionNumber, username, temporaryPassword });
+  return deliverAdmissionNotice({ destination: application.parent_email, phone: application.parent_phone, name: application.applicant_name, status, admissionNumber, username, temporaryPassword });
 }
-async function notifyAdmissionInSystem({ application, status, admissionNumber, username, temporaryPassword, studentUserId }) {
+async function notifyAdmissionInSystem({ application, status, admissionNumber, studentUserId }) {
   const approved = status === 'approved';
   const message = approved
-    ? `Application approved. Admission number: ${admissionNumber}. Login username: ${username}. Default password: ${temporaryPassword}. Please change the password after first login.`
+    ? `Application approved. Admission number: ${admissionNumber}. Please check your email for the secure first-login details.`
     : `Application rejected. ${application.reviewer_comment || 'Please contact the admissions office for more information.'}`;
-  const recipients = new Set(studentUserId ? [Number(studentUserId)] : []);
+  const inAppRecipients = new Set(studentUserId ? [Number(studentUserId)] : []);
   if (application.parent_email) {
-    const [parentUsers] = await pool.query('SELECT id FROM users WHERE email = ? AND is_active = TRUE LIMIT 1', [application.parent_email]);
-    if (parentUsers[0]) recipients.add(Number(parentUsers[0].id));
+    const [parentUsers] = await pool.query("SELECT id FROM users WHERE email = ? AND role = 'parent' AND is_active = TRUE", [application.parent_email]);
+    for (const parent of parentUsers) {
+      inAppRecipients.add(Number(parent.id));
+    }
   }
-  for (const recipientId of recipients) await pool.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, NOW())", [recipientId, approved ? 'Admission approved' : 'Admission rejected', message]);
+  for (const recipientId of inAppRecipients) {
+    await pool.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, NOW())", [recipientId, approved ? 'Admission approved' : 'Admission rejected', message]);
+  }
   return message;
 }
 async function createStudentForApplication(connection, application) {
@@ -592,24 +897,179 @@ async function issueOtp(user, purpose = 'login') {
   otpRequests.set(String(user.id), { availableAt: Date.now() + 30 * 1000 });
   return { challengeId, purpose, channel: otpChannel, destination: maskDestination(destination, otpChannel), expiresInSeconds: purpose === 'password_reset' ? 120 : otpExpiresMinutes * 60 };
 }
+function schoolRegistrationFields(body) {
+  const schoolName = String(body?.schoolName || '').trim();
+  const province = String(body?.province || '').trim();
+  const district = String(body?.district || '').trim();
+  const sector = String(body?.sector || '').trim();
+  const contactPerson = String(body?.contactPerson || '').trim();
+  const phone = String(body?.phone || '').trim();
+  const email = String(body?.email || '').trim().toLowerCase();
+  if (!schoolName || schoolName.length > 180) return { error: 'School name is required and must be at most 180 characters.' };
+  if (!province || !district || !sector) return { error: 'Province, district, and sector are required.' };
+  if (!contactPerson || contactPerson.length > 120) return { error: 'Contact person is required and must be at most 120 characters.' };
+  if (!/^\+?[0-9][0-9\s()-]{6,22}$/.test(phone)) return { error: 'Enter a valid phone number.' };
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 190) return { error: 'Enter a valid email address.' };
+  return { data: { schoolName, province, district, sector, contactPerson, phone, email } };
+}
+function validateSocialUrl(value, domains, label) {
+  const text = String(value || '').trim();
+  if (!text) return { value: null };
+  if (text.length > 500) return { error: `${label} link is too long.` };
+  try {
+    const url = new URL(text);
+    const hostname = url.hostname.toLowerCase();
+    if (url.protocol !== 'https:' || !domains.some((domain) => hostname === domain || hostname.endsWith(`.${domain}`))) {
+      return { error: `Enter a valid HTTPS ${label} link.` };
+    }
+    return { value: url.toString() };
+  } catch {
+    return { error: `Enter a valid HTTPS ${label} link.` };
+  }
+}
+function schoolCodeFromName(name) {
+  const prefix = name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'SCHOOL';
+  return `${prefix}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+}
+function schoolUploadFiles(files = {}) {
+  return Object.values(files).flat();
+}
+async function discardSchoolUploads(files = {}) {
+  await Promise.all(schoolUploadFiles(files).map(async (file) => {
+    try { await fs.promises.rm(file.path, { force: true }); } catch (error) {
+      if (error.code !== 'ENOENT') console.error(`Unable to remove temporary school image ${file.path}: ${error.message}`);
+    }
+  }));
+}
+async function storeSchoolImage(file) {
+  const handle = await fs.promises.open(file.path, 'r');
+  let header;
+  try {
+    header = Buffer.alloc(12);
+    await handle.read(header, 0, 12, 0);
+  } finally {
+    await handle.close();
+  }
+  let extension = '';
+  if (file.mimetype === 'image/jpeg' && header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff) extension = '.jpg';
+  if (file.mimetype === 'image/png' && header.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) extension = '.png';
+  if (file.mimetype === 'image/webp' && header.toString('ascii', 0, 4) === 'RIFF' && header.toString('ascii', 8, 12) === 'WEBP') extension = '.webp';
+  if (!extension) throw Object.assign(new Error('One of the uploaded files is not a valid JPG, PNG, or WebP image.'), { statusCode: 400 });
+  const filename = `${crypto.randomUUID()}${extension}`;
+  const destination = path.join(schoolUploadDirectory, filename);
+  const apiOrigin = (process.env.PUBLIC_API_URL || process.env.RENDER_EXTERNAL_URL || `http://localhost:${port}`)
+    .replace(/\/+$/, '')
+    .replace(/\/api$/i, '');
+  let parsedOrigin;
+  try { parsedOrigin = new URL(apiOrigin); } catch {
+    throw Object.assign(new Error('PUBLIC_API_URL must be a valid HTTP or HTTPS backend origin.'), { statusCode: 503 });
+  }
+  if (!['http:', 'https:'].includes(parsedOrigin.protocol)) throw new Error('PUBLIC_API_URL must be an HTTP or HTTPS backend origin.');
+  await fs.promises.rename(file.path, destination);
+  return { url: `${apiOrigin}/uploads/schools/${filename}`, path: destination };
+}
+function schoolSignupUploadMiddleware(req, res, next) {
+  schoolUpload.fields([
+    { name: 'logo', maxCount: 1 },
+    { name: 'photoOne', maxCount: 1 },
+    { name: 'photoTwo', maxCount: 1 },
+  ])(req, res, (error) => {
+    if (!error) return next();
+    discardSchoolUploads(req.files).finally(() => {
+      res.status(error.statusCode || 400).json({ error: error.message || 'Unable to receive the school images.' });
+    });
+  });
+}
+async function requireSchoolSignupToken(req, res, next) {
+  if (!jwtSecret) return res.status(503).json({ error: 'School registration is not configured.' });
+  const token = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : '';
+  try {
+    const payload = jwt.verify(token, jwtSecret);
+    if (payload.purpose !== 'school_signup' || !/^[0-9a-f-]{36}$/i.test(payload.challengeId || '')) {
+      return res.status(401).json({ error: 'Verify the registration email before adding school details.' });
+    }
+    const [rows] = await pool.query(`SELECT id, email FROM school_signup_challenges
+      WHERE id = ? AND verified_at IS NOT NULL AND consumed_at IS NULL LIMIT 1`, [payload.challengeId]);
+    if (!rows.length) return res.status(401).json({ error: 'Email verification is missing or this school profile was already created.' });
+    req.schoolSignupChallengeId = payload.challengeId;
+    runWithSchoolContext({
+      allowAuthLookup: true,
+      schoolSignupEmail: rows[0].email,
+    }, next);
+  } catch (error) {
+    if (error.name === 'JsonWebTokenError' || error.name === 'TokenExpiredError') {
+      return res.status(401).json({ error: 'The school registration session has expired. Verify your email again.' });
+    }
+    console.error('School registration token check failed:', error);
+    res.status(503).json({ error: 'Unable to verify the school registration session.' });
+  }
+}
 async function signUser(user) {
   const auditSessionId = crypto.randomUUID();
   await pool.query('INSERT INTO audit_sessions (id, user_id, login_at, last_seen_at) VALUES (?, ?, NOW(), NOW())', [auditSessionId, user.id]);
-  const token = jwt.sign({ sub: user.id, role: user.role, name: user.full_name, auditSessionId }, jwtSecret, { expiresIn: '8h' });
-  return { token, auditSessionId, user: { id: user.id, name: user.full_name, email: user.email, phone: user.phone || null, photoKey: user.photo_key || user.photoKey || null, role: user.role } };
+  const token = jwt.sign({ sub: user.id, role: user.role, name: user.full_name, schoolId: user.school_id ?? user.schoolId ?? null, auditSessionId }, jwtSecret, { expiresIn: '8h' });
+  return { token, auditSessionId, user: { id: user.id, name: user.full_name, email: user.email, phone: user.phone || null, photoKey: user.photo_key || user.photoKey || null, role: user.role, schoolId: user.school_id ?? user.schoolId ?? null } };
 }
 function requireAuth(req, res, next) {
   if (!jwtSecret) return res.status(503).json({ error: 'Authentication is not configured.' });
   const token = req.headers.authorization?.replace('Bearer ', '');
   try {
     req.user = jwt.verify(token, jwtSecret);
-    next();
+    runWithSchoolContext({
+      schoolId: getEffectiveSchoolId(req.user),
+      userId: req.user.sub,
+      platformAdmin: isPlatformAdminRole(req.user.role),
+      authenticated: true,
+    }, next);
   } catch {
     res.status(401).json({ error: 'A valid access token is required.' });
   }
 }
+function allowAuthenticationLookup(_req, _res, next) {
+  runWithSchoolContext({ allowAuthLookup: true }, next);
+}
+function isPlatformAdminRole(role) {
+  return role === 'super_admin' || role === 'admin';
+}
 function authorize(...roles) {
-  return (req, res, next) => roles.includes(req.user.role) ? next() : res.status(403).json({ error: 'You do not have permission for this resource.' });
+  const allowedRoles = new Set();
+  for (const role of roles) {
+    if (role === 'super_admin') {
+      allowedRoles.add('super_admin');
+      allowedRoles.add('admin');
+      continue;
+    }
+    if (role === 'admin') {
+      allowedRoles.add('admin');
+      allowedRoles.add('super_admin');
+      allowedRoles.add('school_director');
+      allowedRoles.add('school_admin');
+      continue;
+    }
+    if (role === 'school_director' || role === 'school_admin') {
+      allowedRoles.add(role);
+      allowedRoles.add('admin');
+      allowedRoles.add('super_admin');
+      continue;
+    }
+    allowedRoles.add(role);
+  }
+  return (req, res, next) => (allowedRoles.has(req.user.role) ? next() : res.status(403).json({ error: 'You do not have permission for this resource.' }));
+}
+app.use('/api/platform-admin', createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser));
+function getEffectiveSchoolId(user) {
+  if (!user) return null;
+  if (isPlatformAdminRole(user.role)) return null;
+  const schoolId = user.schoolId ?? user.school_id;
+  if (schoolId === null || schoolId === undefined || schoolId === '') return null;
+  const numericSchoolId = Number(schoolId);
+  return Number.isSafeInteger(numericSchoolId) && numericSchoolId > 0 ? numericSchoolId : null;
+}
+async function userHasSchoolAccess(user, schoolId) {
+  if (!Number.isInteger(Number(schoolId))) return false;
+  if (isPlatformAdminRole(user.role)) return true;
+  const userSchoolId = getEffectiveSchoolId(user);
+  return userSchoolId !== null && Number(userSchoolId) === Number(schoolId);
 }
 function requiredString(value, label, max = 160) {
   if (typeof value !== 'string' || !value.trim() || value.trim().length > max) return `${label} is required and must be at most ${max} characters.`;
@@ -645,6 +1105,359 @@ app.get('/api/health', async (_req, res) => {
   }
 });
 
+app.post('/api/public/schools/lookup', allowAuthenticationLookup, async (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 190) {
+    return res.status(400).json({ error: 'Enter a valid school email address.' });
+  }
+  try {
+    const [superAdmins] = await pool.query(`SELECT id FROM users
+      WHERE is_active = TRUE AND role = 'super_admin' AND LOWER(email) = ? LIMIT 1`, [email]);
+    if (superAdmins.length) return res.json({ destination: 'login' });
+
+    const [schools] = await pool.query(`SELECT DISTINCT s.school_name AS schoolName, s.school_code AS schoolCode
+      FROM schools s
+      WHERE s.status = 'active' AND (
+        LOWER(s.email) = ? OR EXISTS (
+          SELECT 1 FROM users u WHERE u.school_id = s.id AND u.is_active = TRUE AND LOWER(u.email) = ?
+        )
+      )
+      ORDER BY s.school_name LIMIT 2`, [email, email]);
+    if (!schools.length) return res.status(404).json({ error: 'No school is registered with this email. Choose Add School to create a school profile.' });
+    if (schools.length > 1) return res.status(409).json({ error: 'This email is connected to more than one school. Contact support to resolve it.' });
+    return res.json({ school: schools[0] });
+  } catch (error) {
+    console.error('POST /api/public/schools/lookup failed:', error);
+    return res.status(503).json({ error: 'Unable to look up the school right now.' });
+  }
+});
+
+app.get('/api/public/schools/:schoolCode', async (req, res) => {
+  const schoolCode = String(req.params.schoolCode || '').trim().toUpperCase();
+  if (!/^[A-Z0-9-]{1,40}$/.test(schoolCode)) return res.status(400).json({ error: 'A valid school code is required.' });
+  try {
+    const [rows] = await pool.query(`SELECT school_name AS schoolName, school_code AS schoolCode,
+      province, district, sector, phone, email, address, contact_person AS contactPerson,
+      logo_url AS logoUrl, about_text AS aboutText, youtube_url AS youtubeUrl,
+      instagram_url AS instagramUrl, facebook_url AS facebookUrl, tiktok_url AS tiktokUrl,
+      photo_one_url AS photoOneUrl, photo_two_url AS photoTwoUrl
+      FROM schools WHERE school_code = ? AND status = 'active' LIMIT 1`, [schoolCode]);
+    if (!rows.length) return res.status(404).json({ error: 'This school profile is not available.' });
+    return res.json({ school: rows[0] });
+  } catch (error) {
+    console.error('GET /api/public/schools/:schoolCode failed:', error);
+    return res.status(503).json({ error: 'Unable to load this school profile.' });
+  }
+});
+
+app.post('/api/public/schools/signup/request-otp', allowAuthenticationLookup, async (req, res) => {
+  if (!jwtSecret) return res.status(503).json({ error: 'School registration is not configured.' });
+  const { data, error } = schoolRegistrationFields(req.body);
+  if (error) return res.status(400).json({ error });
+  try {
+    await pool.query(`DELETE FROM school_signup_challenges
+      WHERE consumed_at IS NOT NULL OR (verified_at IS NULL AND expires_at < NOW())`);
+    const [existing] = await pool.query(`SELECT id FROM schools WHERE LOWER(email) = ?
+      UNION ALL SELECT id FROM users WHERE LOWER(email) = ? LIMIT 1`, [data.email, data.email]);
+    if (existing.length) return res.status(409).json({ error: 'This email is already connected to FKAMS. Enter it on the welcome page to find its school.' });
+    const [recent] = await pool.query(`SELECT id FROM school_signup_challenges
+      WHERE LOWER(email) = ? AND created_at > NOW() - INTERVAL '30 seconds'
+      ORDER BY created_at DESC LIMIT 1`, [data.email]);
+    if (recent.length) return res.status(429).json({ error: 'Wait 30 seconds before requesting another verification code.' });
+    await pool.query('UPDATE school_signup_challenges SET consumed_at = NOW() WHERE LOWER(email) = ? AND consumed_at IS NULL', [data.email]);
+    const code = createOtpCode();
+    const challengeId = crypto.randomUUID();
+    await pool.query(`INSERT INTO school_signup_challenges (id, email, code_hash, registration_data, expires_at)
+      VALUES (?, ?, ?, ?::jsonb, NOW() + (? * INTERVAL '1 minute'))`, [
+      challengeId,
+      data.email,
+      hashOtp(code),
+      JSON.stringify(data),
+      schoolSignupOtpExpiresMinutes,
+    ]);
+    try {
+      await deliverOtp({ code, destination: data.email, channel: 'email', purpose: 'school_registration' });
+      const [, expiryRows] = await pool.query(`UPDATE school_signup_challenges
+        SET expires_at = NOW() + (? * INTERVAL '1 minute'), created_at = NOW()
+        WHERE id = ?
+        RETURNING GREATEST(0, CEIL(EXTRACT(EPOCH FROM (expires_at - NOW()))))::INTEGER AS "expiresInSeconds"`, [
+        schoolSignupOtpExpiresMinutes,
+        challengeId,
+      ]);
+      if (!expiryRows.length) throw new Error('School signup challenge disappeared before expiry was set.');
+      return res.status(201).json({
+        challengeId,
+        destination: maskDestination(data.email, 'email'),
+        expiresInSeconds: expiryRows[0].expiresInSeconds,
+      });
+    } catch (deliveryError) {
+      await pool.query('UPDATE school_signup_challenges SET consumed_at = NOW() WHERE id = ?', [challengeId]);
+      throw deliveryError;
+    }
+  } catch (requestError) {
+    if (requestError.statusCode) return res.status(requestError.statusCode).json({ error: requestError.message });
+    console.error('POST /api/public/schools/signup/request-otp failed:', requestError);
+    return res.status(503).json({ error: 'Unable to send a school verification code.' });
+  }
+});
+
+app.post('/api/public/schools/signup/resend-otp', allowAuthenticationLookup, async (req, res) => {
+  const challengeId = String(req.body?.challengeId || '').trim();
+  if (!/^[0-9a-f-]{36}$/i.test(challengeId)) return res.status(400).json({ error: 'A valid registration challenge is required.' });
+  try {
+    const [rows] = await pool.query(`SELECT id, email,
+      GREATEST(0, CEIL(EXTRACT(EPOCH FROM (created_at + INTERVAL '30 seconds' - NOW()))))::INTEGER AS resendAfterSeconds
+      FROM school_signup_challenges WHERE id = ? AND consumed_at IS NULL LIMIT 1`, [challengeId]);
+    const challenge = rows[0];
+    if (!challenge) return res.status(404).json({ error: 'This registration challenge is no longer available. Request a new code.' });
+    if (challenge.resendAfterSeconds > 0) {
+      return res.status(429).json({
+        error: 'Wait before requesting another verification code.',
+        retryAfterSeconds: challenge.resendAfterSeconds,
+      });
+    }
+    const code = createOtpCode();
+    await deliverOtp({ code, destination: challenge.email, channel: 'email', purpose: 'school_registration' });
+    const [, expiryRows] = await pool.query(`UPDATE school_signup_challenges
+      SET code_hash = ?, attempts = 0, expires_at = NOW() + (? * INTERVAL '1 minute'),
+          verified_at = NULL, created_at = NOW()
+      WHERE id = ?
+      RETURNING GREATEST(0, CEIL(EXTRACT(EPOCH FROM (expires_at - NOW()))))::INTEGER AS "expiresInSeconds"`, [
+      hashOtp(code),
+      schoolSignupOtpExpiresMinutes,
+      challengeId,
+    ]);
+    if (!expiryRows.length) return res.status(404).json({ error: 'This registration challenge is no longer available. Request a new code.' });
+    return res.json({
+      challengeId,
+      destination: maskDestination(challenge.email, 'email'),
+      expiresInSeconds: expiryRows[0].expiresInSeconds,
+    });
+  } catch (error) {
+    if (error.statusCode) return res.status(error.statusCode).json({ error: error.message });
+    console.error('POST /api/public/schools/signup/resend-otp failed:', error);
+    return res.status(503).json({ error: 'Unable to resend the school verification code.' });
+  }
+});
+
+app.post('/api/public/schools/signup/verify-otp', allowAuthenticationLookup, async (req, res) => {
+  if (!jwtSecret) return res.status(503).json({ error: 'School registration is not configured.' });
+  const challengeId = String(req.body?.challengeId || '').trim();
+  const code = String(req.body?.code || '').trim();
+  if (!/^[0-9a-f-]{36}$/i.test(challengeId) || !/^\d{6}$/.test(code)) {
+    return res.status(400).json({ error: 'Enter the registration challenge and six-digit verification code.' });
+  }
+  try {
+    const [rows] = await pool.query(`SELECT code_hash AS codeHash, expires_at <= NOW() AS expired, attempts, consumed_at AS consumedAt
+      FROM school_signup_challenges WHERE id = ? LIMIT 1`, [challengeId]);
+    const challenge = rows[0];
+    if (!challenge || challenge.consumedAt || challenge.expired) {
+      return res.status(401).json({ error: 'This verification code has expired. Request a new code.' });
+    }
+    if (challenge.attempts >= otpMaxAttempts) return res.status(429).json({ error: 'Too many invalid codes. Request another verification code.' });
+    const valid = crypto.timingSafeEqual(Buffer.from(challenge.codeHash, 'hex'), Buffer.from(hashOtp(code), 'hex'));
+    if (!valid) {
+      await pool.query('UPDATE school_signup_challenges SET attempts = attempts + 1 WHERE id = ?', [challengeId]);
+      return res.status(401).json({ error: 'The verification code is incorrect.' });
+    }
+    await pool.query('UPDATE school_signup_challenges SET verified_at = NOW() WHERE id = ?', [challengeId]);
+    const registrationToken = jwt.sign({ purpose: 'school_signup', challengeId }, jwtSecret);
+    return res.json({ registrationToken });
+  } catch (error) {
+    console.error('POST /api/public/schools/signup/verify-otp failed:', error);
+    return res.status(503).json({ error: 'Unable to verify the school email.' });
+  }
+});
+
+app.post('/api/public/schools/signup/complete', allowAuthenticationLookup, requireSchoolSignupToken, schoolSignupUploadMiddleware, async (req, res) => {
+  const files = req.files || {};
+  const logo = files.logo?.[0];
+  const photoOne = files.photoOne?.[0];
+  const photoTwo = files.photoTwo?.[0];
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const confirmPassword = typeof req.body?.confirmPassword === 'string' ? req.body.confirmPassword : '';
+  const aboutText = String(req.body?.aboutText || '').trim();
+  const social = {
+    youtube: validateSocialUrl(req.body?.youtubeUrl, ['youtube.com', 'youtu.be'], 'YouTube'),
+    instagram: validateSocialUrl(req.body?.instagramUrl, ['instagram.com'], 'Instagram'),
+    facebook: validateSocialUrl(req.body?.facebookUrl, ['facebook.com', 'fb.com'], 'Facebook'),
+    tiktok: validateSocialUrl(req.body?.tiktokUrl, ['tiktok.com'], 'TikTok'),
+  };
+  const socialError = Object.values(social).find((item) => item.error)?.error;
+  if (password.length < 8 || password.length > 128 || password !== confirmPassword
+    || !logo || !photoOne || !photoTwo || aboutText.length < 10 || aboutText.length > 5000 || socialError) {
+    await discardSchoolUploads(files);
+    const error = password.length < 8 || password.length > 128
+      ? 'Password must be between 8 and 128 characters.'
+      : password !== confirmPassword
+        ? 'The passwords do not match.'
+        : socialError || 'Add a logo, two school photos, and an About Us description (10 to 5,000 characters).';
+    return res.status(400).json({ error });
+  }
+  const storedPaths = [];
+  let connection;
+  try {
+    const logoImage = await storeSchoolImage(logo); storedPaths.push(logoImage.path);
+    const photoOneImage = await storeSchoolImage(photoOne); storedPaths.push(photoOneImage.path);
+    const photoTwoImage = await storeSchoolImage(photoTwo); storedPaths.push(photoTwoImage.path);
+    const logoUrl = logoImage.url;
+    const photoOneUrl = photoOneImage.url;
+    const photoTwoUrl = photoTwoImage.url;
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+    const [challenges] = await connection.query(`SELECT email, registration_data AS registrationData, verified_at AS verifiedAt, consumed_at AS consumedAt
+      FROM school_signup_challenges WHERE id = ? FOR UPDATE`, [req.schoolSignupChallengeId]);
+    const challenge = challenges[0];
+    if (!challenge || challenge.consumedAt || !challenge.verifiedAt) {
+      await connection.rollback();
+      await discardSchoolUploads(files);
+      return res.status(401).json({ error: 'Email verification is missing or this school profile was already created. Verify the email again.' });
+    }
+    const details = typeof challenge.registrationData === 'string' ? JSON.parse(challenge.registrationData) : challenge.registrationData;
+    if (!details || details.email !== challenge.email) throw new Error('The verified school registration details are unavailable.');
+    await connection.query('SELECT pg_advisory_xact_lock(hashtext(?))', [details.email]);
+    const [existing] = await connection.query(`SELECT id FROM schools WHERE LOWER(email) = ?
+      UNION ALL SELECT id FROM users WHERE LOWER(email) = ? LIMIT 1`, [details.email, details.email]);
+    if (existing.length) throw Object.assign(new Error('This email is already connected to FKAMS. Find its existing school from the welcome page.'), { statusCode: 409 });
+    const schoolCode = schoolCodeFromName(details.schoolName);
+    const address = `${details.sector}, ${details.district}, ${details.province}, Rwanda`;
+    const schoolDirectorUsername = `director-${crypto.randomBytes(8).toString('hex')}`;
+    const passwordHash = await bcrypt.hash(password, 12);
+    const [created] = await connection.query(`INSERT INTO schools (
+      school_name, school_code, province, district, sector, phone, email, address, contact_person, status,
+      logo_url, about_text, youtube_url, instagram_url, facebook_url, tiktok_url, photo_one_url, photo_two_url
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)`, [
+      details.schoolName, schoolCode, details.province, details.district, details.sector, details.phone,
+      details.email, address, details.contactPerson, logoUrl, aboutText, social.youtube.value,
+      social.instagram.value, social.facebook.value, social.tiktok.value, photoOneUrl, photoTwoUrl,
+    ]);
+    await runWithSchoolContext({ schoolId: Number(created.insertId) }, async () => {
+      await connection.query(`INSERT INTO users (
+        full_name, username, email, phone, password_hash, role, school_id, is_active
+      ) VALUES (?, ?, ?, ?, ?, 'school_director', ?, TRUE)`, [
+        details.contactPerson, schoolDirectorUsername, details.email, details.phone, passwordHash, created.insertId,
+      ]);
+      await connection.query(`UPDATE school_signup_challenges SET consumed_at = NOW(), registration_data = '{}'::jsonb
+        WHERE id = ?`, [req.schoolSignupChallengeId]);
+      await connection.commit();
+    });
+    return res.status(201).json({
+      school: {
+        id: created.insertId,
+        schoolName: details.schoolName,
+        schoolCode,
+        email: details.email,
+        logoUrl,
+        aboutText,
+        photoOneUrl,
+        photoTwoUrl,
+      },
+      directorEmail: details.email,
+      message: 'School application submitted and is waiting for platform approval.',
+    });
+  } catch (error) {
+    if (connection) {
+      try { await connection.rollback(); } catch (rollbackError) {
+        console.error(`Unable to roll back school profile creation: ${rollbackError.message}`);
+      }
+    }
+    await Promise.all(storedPaths.map(async (filePath) => {
+      try { await fs.promises.rm(filePath, { force: true }); } catch (cleanupError) {
+        if (cleanupError.code !== 'ENOENT') console.error(`Unable to remove school image ${filePath}: ${cleanupError.message}`);
+      }
+    }));
+    await discardSchoolUploads(files);
+    console.error('POST /api/public/schools/signup/complete failed:', error);
+    if (error.statusCode) return res.status(error.statusCode).json({ error: error.message });
+    return res.status(503).json({ error: 'Unable to create the school public profile.' });
+  } finally {
+    connection?.release();
+  }
+});
+
+app.get('/api/schools', requireAuth, async (req, res) => {
+  try {
+    if (isPlatformAdminRole(req.user.role)) {
+      const [rows] = await pool.query('SELECT id, school_name AS schoolName, school_code AS schoolCode, logo_url AS logoUrl, registration_number AS registrationNumber, province, district, sector, phone, email, address, status, created_at AS createdAt, updated_at AS updatedAt FROM schools ORDER BY school_name');
+      return res.json({ schools: rows });
+    }
+    const schoolId = getEffectiveSchoolId(req.user);
+    if (!schoolId) return res.status(403).json({ error: 'This account is not assigned to a school.' });
+    const [rows] = await pool.query('SELECT id, school_name AS schoolName, school_code AS schoolCode, logo_url AS logoUrl, registration_number AS registrationNumber, province, district, sector, phone, email, address, status, created_at AS createdAt, updated_at AS updatedAt FROM schools WHERE id = ? ORDER BY school_name', [schoolId]);
+    return res.json({ schools: rows });
+  } catch (error) {
+    console.error('GET /api/schools failed:', error);
+    return res.status(500).json({ error: 'Unable to load schools.' });
+  }
+});
+
+app.post('/api/schools', requireAuth, authorize('super_admin'), async (req, res) => {
+  const schoolName = String(req.body?.schoolName || '').trim();
+  const schoolCode = String(req.body?.schoolCode || '').trim();
+  if (!schoolName || !schoolCode) return res.status(400).json({ error: 'School name and school code are required.' });
+  const payload = {
+    schoolName,
+    schoolCode: schoolCode.toUpperCase(),
+    registrationNumber: String(req.body?.registrationNumber || '').trim() || null,
+    province: String(req.body?.province || '').trim() || null,
+    district: String(req.body?.district || '').trim() || null,
+    sector: String(req.body?.sector || '').trim() || null,
+    phone: String(req.body?.phone || '').trim() || null,
+    email: String(req.body?.email || '').trim() || null,
+    address: String(req.body?.address || '').trim() || null,
+    status: ['active', 'inactive'].includes(req.body?.status) ? req.body.status : 'active',
+  };
+  try {
+    const [result] = await pool.query(
+      'INSERT INTO schools (school_name, school_code, registration_number, province, district, sector, phone, email, address, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [payload.schoolName, payload.schoolCode, payload.registrationNumber, payload.province, payload.district, payload.sector, payload.phone, payload.email, payload.address, payload.status]
+    );
+    const [[school]] = await pool.query('SELECT id, school_name AS schoolName, school_code AS schoolCode, registration_number AS registrationNumber, province, district, sector, phone, email, address, status, created_at AS createdAt, updated_at AS updatedAt FROM schools WHERE id = ?', [result.insertId]);
+    return res.status(201).json({ school, message: 'School created.' });
+  } catch (error) {
+    if (error.code === '23505' || error.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'A school with this code or registration number already exists.' });
+    console.error('POST /api/schools failed:', error);
+    return res.status(500).json({ error: 'Unable to create the school.' });
+  }
+});
+
+app.patch('/api/schools/:id', requireAuth, authorize('super_admin'), async (req, res) => {
+  const schoolId = Number(req.params.id);
+  if (!Number.isInteger(schoolId)) return res.status(400).json({ error: 'A valid school id is required.' });
+  const updates = [];
+  const values = [];
+  const allowedFields = ['schoolName', 'schoolCode', 'registrationNumber', 'province', 'district', 'sector', 'phone', 'email', 'address', 'status'];
+  for (const key of allowedFields) {
+    if (req.body[key] === undefined) continue;
+    const value = key === 'schoolCode' ? String(req.body[key]).trim().toUpperCase() : String(req.body[key]).trim();
+    const columnMap = {
+      schoolName: 'school_name',
+      schoolCode: 'school_code',
+      registrationNumber: 'registration_number',
+      province: 'province',
+      district: 'district',
+      sector: 'sector',
+      phone: 'phone',
+      email: 'email',
+      address: 'address',
+      status: 'status',
+    };
+    updates.push(`${columnMap[key]} = ?`);
+    values.push(value || null);
+  }
+  if (!updates.length) return res.status(400).json({ error: 'No school fields were provided to update.' });
+  values.push(schoolId);
+  try {
+    const [result] = await pool.query(`UPDATE schools SET ${updates.join(', ')} WHERE id = ?`, values);
+    if (!result.affectedRows) return res.status(404).json({ error: 'School not found.' });
+    const [[school]] = await pool.query('SELECT id, school_name AS schoolName, school_code AS schoolCode, registration_number AS registrationNumber, province, district, sector, phone, email, address, status, created_at AS createdAt, updated_at AS updatedAt FROM schools WHERE id = ?', [schoolId]);
+    return res.json({ school, message: 'School updated.' });
+  } catch (error) {
+    console.error('PATCH /api/schools failed:', error);
+    return res.status(500).json({ error: 'Unable to update the school.' });
+  }
+});
+
 app.post('/api/audit/heartbeat', requireAuth, async (req, res) => {
   const sessionId = req.user.auditSessionId;
   if (!sessionId) return res.status(400).json({ error: 'Audit session is not available.' });
@@ -668,14 +1481,46 @@ app.get('/api/audit', requireAuth, authorize('teacher', 'dos', 'admin'), async (
   const [people] = await pool.query(`SELECT u.id AS userId, u.full_name AS fullName, u.role,
     MAX(a.login_at) AS lastLoginAt, MAX(a.last_seen_at) AS lastSeenAt,
     MAX(CASE WHEN a.logout_at IS NOT NULL THEN a.logout_at END) AS lastLogoutAt,
-    EXISTS (SELECT 1 FROM audit_sessions online_a WHERE online_a.user_id = u.id AND online_a.logout_at IS NULL AND online_a.last_seen_at >= DATE_SUB(NOW(), INTERVAL 5 MINUTE)) AS isOnline
+    EXISTS (SELECT 1 FROM audit_sessions online_a WHERE online_a.user_id = u.id AND online_a.logout_at IS NULL AND online_a.last_seen_at >= NOW() - INTERVAL '5 minutes') AS isOnline
     FROM users u LEFT JOIN audit_sessions a ON a.user_id = u.id WHERE ${where} GROUP BY u.id, u.full_name, u.role ORDER BY u.role, u.full_name`, params);
-  const [weekly] = await pool.query(`SELECT DATE(a.login_at) AS day, COUNT(*) AS logins, COUNT(DISTINCT a.user_id) AS people
-    FROM audit_sessions a JOIN users u ON u.id = a.user_id WHERE a.login_at >= DATE_SUB(CURDATE(), INTERVAL 6 DAY) AND (${role === 'teacher' ? `u.role = 'student' AND EXISTS (SELECT 1 FROM students st JOIN student_classes sc ON sc.student_id = st.id JOIN teacher_assignments ta ON ta.class_id = sc.class_id WHERE st.user_id = u.id AND ta.teacher_id = ?)` : role === 'dos' ? `u.role = 'teacher'` : '1 = 1'}) GROUP BY DATE(a.login_at) ORDER BY day`, params);
-  res.json({ people, weekly, generatedAt: new Date() });
+  const [weekly] = await pool.query(`SELECT a.login_at::date AS day, COUNT(*) AS logins, COUNT(DISTINCT a.user_id) AS people
+    FROM audit_sessions a JOIN users u ON u.id = a.user_id WHERE a.login_at >= CURRENT_DATE - INTERVAL '6 days' AND (${role === 'teacher' ? `u.role = 'student' AND EXISTS (SELECT 1 FROM students st JOIN student_classes sc ON sc.student_id = st.id JOIN teacher_assignments ta ON ta.class_id = sc.class_id WHERE st.user_id = u.id AND ta.teacher_id = ?)` : role === 'dos' ? `u.role = 'teacher'` : '1 = 1'}) GROUP BY a.login_at::date ORDER BY day`, params);
+  const [monthly] = await pool.query(`SELECT a.login_at::date AS day, COUNT(*) AS logins, COUNT(DISTINCT a.user_id) AS people
+    FROM audit_sessions a JOIN users u ON u.id = a.user_id WHERE a.login_at >= date_trunc('month', CURRENT_DATE) AND a.login_at < CURRENT_DATE + INTERVAL '1 day' AND (${role === 'teacher' ? `u.role = 'student' AND EXISTS (SELECT 1 FROM students st JOIN student_classes sc ON sc.student_id = st.id JOIN teacher_assignments ta ON ta.class_id = sc.class_id WHERE st.user_id = u.id AND ta.teacher_id = ?)` : role === 'dos' ? `u.role = 'teacher'` : '1 = 1'}) GROUP BY a.login_at::date ORDER BY day`, params);
+  const schoolId = role === 'admin' ? getEffectiveSchoolId(req.user) : null;
+  const recentSchoolFilter = schoolId ? 'WHERE u.school_id = ?' : '';
+  const [recent] = await pool.query(`SELECT a.id AS sessionId, u.full_name AS fullName, u.role,
+    a.login_at AS loginAt, a.last_seen_at AS lastSeenAt, a.logout_at AS logoutAt
+    FROM audit_sessions a JOIN users u ON u.id = a.user_id
+    ${recentSchoolFilter} ORDER BY a.login_at DESC LIMIT 100`, schoolId ? [schoolId] : []);
+  res.json({ people, weekly, monthly, recent, generatedAt: new Date() });
 });
 
-app.post('/api/auth/login', async (req, res) => {
+app.get('/api/admin/overview/reading', requireAuth, authorize('admin'), async (req, res) => {
+  const month = String(req.query.month || new Date().toISOString().slice(0, 7));
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return res.status(400).json({ error: 'Month must use YYYY-MM format.' });
+  const startDate = `${month}-01`;
+  const [year, monthNumber] = month.split('-').map(Number);
+  const endDate = new Date(Date.UTC(year, monthNumber, 1)).toISOString().slice(0, 10);
+  const schoolId = getEffectiveSchoolId(req.user);
+  const schoolClause = schoolId ? 'AND progress.school_id = ?' : '';
+  const params = [startDate, endDate, ...(schoolId ? [schoolId] : []), startDate, endDate, ...(schoolId ? [schoolId] : [])];
+  const [reading] = await pool.query(`SELECT CAST(progress.started_at AS DATE) AS date, 'started' AS status, COUNT(*) AS total
+      FROM teacher_plan_lesson_progress progress
+      JOIN students student ON student.id = progress.student_id
+      WHERE progress.started_at >= ?::date AND progress.started_at < ?::date ${schoolClause}
+      GROUP BY CAST(progress.started_at AS DATE)
+    UNION ALL
+    SELECT CAST(progress.completed_at AS DATE) AS date, 'completed' AS status, COUNT(*) AS total
+      FROM teacher_plan_lesson_progress progress
+      JOIN students student ON student.id = progress.student_id
+      WHERE progress.completed_at >= ?::date AND progress.completed_at < ?::date ${schoolClause}
+      GROUP BY CAST(progress.completed_at AS DATE)
+    ORDER BY date, status`, params);
+  res.json({ month, reading: reading.map((row) => ({ ...row, total: Number(row.total || 0) })) });
+});
+
+app.post('/api/auth/login', allowAuthenticationLookup, async (req, res) => {
   const error = validateLogin(req.body);
   if (error) return res.status(400).json({ error });
   if (!jwtSecret) return res.status(503).json({ error: 'Authentication is not configured.' });
@@ -685,15 +1530,24 @@ app.post('/api/auth/login', async (req, res) => {
   if (now > attempt.resetAt) { attempt.count = 0; attempt.resetAt = now + 15 * 60 * 1000; }
   if (attempt.count >= 10) return res.status(429).json({ error: 'Too many attempts. Try again later.' });
   try {
-    const [users] = await pool.query('SELECT id, full_name, username, email, phone, password_hash, role, is_active FROM users WHERE username = ? OR email = ? LIMIT 1', [identifier, identifier]);
+    const [users] = identifier.includes('@')
+      ? await pool.query("SELECT id, full_name, username, email, phone, password_hash, role, school_id AS schoolId, is_active FROM users WHERE LOWER(email) = ? AND role <> 'student' LIMIT 1", [identifier])
+      : await pool.query(`SELECT u.id, u.full_name, u.username, u.email, u.phone, u.password_hash, u.role, u.school_id AS schoolId, u.is_active
+        FROM students s JOIN users u ON u.id = s.user_id
+        WHERE LOWER(s.admission_number) = ? AND u.role = 'student' LIMIT 1`, [identifier]);
     const user = users[0];
-    const emailLogin = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identifier);
-    if (!user || (emailLoginRoles.has(user.role) && (!emailLogin || !user.email || user.email.toLowerCase() !== identifier)) || !user.is_active || !(await bcrypt.compare(req.body.password, user.password_hash))) {
+    if (!user || !user.is_active || !(await bcrypt.compare(req.body.password, user.password_hash))) {
       attempt.count += 1; loginAttempts.set(identifier, attempt);
       return res.status(401).json({ error: 'Invalid email or password.' });
     }
+    if (user.schoolId && user.role !== 'super_admin' && user.role !== 'admin') {
+      const [[school]] = await pool.query('SELECT status FROM schools WHERE id = ? LIMIT 1', [user.schoolId]);
+      if (!school || !['active', 'approved'].includes(school.status)) {
+        return res.status(403).json({ error: 'This school account is unavailable until the school application is approved.' });
+      }
+    }
     loginAttempts.delete(identifier);
-    if (otpRoles.has(user.role)) {
+    if (user.role !== 'student') {
       const challenge = await issueOtp(user, 'login');
       return res.json({ requiresOtp: true, ...challenge });
     }
@@ -740,15 +1594,15 @@ app.post('/api/auth/profile/photo-upload', requireAuth, upload.single('photo'), 
   } catch (error) { fs.rmSync(req.file.path, { force: true }); throw error; }
 });
 
-app.post('/api/auth/verify-otp', async (req, res) => {
+app.post('/api/auth/verify-otp', allowAuthenticationLookup, async (req, res) => {
   if (!jwtSecret) return res.status(503).json({ error: 'Authentication is not configured.' });
   const challengeId = typeof req.body?.challengeId === 'string' ? req.body.challengeId.trim() : '';
   const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
   if (!/^[0-9a-f-]{36}$/i.test(challengeId) || !/^\d{6}$/.test(code)) return res.status(400).json({ error: 'A valid challengeId and six-digit OTP are required.' });
   try {
-    const [rows] = await pool.query("SELECT o.id, o.user_id AS userId, o.code_hash AS codeHash, o.expires_at AS expiresAt, o.attempts, o.consumed_at AS consumedAt, u.full_name, u.email, u.role, u.is_active FROM otp_challenges o JOIN users u ON u.id = o.user_id WHERE o.id = ? AND o.purpose = 'login' LIMIT 1", [challengeId]);
+    const [rows] = await pool.query("SELECT o.id, o.user_id AS userId, o.code_hash AS codeHash, o.expires_at AS expiresAt, o.attempts, o.consumed_at AS consumedAt, u.full_name, u.email, u.role, u.school_id AS schoolId, u.is_active FROM otp_challenges o JOIN users u ON u.id = o.user_id WHERE o.id = ? AND o.purpose = 'login' LIMIT 1", [challengeId]);
     const challenge = rows[0];
-    if (!challenge || challenge.consumedAt || new Date(challenge.expiresAt).getTime() <= Date.now() || !challenge.is_active) return res.status(401).json({ error: 'This OTP has expired or is no longer valid.' });
+    if (!challenge || challenge.role === 'student' || challenge.consumedAt || new Date(challenge.expiresAt).getTime() <= Date.now() || !challenge.is_active) return res.status(401).json({ error: 'This OTP has expired or is no longer valid.' });
     if (challenge.attempts >= otpMaxAttempts) return res.status(429).json({ error: 'Too many invalid OTP attempts. Request a new code.' });
     const valid = crypto.timingSafeEqual(Buffer.from(challenge.codeHash, 'hex'), Buffer.from(hashOtp(code), 'hex'));
     if (!valid) {
@@ -756,7 +1610,7 @@ app.post('/api/auth/verify-otp', async (req, res) => {
       return res.status(401).json({ error: 'Invalid OTP.' });
     }
     await pool.query('UPDATE otp_challenges SET consumed_at = NOW() WHERE id = ?', [challengeId]);
-    res.json({ requiresOtp: false, ...(await signUser({ id: challenge.userId, full_name: challenge.full_name, email: challenge.email, role: challenge.role })) });
+    res.json({ requiresOtp: false, ...(await signUser({ id: challenge.userId, full_name: challenge.full_name, email: challenge.email, role: challenge.role, school_id: challenge.schoolId })) });
   } catch (error) {
     console.error(error.message);
     res.status(503).json({ error: 'Unable to verify OTP.' });
@@ -769,7 +1623,7 @@ app.post('/api/auth/resend-otp', async (req, res) => {
   try {
     const [rows] = await pool.query('SELECT o.purpose, u.id, u.email, u.phone, u.role, u.is_active FROM otp_challenges o JOIN users u ON u.id = o.user_id WHERE o.id = ? LIMIT 1', [challengeId]);
     const user = rows[0];
-    if (!user || !user.is_active || !otpRoles.has(user.role)) return res.status(404).json({ error: 'OTP challenge not found.' });
+    if (!user || !user.is_active || (user.purpose === 'login' && user.role === 'student')) return res.status(404).json({ error: 'OTP challenge not found.' });
     const challenge = await issueOtp(user, user.purpose || 'login');
     res.json(challenge);
   } catch (error) {
@@ -777,13 +1631,13 @@ app.post('/api/auth/resend-otp', async (req, res) => {
   }
 });
 
-app.post('/api/auth/forgot-password', async (req, res) => {
+app.post('/api/auth/forgot-password', allowAuthenticationLookup, async (req, res) => {
   const identifier = typeof req.body?.identifier === 'string' ? req.body.identifier.trim().toLowerCase() : '';
   if (!identifier || identifier.length > 190) return res.status(400).json({ error: 'Enter the email address used for your account.' });
   try {
     const [users] = await pool.query('SELECT id, email, phone, role, is_active FROM users WHERE email = ? OR username = ? LIMIT 1', [identifier, identifier]);
     const user = users[0];
-    if (!user || (emailLoginRoles.has(user.role) && (!user.email || user.email.toLowerCase() !== identifier || !identifier.includes('@'))) || !user.is_active || !user.email) return res.status(404).json({ error: 'No active account was found with that email.' });
+    if (!user || !user.is_active || !user.email) return res.status(404).json({ error: 'No active account was found with that email.' });
     const challenge = await issueOtp(user, 'password_reset');
     res.json(challenge);
   } catch (error) {
@@ -791,7 +1645,7 @@ app.post('/api/auth/forgot-password', async (req, res) => {
   }
 });
 
-app.post('/api/auth/verify-reset-otp', async (req, res) => {
+app.post('/api/auth/verify-reset-otp', allowAuthenticationLookup, async (req, res) => {
   const challengeId = typeof req.body?.challengeId === 'string' ? req.body.challengeId.trim() : '';
   const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
   if (!/^[0-9a-f-]{36}$/i.test(challengeId) || !/^\d{6}$/.test(code)) return res.status(400).json({ error: 'A valid challengeId and six-digit OTP are required.' });
@@ -807,7 +1661,7 @@ app.post('/api/auth/verify-reset-otp', async (req, res) => {
   } catch (error) { res.status(503).json({ error: 'Unable to verify reset OTP.' }); }
 });
 
-app.post('/api/auth/reset-password', async (req, res) => {
+app.post('/api/auth/reset-password', allowAuthenticationLookup, async (req, res) => {
   const resetToken = typeof req.body?.resetToken === 'string' ? req.body.resetToken.trim() : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   if (!/^[0-9a-f-]{36}$/i.test(resetToken) || password.length < 8) return res.status(400).json({ error: 'A valid reset token and password of at least 8 characters are required.' });
@@ -868,7 +1722,7 @@ app.get('/api/dashboard', requireAuth, authorize('admin', 'dos', 'accountant'), 
 
 app.post('/api/users', requireAuth, authorize('admin', 'dos'), async (req, res) => {
   const error = bodyErrors(req.body, [['fullName', 'Full name', 120], ['username', 'Username', 60], ['email', 'Email', 190], ['password', 'Password', 100]]);
-  const roles = ['admin', 'dos', 'teacher', 'student', 'parent', 'accountant', 'librarian', 'security_guard'];
+  const roles = ['super_admin', 'admin', 'school_director', 'school_admin', 'dos', 'teacher', 'doctor', 'student', 'parent', 'accountant', 'librarian', 'security_guard'];
   if (error) return res.status(400).json({ error });
   if (!/^[a-zA-Z0-9._-]{3,60}$/.test(req.body.username)) return res.status(400).json({ error: 'Username may contain letters, numbers, dots, underscores and hyphens.' });
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(req.body.email)) return res.status(400).json({ error: 'Enter a valid email address.' });
@@ -883,8 +1737,14 @@ app.post('/api/users', requireAuth, authorize('admin', 'dos'), async (req, res) 
     return res.status(409).json({ error: 'This username is already in use. Choose a different username.' });
   }
   const passwordHash = await bcrypt.hash(req.body.password, 12);
+  let schoolId = req.body.schoolId !== undefined ? Number(req.body.schoolId) : null;
+  if (schoolId !== null && !Number.isInteger(schoolId)) return res.status(400).json({ error: 'A valid school id is required.' });
+  if (!isPlatformAdminRole(req.user.role) && schoolId === null) {
+    schoolId = getEffectiveSchoolId(req.user);
+  }
+  if (!isPlatformAdminRole(req.user.role) && !Number.isInteger(schoolId)) return res.status(403).json({ error: 'This user must be assigned to your school.' });
   try {
-    const [result] = await pool.query('INSERT INTO users (full_name, username, email, phone, password_hash, role) VALUES (?, ?, ?, ?, ?, ?)', [req.body.fullName.trim(), username, email, req.body.phone?.trim() || null, passwordHash, req.body.role]);
+    const [result] = await pool.query('INSERT INTO users (full_name, username, email, phone, password_hash, role, school_id) VALUES (?, ?, ?, ?, ?, ?, ?)', [req.body.fullName.trim(), username, email, req.body.phone?.trim() || null, passwordHash, req.body.role, schoolId]);
     res.status(201).json({ id: result.insertId, message: 'User created.' });
   } catch (error) {
     if (error.code === 'ER_DUP_ENTRY' || error.code === '23505') {
@@ -895,11 +1755,19 @@ app.post('/api/users', requireAuth, authorize('admin', 'dos'), async (req, res) 
   }
 });
 
-app.get('/api/users', requireAuth, authorize('admin', 'dos', 'doc'), async (_req, res) => {
-  const [rows] = await pool.query(`SELECT u.id, u.full_name AS fullName, u.username, u.email, u.phone, u.role, u.is_active AS isActive, u.created_at AS createdAt,
+app.get('/api/users', requireAuth, authorize('admin', 'dos', 'doc'), async (req, res) => {
+  const params = [];
+  let whereClause = '';
+  if (!isPlatformAdminRole(req.user.role)) {
+    const schoolId = getEffectiveSchoolId(req.user);
+    if (!schoolId) return res.status(403).json({ error: 'This account is not assigned to a school.' });
+    whereClause = ' WHERE u.school_id = ?';
+    params.push(schoolId);
+  }
+  const [rows] = await pool.query(`SELECT u.id, u.full_name AS fullName, u.username, u.email, u.phone, u.role, u.is_active AS isActive, u.school_id AS schoolId, u.created_at AS createdAt,
     s.id AS profileId, s.admission_number AS admissionNumber, s.class_name AS className, s.parent_phone AS parentPhone, s.gender, s.birthday, s.academic_year AS academicYear,
     tp.employee_number AS employeeNumber, tp.subject_or_module AS subjectOrModule, tp.gender, tp.birthday, tp.diploma_key AS diplomaKey
-    FROM users u LEFT JOIN students s ON s.user_id = u.id LEFT JOIN teacher_profiles tp ON tp.user_id = u.id ORDER BY u.full_name`);
+    FROM users u LEFT JOIN students s ON s.user_id = u.id LEFT JOIN teacher_profiles tp ON tp.user_id = u.id ${whereClause} ORDER BY u.full_name`, params);
   res.json({ users: rows });
 });
 
@@ -944,17 +1812,21 @@ app.post('/api/security-guard/permissions', requireAuth, authorize('admin', 'dos
 
     const recipients = grantedTo ? [grantedTo] : (await pool.query("SELECT id FROM users WHERE role = 'security_guard'"))[0].map((user) => user.id);
     for (const recipientId of recipients) {
-      const [userRows] = await pool.query('SELECT email, full_name AS fullName FROM users WHERE id = ? LIMIT 1', [recipientId]);
+      const [userRows] = await pool.query('SELECT email, phone, full_name AS fullName FROM users WHERE id = ? LIMIT 1', [recipientId]);
       const recipient = userRows[0];
-      if (!recipient?.email) continue;
+      if (!recipient?.email && !recipient?.phone) continue;
       const subject = 'Security guard permission granted';
       const text = `Hello ${recipient.fullName || 'Security guard'}, your review permission for visitor approval has been granted. It is active from ${permissionStart} to ${permissionEnd}. Admin or DOS authorized this permission.`;
-      await sendPermissionEmail({
+      const deliveries = [];
+      if (recipient.email) deliveries.push(sendPermissionEmail({
         to: recipient.email,
         subject,
         text,
         html: `<div style="font-family:Arial,sans-serif;max-width:600px;padding:24px;border-radius:12px;background:#f6fbff"><h2 style="color:#1d7b91;margin-bottom:8px">${subject}</h2><p><strong>Security guard permission:</strong> ${escapeHtml(title)}</p><p><strong>Valid from:</strong> ${escapeHtml(permissionStart)}</p><p><strong>Valid until:</strong> ${escapeHtml(permissionEnd)}</p><p>${escapeHtml(description || 'No additional details were provided.')}</p><p>This permission allows approval or rejection of visitor requests during the active period.</p></div>`,
-      }).catch(() => { });
+      }));
+      if (recipient.phone) deliveries.push(sendWhatsAppNotification({ to: recipient.phone, name: recipient.fullName, message: text }));
+      const results = await Promise.allSettled(deliveries);
+      results.filter((result) => result.status === 'rejected').forEach((result) => console.error(`[FKAMS guard permission] ${result.reason?.message || 'Message delivery failed.'}`));
     }
 
     return res.status(201).json({ enabled: true, permission });
@@ -998,9 +1870,7 @@ app.post('/api/security-guard/visits', requireAuth, async (req, res) => {
       [type, fullName, email, phone, purpose, arrivalTime, description || null, studentName || null, photoData || null, 'pending', req.user?.sub || null, language]
     );
     const [[request]] = await pool.query('SELECT * FROM security_visit_requests WHERE id = ?', [result.insertId]);
-    if (email) {
-      await sendVisitorRequestNotification({ to: email, name: fullName, status: 'pending', language, actorLabel: 'school guard' }).catch(() => { });
-    }
+    await sendVisitorRequestNotification({ email, phone, name: fullName, status: 'pending', language, actorLabel: 'school guard' });
     return res.status(201).json({ request: { ...request, photo: request.photo_data || null } });
   } catch (error) {
     if (error && error.code === 'ER_NO_SUCH_TABLE') {
@@ -1037,17 +1907,20 @@ app.patch('/api/security-guard/visits/:id/status', requireAuth, authorize('admin
     );
     if (!result.affectedRows) return res.status(404).json({ error: 'Visitor request not found.' });
 
-    const [visitorRows] = await pool.query('SELECT full_name AS fullName, email, language FROM security_visit_requests WHERE id = ?', [requestId]);
-    const visitor = visitorRows[0] || currentRequest;
-    const message = buildVisitorRequestMessage({ name: visitor.fullName || currentRequest.full_name, status, language: visitor.language || 'en', actorLabel });
+    const message = buildVisitorRequestMessage({ name: currentRequest.full_name, status, language: currentRequest.language || 'en', actorLabel });
+    await sendVisitorRequestNotification({ email: currentRequest.email, phone: currentRequest.phone, name: currentRequest.full_name, status, language: currentRequest.language || 'en', actorLabel });
     if (currentRequest.email) {
-      await sendVisitorRequestNotification({ to: currentRequest.email, name: currentRequest.full_name, status, language: currentRequest.language || 'en', actorLabel }).catch(() => { });
-      await pool.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, NOW())", [req.user.sub, status === 'approved' ? 'Visitor approved' : status === 'rejected' ? 'Visitor rejected' : 'Visitor exited', message]);
+      const title = status === 'approved' ? 'Visitor approved' : status === 'rejected' ? 'Visitor rejected' : 'Visitor exited';
+      await pool.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, NOW())", [req.user.sub, title, message]);
+      await sendNotificationToUser({ recipientId: req.user.sub, title, message, context: 'FKAMS visitor status notification' });
     }
 
     const [allAdmins] = await pool.query("SELECT id FROM users WHERE role IN ('admin', 'dos', 'doc')");
+    const adminTitle = status === 'approved' ? 'Visitor approved' : status === 'rejected' ? 'Visitor rejected' : 'Visitor exited';
+    const adminMessage = `${currentRequest.full_name} was ${status} by ${actorLabel}.`;
     for (const admin of allAdmins) {
-      await pool.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, NOW())", [admin.id, status === 'approved' ? 'Visitor approved' : status === 'rejected' ? 'Visitor rejected' : 'Visitor exited', `${currentRequest.full_name} was ${status} by ${actorLabel}.`]);
+      await pool.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, NOW())", [admin.id, adminTitle, adminMessage]);
+      await sendNotificationToUser({ recipientId: admin.id, title: adminTitle, message: adminMessage, context: 'FKAMS visitor status notification' });
     }
 
     const [[updated]] = await pool.query('SELECT * FROM security_visit_requests WHERE id = ?', [requestId]);
@@ -1062,7 +1935,7 @@ app.patch('/api/security-guard/visits/:id/status', requireAuth, authorize('admin
 });
 
 app.patch('/api/users/:id', requireAuth, authorize('admin'), async (req, res) => {
-  const userId = Number(req.params.id); const roles = ['admin', 'dos', 'teacher', 'student', 'parent', 'accountant', 'librarian', 'security_guard'];
+  const userId = Number(req.params.id); const roles = ['admin', 'dos', 'teacher', 'doctor', 'student', 'parent', 'accountant', 'librarian', 'security_guard'];
   if (!Number.isInteger(userId)) return res.status(400).json({ error: 'A valid user id is required.' });
   if (req.body.role !== undefined && !roles.includes(req.body.role)) return res.status(400).json({ error: 'Invalid user role.' });
   if (userId === Number(req.user.sub) && req.body.role && req.body.role !== 'admin') return res.status(400).json({ error: 'You cannot remove your own admin role.' });
@@ -1115,11 +1988,11 @@ app.delete('/api/users/:id', requireAuth, authorize('admin'), async (req, res) =
   const userId = Number(req.params.id); if (!Number.isInteger(userId)) return res.status(400).json({ error: 'A valid user id is required.' });
   if (userId === Number(req.user.sub)) return res.status(400).json({ error: 'You cannot delete your own admin account.' });
   const connection = await pool.getConnection();
-  try { await connection.beginTransaction(); await connection.query('DELETE FROM students WHERE user_id = ?', [userId]); await connection.query('DELETE FROM teacher_profiles WHERE user_id = ?', [userId]); const [result] = await connection.query('DELETE FROM users WHERE id = ?', [userId]); if (!result.affectedRows) { await connection.rollback(); return res.status(404).json({ error: 'User not found.' }); } await connection.commit(); res.json({ message: 'User and dependent records deleted.' }); } catch (error) { await connection.rollback(); if (error.code === 'ER_ROW_IS_REFERENCED_2' || error.code === 'ER_ROW_IS_REFERENCED') return res.status(409).json({ error: 'This account has dependent records that must be reassigned before deletion.' }); throw error; } finally { connection.release(); }
+  try { await connection.beginTransaction(); await connection.query('DELETE FROM students WHERE user_id = ?', [userId]); await connection.query('DELETE FROM teacher_profiles WHERE user_id = ?', [userId]); const [result] = await connection.query('DELETE FROM users WHERE id = ?', [userId]); if (!result.affectedRows) { await connection.rollback(); return res.status(404).json({ error: 'User not found.' }); } await connection.commit(); res.json({ message: 'User and dependent records deleted.' }); } catch (error) { await connection.rollback(); if (error.code === 'ER_ROW_IS_REFERENCED_2' || error.code === 'ER_ROW_IS_REFERENCED' || error.code === '23503') return res.status(409).json({ error: 'This account has historical records that prevent deletion. Reassign those records before deleting the account.' }); throw error; } finally { connection.release(); }
 });
 
 app.patch('/api/users/:id/role', requireAuth, authorize('admin'), async (req, res) => {
-  const roles = ['admin', 'dos', 'teacher', 'student', 'parent', 'accountant', 'librarian', 'security_guard'];
+  const roles = ['admin', 'dos', 'teacher', 'doctor', 'student', 'parent', 'accountant', 'librarian', 'security_guard'];
   const userId = Number(req.params.id);
   if (!Number.isInteger(userId) || !roles.includes(req.body?.role)) return res.status(400).json({ error: 'A valid user id and role are required.' });
   if (userId === Number(req.user.sub) && req.body.role !== 'admin') return res.status(400).json({ error: 'You cannot remove your own admin role.' });
@@ -1156,9 +2029,9 @@ app.post('/api/applications', upload.fields([{ name: 'applicantPhoto', maxCount:
     const [result] = await connection.query(`INSERT INTO applications
     (applicant_name, applicant_photo_key, mother_name, mother_phone, father_name, father_phone, parent_phone, parent_email, review_code_hash, province, district, sector, cell, village, desired_class, gender, birthday, previous_school, result_slip_key, report_key, academic_year)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [req.body.applicantName.trim(), fileUrl(files.applicantPhoto?.[0]), req.body.motherName?.trim() || null, req.body.motherPhone?.trim() || null, req.body.fatherName?.trim() || null, req.body.fatherPhone?.trim() || null, parentPhone || '', parentEmail, reviewCodeHash, req.body.province?.trim() || null, req.body.district?.trim() || null, req.body.sector?.trim() || null, req.body.cell?.trim() || null, req.body.village?.trim() || null, req.body.desiredClass.trim(), req.body.gender || null, req.body.birthday || null, req.body.previousSchool?.trim() || null, req.body.resultSlipKey?.trim() || null, fileUrl(files.report?.[0]), currentYear.name]);
-    const notification = await deliverApplicationReceived({ destination: parentEmail, name: req.body.applicantName.trim(), applicationId: result.insertId, reviewCode });
+    const notification = await deliverApplicationReceived({ destination: parentEmail, phone: parentPhone, name: req.body.applicantName.trim(), applicationId: result.insertId, reviewCode });
     await connection.commit();
-    res.status(201).json({ id: result.insertId, status: 'pending', notification, message: 'Application submitted. A confirmation email was sent to the parent.' });
+    res.status(201).json({ id: result.insertId, status: 'pending', notification, message: `Application submitted. The confirmation was sent by ${notification}.` });
   } catch (submitError) {
     await connection.rollback();
     Object.values(files).flat().forEach((file) => fs.rmSync(file.path, { force: true }));
@@ -1205,11 +2078,10 @@ app.post('/api/public/parent-register', async (req, res) => {
     const [userResult] = await connection.query('INSERT INTO users (full_name, username, email, phone, password_hash, role) VALUES (?, ?, ?, ?, ?, \'parent\')', [fullName, username, email, phone, passwordHash]);
     await connection.query('INSERT INTO parent_profiles (user_id, gender, province, district, sector, cell, village) VALUES (?, ?, ?, ?, ?, ?, ?)', [userResult.insertId, gender, req.body.province || null, req.body.district || null, req.body.sector || null, req.body.cell || null, req.body.village || null]);
     await connection.query('INSERT INTO parent_students (parent_id, student_id, relationship) VALUES (?, ?, \'parent\')', [userResult.insertId, student.id]);
-    await connection.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, NOW())", [userResult.insertId, 'Parent registration complete', `Dear ${fullName}, you are now linked to ${student.fullName}. Your username is ${username}.`]);
+    const registrationMessage = `Dear ${fullName}, you are now linked to ${student.fullName}. Your username is ${username}.`;
+    await connection.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, NOW())", [userResult.insertId, 'Parent registration complete', registrationMessage]);
     await connection.commit();
-    const message = `Dear ${fullName}, registration is complete for ${student.fullName}. Username: ${username}. Use your password to log in and follow your child's progress.`;
-    try { await sendPermissionEmail({ to: email, subject: 'FKAMS parent registration complete', text: message, html: `<div style="font-family:Arial,sans-serif;color:#17333d"><h2>Parent registration complete</h2><p>${escapeHtml(message)}</p><p><a href="${escapeHtml(allowedOrigin)}">Login now</a></p></div>` }); } catch (error) { console.error(`[FKAMS parent email] ${error.message}`); }
-    console.log(`[FKAMS WhatsApp] Parent registration: ${message}`);
+    await sendNotificationToUser({ recipientId: userResult.insertId, title: 'Parent registration complete', message: registrationMessage, context: 'FKAMS parent registration' });
     const auth = await signUser({ id: userResult.insertId, full_name: fullName, email, phone, role: 'parent' });
     res.status(201).json({ message: 'Parent registered and linked to the student.', username, studentName: student.fullName, ...auth });
   } catch (error) { await connection.rollback(); if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'This parent account or student link already exists.' }); throw error; } finally { connection.release(); }
@@ -1246,12 +2118,12 @@ app.patch('/api/applications/:id/status', requireAuth, authorize('admin', 'dos')
       await connection.commit();
       let notification = 'Application rejected and added to system notifications.';
       try {
-        await notifyAdmission({ application, status });
         await notifyAdmissionInSystem({ application: { ...application, reviewer_comment: req.body.comment?.trim() || null }, status });
+        await notifyAdmission({ application, status });
         notification = 'Application rejected and parent notified by email and system notification.';
       } catch (notificationError) {
         console.error(`[FKAMS admission notification] ${notificationError.message}`);
-        notification = 'Application rejected and added to system notifications, but the email could not be sent.';
+        notification = 'Application rejected, but notification delivery was not fully completed. Check the backend logs.';
       }
       return res.json({ message: notification });
     } catch (error) { await connection.rollback(); if (error.statusCode) return res.status(error.statusCode).json({ error: error.message }); throw error; } finally { connection.release(); }
@@ -1266,28 +2138,39 @@ app.patch('/api/applications/:id/status', requireAuth, authorize('admin', 'dos')
     await connection.query('UPDATE applications SET status = \'approved\', approved_at = NOW(), reviewer_comment = ? WHERE id = ?', [reviewerComment, application.id]);
     const student = await createStudentForApplication(connection, application);
     await connection.commit();
-    let notification = 'Application approved and credentials were added to system notifications.';
+    let notification = 'Application approved and system notification recorded.';
     try {
-      await notifyAdmission({ application, status: 'approved', admissionNumber: student.admissionNumber, username: student.username, temporaryPassword: student.temporaryPassword });
       await notifyAdmissionInSystem({ application: { ...application, reviewer_comment: reviewerComment }, status: 'approved', admissionNumber: student.admissionNumber, username: student.username, temporaryPassword: student.temporaryPassword, studentUserId: student.userId });
-      notification = 'Application approved. Credentials were sent by email and added to system notifications.';
+      await notifyAdmission({ application, status: 'approved', admissionNumber: student.admissionNumber, username: student.username, temporaryPassword: student.temporaryPassword });
+      notification = 'Application approved. Credentials were sent by email and a separate system notification was recorded.';
     } catch (notificationError) {
       console.error(`[FKAMS admission notification] ${notificationError.message}`);
-      notification = 'Application approved and credentials were added to system notifications, but the email could not be sent.';
+      notification = 'Application approved, but notification delivery was not fully completed. Check the backend logs.';
     }
     res.json({ message: notification, admissionNumber: student.admissionNumber, username: student.username });
   } catch (error) { await connection.rollback(); if (error.statusCode) return res.status(error.statusCode).json({ error: error.message }); if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'A student account for this application already exists.' }); throw error; } finally { connection.release(); }
 });
 
 app.get('/api/students', requireAuth, async (req, res) => {
-  let query = `SELECT DISTINCT s.id, s.admission_number AS admissionNumber, s.full_name AS fullName, s.class_name AS className, s.parent_phone AS parentPhone, s.qr_token AS qrToken, s.status,
+  let query = `SELECT DISTINCT s.id, s.admission_number AS admissionNumber, s.full_name AS fullName, s.class_name AS className, s.parent_phone AS parentPhone, s.qr_token AS qrToken, s.status, s.school_id AS schoolId,
     (SELECT u.email FROM parent_students ps JOIN users u ON u.id = ps.parent_id WHERE ps.student_id = s.id ORDER BY ps.parent_id LIMIT 1) AS parentEmail
     FROM students s`;
   const params = [];
-  if (req.user.role === 'teacher') { query += ' JOIN student_classes sc ON sc.student_id = s.id JOIN teacher_assignments ta ON ta.class_id = sc.class_id WHERE ta.teacher_id = ? AND s.status = \'active\''; params.push(req.user.sub); }
-  else if (req.user.role === 'parent') { query += ' JOIN parent_students ps ON ps.student_id = s.id WHERE ps.parent_id = ?'; params.push(req.user.sub); }
-  else if (req.user.role === 'student') { query += ' WHERE s.user_id = ?'; params.push(req.user.sub); }
+  if (req.user.role === 'teacher') { query += ' JOIN student_classes sc ON sc.student_id = s.id JOIN teacher_assignments ta ON ta.class_id = sc.class_id WHERE ta.teacher_id = ? AND s.school_id = ? AND s.status = \'active\''; params.push(req.user.sub, getEffectiveSchoolId(req.user)); }
+  else if (req.user.role === 'parent') { query += ' JOIN parent_students ps ON ps.student_id = s.id WHERE ps.parent_id = ? AND s.school_id = ?'; params.push(req.user.sub, getEffectiveSchoolId(req.user)); }
+  else if (req.user.role === 'student') { query += ' WHERE s.user_id = ? AND s.school_id = ?'; params.push(req.user.sub, getEffectiveSchoolId(req.user)); }
+  else if (req.user.role === 'doctor') {
+    const schoolId = getEffectiveSchoolId(req.user);
+    if (!schoolId) return res.status(403).json({ error: 'This account is not assigned to a school.' });
+    query = `SELECT s.id, s.admission_number AS admissionNumber, s.full_name AS fullName,
+      s.class_name AS className, s.status
+      FROM students s`;
+    query += ' WHERE s.school_id = ?';
+    params.push(schoolId);
+  }
+  else if (isPlatformAdminRole(req.user.role)) { query += ' WHERE 1 = 1'; }
   else if (!['admin', 'dos', 'accountant'].includes(req.user.role)) return res.status(403).json({ error: 'You do not have permission to view students.' });
+  else if (getEffectiveSchoolId(req.user) !== null) { query += ' WHERE s.school_id = ?'; params.push(getEffectiveSchoolId(req.user)); }
   query += ' ORDER BY s.full_name ASC';
   const [rows] = await pool.query(query, params);
   res.json({ students: rows });
@@ -1308,11 +2191,12 @@ app.post('/api/students', requireAuth, authorize('admin', 'dos'), async (req, re
   const parentPhone = String(req.body?.parentPhone || '').trim();
   const photoKey = String(req.body?.photoKey || '').trim() || null;
   const dateOfBirth = req.body?.dateOfBirth || null;
+  const schoolId = Number(req.body?.schoolId) || getEffectiveSchoolId(req.user);
 
   const qrToken = crypto.randomUUID();
   const passwordHash = await bcrypt.hash(req.body.password, 12);
   const connection = await pool.getConnection();
-  try { await connection.beginTransaction(); const [[currentYear]] = await connection.query("SELECT id, name FROM academic_years WHERE status = 'active' AND is_current = TRUE ORDER BY start_date DESC LIMIT 1"); if (!currentYear) { await connection.rollback(); return res.status(409).json({ error: 'No active academic year is configured.' }); } const requestedClassName = String(req.body.className || '').trim(); const [classes] = await connection.query('SELECT id, name FROM classes WHERE (id = ? OR name = ?) AND academic_year = ? AND is_active = TRUE LIMIT 1', [Number.isInteger(classId) ? classId : null, requestedClassName, currentYear.name]); if (!classes[0]) { await connection.rollback(); return res.status(400).json({ error: 'Selected class is not part of the active academic year.' }); } const [userResult] = await connection.query('INSERT INTO users (full_name, username, email, password_hash, role) VALUES (?, ?, ?, ?, \'student\')', [fullName, username, email, passwordHash]); const [result] = await connection.query('INSERT INTO students (user_id, admission_number, full_name, gender, birthday, academic_year, class_name, parent_phone, date_of_birth, photo_key, qr_token) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [userResult.insertId, admissionNumber, fullName, req.body.gender, req.body.birthday, currentYear.name, classes[0].name, parentPhone, dateOfBirth, photoKey, qrToken]); await connection.query('INSERT INTO student_classes (student_id, class_id, enrolled_at) VALUES (?, ?, CURRENT_DATE)', [result.insertId, classes[0].id]); await connection.commit(); res.status(201).json({ id: result.insertId, qrToken, username, classId: classes[0].id, academicYear: currentYear.name, message: 'Student created and assigned to the active academic year.' }); } catch (error) { await connection.rollback(); if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'Username, email or admission number already exists.' }); throw error; } finally { connection.release(); }
+  try { await connection.beginTransaction(); const [[currentYear]] = await connection.query("SELECT id, name FROM academic_years WHERE status = 'active' AND is_current = TRUE ORDER BY start_date DESC LIMIT 1"); if (!currentYear) { await connection.rollback(); return res.status(409).json({ error: 'No active academic year is configured.' }); } const requestedClassName = String(req.body.className || '').trim(); const [classes] = await connection.query('SELECT id, name FROM classes WHERE (id = ? OR name = ?) AND academic_year = ? AND is_active = TRUE LIMIT 1', [Number.isInteger(classId) ? classId : null, requestedClassName, currentYear.name]); if (!classes[0]) { await connection.rollback(); return res.status(400).json({ error: 'Selected class is not part of the active academic year.' }); } const [userResult] = await connection.query('INSERT INTO users (full_name, username, email, password_hash, role, school_id) VALUES (?, ?, ?, ?, \'student\', ?)', [fullName, username, email, passwordHash, schoolId]); const [result] = await connection.query('INSERT INTO students (user_id, admission_number, full_name, gender, birthday, academic_year, class_name, parent_phone, date_of_birth, photo_key, qr_token, school_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [userResult.insertId, admissionNumber, fullName, req.body.gender, req.body.birthday, currentYear.name, classes[0].name, parentPhone, dateOfBirth, photoKey, qrToken, schoolId]); await connection.query('INSERT INTO student_classes (student_id, class_id, enrolled_at) VALUES (?, ?, CURRENT_DATE)', [result.insertId, classes[0].id]); await connection.commit(); res.status(201).json({ id: result.insertId, qrToken, username, classId: classes[0].id, academicYear: currentYear.name, message: 'Student created and assigned to the active academic year.' }); } catch (error) { await connection.rollback(); if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'Username, email or admission number already exists.' }); throw error; } finally { connection.release(); }
 });
 
 app.post('/api/teachers/register', requireAuth, authorize('admin', 'dos'), async (req, res) => {
@@ -1383,13 +2267,11 @@ app.post('/api/attendance', requireAuth, authorize('admin', 'dos', 'teacher'), a
   try {
     await connection.beginTransaction();
     const attendanceDate = req.body.date || new Date().toISOString().slice(0, 10);
-    const [[student]] = await connection.query('SELECT id, full_name AS fullName, user_id AS userId, conduct_score AS conductScore FROM students WHERE id = ? FOR UPDATE', [studentId]);
+    const [[student]] = await connection.query('SELECT id, full_name AS fullName, user_id AS userId, attendance_score AS attendanceScore FROM students WHERE id = ? FOR UPDATE', [studentId]);
     if (!student) { await connection.rollback(); return res.status(404).json({ error: 'Student not found.' }); }
     const [[previous]] = await connection.query('SELECT id, status, score_deduction AS scoreDeduction FROM attendance WHERE student_id = ? AND attendance_date = ? FOR UPDATE', [studentId, attendanceDate]);
-    if (previous?.scoreDeduction) await connection.query('UPDATE students SET conduct_score = LEAST(100, conduct_score + ?) WHERE id = ?', [previous.scoreDeduction, studentId]);
     if (previous) await connection.query('DELETE FROM behavior_records WHERE attendance_id = ?', [previous.id]);
-    const lateCount = req.body.status === 'late' ? Number((await connection.query("SELECT COUNT(*) AS total FROM attendance WHERE student_id = ? AND status = 'late' AND attendance_date <> ?", [studentId, attendanceDate]))[0][0].total) + 1 : 0;
-    const deduction = req.body.status === 'absent' ? 2 : (req.body.status === 'late' && lateCount % 3 === 0 ? 2 : 0);
+    const deduction = req.body.status === 'absent' ? 3 : req.body.status === 'late' ? 2 : 0;
     let attendanceId;
     if (previous) {
       await connection.query('UPDATE attendance SET status = ?, comment = ?, marked_by = ?, score_deduction = ? WHERE id = ?', [req.body.status, req.body.comment?.trim() || null, req.user.sub, deduction, previous.id]);
@@ -1398,33 +2280,94 @@ app.post('/api/attendance', requireAuth, authorize('admin', 'dos', 'teacher'), a
       const [result] = await connection.query('INSERT INTO attendance (student_id, attendance_date, status, comment, marked_by, score_deduction) VALUES (?, ?, ?, ?, ?, ?)', [studentId, attendanceDate, req.body.status, req.body.comment?.trim() || null, req.user.sub, deduction]);
       attendanceId = result.insertId;
     }
-    if (deduction) {
-      await connection.query('UPDATE students SET conduct_score = GREATEST(0, conduct_score - ?) WHERE id = ?', [deduction, studentId]);
-      const note = req.body.status === 'absent' ? `Absent on ${attendanceDate}. 2 marks deducted.` : `Late for the third time on ${attendanceDate}. 2 marks deducted.`;
-      await connection.query("INSERT INTO behavior_records (student_id, attendance_id, category, note, recorded_by, score_deduction, score_after) VALUES (?, ?, 'discipline', ?, ?, ?, GREATEST(0, (SELECT conduct_score FROM students WHERE id = ?)))", [studentId, attendanceId, note, req.user.sub, deduction, studentId]);
-    }
-    const parentMessage = req.body.status === 'absent' ? `${student.fullName} was absent on ${attendanceDate}. 2 marks were deducted.` : req.body.status === 'late' ? `${student.fullName} was late on ${attendanceDate}.` : null;
+    await connection.query(`WITH scored AS (
+      SELECT id,
+        CASE WHEN status = 'late' THEN 2 WHEN status = 'absent' THEN 3 ELSE 0 END AS deduction,
+        GREATEST(0, 100 - SUM(CASE WHEN status = 'late' THEN 2 WHEN status = 'absent' THEN 3 ELSE 0 END)
+          OVER (ORDER BY attendance_date, id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)) AS score_after
+      FROM attendance WHERE student_id = ?
+    )
+    UPDATE attendance a SET score_deduction = scored.deduction, score_after = scored.score_after
+    FROM scored WHERE a.id = scored.id`, [studentId]);
+    await connection.query(`UPDATE students SET attendance_score = COALESCE(
+      (SELECT score_after FROM attendance WHERE student_id = ? ORDER BY attendance_date DESC, id DESC LIMIT 1), 100
+    ) WHERE id = ?`, [studentId, studentId]);
+    const [[score]] = await connection.query('SELECT attendance_score AS scoreRemaining FROM students WHERE id = ?', [studentId]);
+    const parentMessage = req.body.status === 'absent' ? `${student.fullName} was absent on ${attendanceDate}. 3 attendance marks were deducted.` : req.body.status === 'late' ? `${student.fullName} was late on ${attendanceDate}. 2 attendance marks were deducted.` : null;
     if (parentMessage) await connection.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) SELECT parent_id, 'in_app', ?, ?, NOW() FROM parent_students WHERE student_id = ?", [req.body.status === 'absent' ? 'Student absent' : 'Student late', parentMessage, studentId]);
     await connection.commit();
-    res.status(201).json({ message: 'Attendance saved.', deduction, conductScore: Math.max(0, Number(student.conductScore) - deduction), lateCount });
+    if (parentMessage) {
+      const title = req.body.status === 'absent' ? 'Student absent' : 'Student late';
+      const [parents] = await pool.query('SELECT parent_id AS id FROM parent_students WHERE student_id = ?', [studentId]);
+      await Promise.allSettled(parents.map((parent) => sendNotificationToUser({ recipientId: parent.id, title, message: parentMessage, context: 'FKAMS attendance notification' })));
+    }
+    res.status(201).json({ message: 'Attendance saved.', deduction, attendanceScore: Number(score.scoreRemaining), scoreRemaining: Number(score.scoreRemaining) });
   } catch (error) { await connection.rollback(); throw error; } finally { connection.release(); }
 });
 
 app.get('/api/attendance', requireAuth, async (req, res) => {
+  if (req.user.role === 'doctor') return res.status(403).json({ error: 'Doctors and health workers cannot view student attendance.' });
   const studentId = Number(req.query.studentId);
   if (!Number.isInteger(studentId)) return res.status(400).json({ error: 'studentId is required.' });
   if (req.user.role === 'teacher' && !(await teacherCanAccessStudent(req.user.sub, studentId))) return res.status(403).json({ error: 'This student is outside your assignment.' });
   if (req.user.role === 'student' && (await getStudentForUser(req.user)) !== studentId) return res.status(403).json({ error: 'You can only view your own attendance.' });
   if (req.user.role === 'parent') { const [linked] = await pool.query('SELECT 1 FROM parent_students WHERE parent_id = ? AND student_id = ?', [req.user.sub, studentId]); if (!linked.length) return res.status(403).json({ error: 'This student is not linked to your account.' }); }
-  const [rows] = await pool.query('SELECT attendance_date AS date, status, comment, score_deduction AS scoreDeduction FROM attendance WHERE student_id = ? ORDER BY attendance_date DESC LIMIT 100', [studentId]);
-  res.json({ attendance: rows });
+  const [[student]] = await pool.query('SELECT attendance_score AS attendanceScore FROM students WHERE id = ?', [studentId]);
+  const [rows] = await pool.query('SELECT attendance_date AS date, status, comment, score_deduction AS scoreDeduction, score_after AS scoreAfter FROM attendance WHERE student_id = ? ORDER BY attendance_date DESC LIMIT 100', [studentId]);
+  res.json({ attendance: rows, attendanceScore: Number(student?.attendanceScore ?? 100) });
+});
+
+app.get('/api/attendance/monthly', requireAuth, async (req, res) => {
+  if (req.user.role === 'doctor') return res.status(403).json({ error: 'Doctors and health workers cannot view student attendance.' });
+  const month = String(req.query.month || new Date().toISOString().slice(0, 7));
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return res.status(400).json({ error: 'Month must use YYYY-MM format.' });
+
+  let query = `SELECT DISTINCT s.id, s.full_name AS fullName, s.admission_number AS admissionNumber,
+    s.class_name AS className, s.attendance_score AS attendanceScore FROM students s`;
+  const params = [];
+  if (req.user.role === 'teacher') {
+    query += ' JOIN student_classes sc ON sc.student_id = s.id JOIN teacher_assignments ta ON ta.class_id = sc.class_id WHERE ta.teacher_id = ? AND s.status = \'active\'';
+    params.push(req.user.sub);
+  } else if (req.user.role === 'parent') {
+    query += ' JOIN parent_students ps ON ps.student_id = s.id WHERE ps.parent_id = ?';
+    params.push(req.user.sub);
+  } else if (req.user.role === 'student') {
+    query += ' WHERE s.user_id = ?';
+    params.push(req.user.sub);
+  } else if (['admin', 'dos', 'doc'].includes(req.user.role)) {
+    query += " WHERE s.status = 'active'";
+  } else {
+    return res.status(403).json({ error: 'You do not have permission to view attendance scores.' });
+  }
+  query += ' ORDER BY s.class_name, s.full_name';
+  const [students] = await pool.query(query, params);
+  const studentIds = students.map((student) => student.id);
+  let records = [];
+  if (studentIds.length) {
+    [records] = await pool.query(`SELECT student_id AS studentId, attendance_date AS date, status,
+      score_deduction AS scoreDeduction, score_after AS scoreAfter
+      FROM attendance WHERE student_id IN (?) AND attendance_date >= ?::date
+        AND attendance_date < (?::date + INTERVAL '1 month') ORDER BY attendance_date, student_id`, [studentIds, `${month}-01`, `${month}-01`]);
+  }
+  res.json({ month, students: students.map((student) => ({ ...student, attendanceScore: Number(student.attendanceScore ?? 100) })), records });
 });
 
 app.get('/api/classes', requireAuth, async (req, res) => {
   const currentOnly = req.query.current === 'true';
   const [currentYears] = currentOnly ? await pool.query("SELECT name FROM academic_years WHERE status = 'active' AND is_current = TRUE ORDER BY start_date DESC LIMIT 1") : [[]];
-  const params = currentYears[0] ? [currentYears[0].name] : [];
-  const [rows] = await pool.query(`SELECT id, name, academic_year AS academicYear, is_active AS isActive FROM classes ${currentYears[0] ? 'WHERE academic_year = ? AND is_active = TRUE' : ''} ORDER BY name`, params);
+  const params = [];
+  let whereClause = '';
+  if (currentYears[0]) {
+    whereClause = 'WHERE academic_year = ? AND is_active = TRUE';
+    params.push(currentYears[0].name);
+  }
+  if (!isPlatformAdminRole(req.user.role)) {
+    const schoolId = getEffectiveSchoolId(req.user);
+    if (!schoolId) return res.status(403).json({ error: 'This account is not assigned to a school.' });
+    whereClause = whereClause ? `${whereClause} AND school_id = ?` : 'WHERE school_id = ?';
+    params.push(schoolId);
+  }
+  const [rows] = await pool.query(`SELECT id, name, academic_year AS academicYear, school_id AS schoolId, is_active AS isActive FROM classes ${whereClause} ORDER BY name`, params);
   res.json({ classes: rows });
 });
 
@@ -1462,7 +2405,9 @@ app.post('/api/classes', requireAuth, authorize('admin', 'dos'), async (req, res
   if (error) return res.status(400).json({ error });
   const [[currentYear]] = await pool.query("SELECT name FROM academic_years WHERE status = 'active' AND is_current = TRUE ORDER BY start_date DESC LIMIT 1");
   if (!currentYear) return res.status(409).json({ error: 'No active academic year is configured.' });
-  const [result] = await pool.query('INSERT INTO classes (name, academic_year) VALUES (?, ?)', [req.body.name.trim(), currentYear.name]);
+  const schoolId = req.body.schoolId !== undefined ? Number(req.body.schoolId) : getEffectiveSchoolId(req.user);
+  if (!isPlatformAdminRole(req.user.role) && !Number.isInteger(schoolId)) return res.status(403).json({ error: 'This class must belong to your school.' });
+  const [result] = await pool.query('INSERT INTO classes (name, academic_year, school_id) VALUES (?, ?, ?)', [req.body.name.trim(), currentYear.name, schoolId]);
   res.status(201).json({ id: result.insertId, message: 'Class created.' });
 });
 
@@ -1484,9 +2429,17 @@ app.delete('/api/classes/:id', requireAuth, authorize('admin', 'dos'), async (re
   res.json({ message: 'Class deleted.' });
 });
 
-app.get('/api/subjects', requireAuth, async (_req, res) => {
+app.get('/api/subjects', requireAuth, async (req, res) => {
   try {
-    const [rows] = await pool.query('SELECT id, name, code, is_active AS isActive FROM subjects ORDER BY name');
+    const params = [];
+    let whereClause = '';
+    if (!isPlatformAdminRole(req.user.role)) {
+      const schoolId = getEffectiveSchoolId(req.user);
+      if (!schoolId) return res.status(403).json({ error: 'This account is not assigned to a school.' });
+      whereClause = 'WHERE school_id = ?';
+      params.push(schoolId);
+    }
+    const [rows] = await pool.query(`SELECT id, name, code, school_id AS schoolId, is_active AS isActive FROM subjects ${whereClause} ORDER BY name`, params);
     res.json({ subjects: rows });
   } catch (error) {
     if (error.code === 'ER_BAD_FIELD_ERROR') {
@@ -1534,6 +2487,375 @@ function inferNoteType(file, fallback = 'note') {
   return 'note';
 }
 
+const sanitizeLessonHtml = (value) => sanitizeHtml(String(value || ''), {
+  allowedTags: [
+    'a', 'b', 'blockquote', 'br', 'caption', 'div', 'em', 'font', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header',
+    'hr', 'i', 'img', 'li', 'ol', 'p', 'span', 'strong', 'sub', 'sup', 'table',
+    'tbody', 'td', 'th', 'thead', 'tr', 'u', 'ul',
+  ],
+  allowedAttributes: {
+    a: ['href', 'target', 'rel'],
+    font: ['size'],
+    img: ['src', 'alt', 'width', 'height', 'style'],
+    '*': ['style'],
+  },
+  allowedStyles: {
+    '*': {
+      'background-color': [/^#[0-9a-f]{3,8}$/i, /^rgb\([0-9,\s]+\)$/i],
+      color: [/^#[0-9a-f]{3,8}$/i, /^rgb\([0-9,\s]+\)$/i],
+      'font-size': [/^\d{1,2}(?:px|pt|em|rem|%)$/],
+      'text-align': [/^(?:left|center|right|justify)$/],
+      'border': [/^1px solid #[0-9a-f]{3,8}$/i],
+      'border-bottom': [/^1px solid #[0-9a-f]{3,8}$/i],
+      'border-top': [/^1px solid #[0-9a-f]{3,8}$/i],
+      'border-collapse': [/^(?:collapse|separate)$/],
+      'padding': [/^\d{1,3}px$/],
+      'padding-top': [/^\d{1,3}px$/],
+      'padding-bottom': [/^\d{1,3}px$/],
+      'vertical-align': [/^(?:top|middle|bottom)$/],
+      width: [/^\d{1,4}(?:px|%)$/],
+    },
+  },
+  allowedSchemesByTag: { img: ['data', 'http', 'https'] },
+  transformTags: {
+    a: sanitizeHtml.simpleTransform('a', { rel: 'noopener noreferrer', target: '_blank' }),
+  },
+});
+
+function normalizeTeacherLessonPages(value) {
+  if (!Array.isArray(value) || !value.length || value.length > 40) return null;
+  const pages = [];
+  let totalHtmlBytes = 0;
+  for (const [index, page] of value.entries()) {
+    const subtitle = String(page?.subtitle || '').trim();
+    const heading = String(page?.heading || '').trim();
+    const contentType = page?.contentType === 'video' ? 'video' : page?.contentType === 'text' ? 'text' : null;
+    const contentHtml = sanitizeLessonHtml(page?.contentHtml || '');
+    const videoUrl = String(page?.videoUrl || '').trim();
+    const videoDescription = String(page?.videoDescription || '').trim();
+    totalHtmlBytes += Buffer.byteLength(contentHtml, 'utf8');
+    if (!subtitle || subtitle.length > 180 || heading.length > 240 || !contentType
+      || contentHtml.length > 300_000 || totalHtmlBytes > 650_000 || videoDescription.length > 4000) return null;
+    if (contentType === 'text' && !contentHtml.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim()) return null;
+    if (contentType === 'video' && (!/^https:\/\//i.test(videoUrl) && !/^\/uploads\/[A-Za-z0-9._-]+$/.test(videoUrl))) return null;
+    pages.push({ pageOrder: index + 1, subtitle, heading, contentType, contentHtml, videoUrl: contentType === 'video' ? videoUrl : null, videoDescription: contentType === 'video' ? videoDescription : null });
+  }
+  return pages;
+}
+
+async function getTeacherPlanSubtopic(subtopicId, teacherId) {
+  const [rows] = await pool.query(`
+    SELECT st.id, p.id AS planId, p.teacher_id AS teacherId, p.school_id AS schoolId,
+      p.subject_id AS subjectId, p.class_id AS classId
+    FROM teacher_plan_subtopics st
+    JOIN teacher_plan_units un ON un.id = st.unit_id
+    JOIN teacher_plans p ON p.id = un.plan_id
+    WHERE st.id = ? AND p.teacher_id = ?
+  `, [subtopicId, teacherId]);
+  return rows[0] || null;
+}
+
+app.get('/api/subjects/:id/teacher-plan-content', requireAuth, async (req, res) => {
+  const subjectId = Number(req.params.id);
+  if (!Number.isInteger(subjectId)) return res.status(400).json({ error: 'A valid subject id is required.' });
+  if (!(await userCanAccessSubject(req.user, subjectId))) return res.status(403).json({ error: 'You cannot view Teacher Plan content for this subject.' });
+  const conditions = ['p.subject_id = ?', 'p.academic_year = c.academic_year'];
+  const params = [subjectId];
+  if (req.user.role === 'teacher') {
+    conditions.push('p.teacher_id = ?');
+    params.push(req.user.sub);
+  } else if (req.user.role === 'student') {
+    conditions.push(`EXISTS (
+      SELECT 1 FROM student_classes sc
+      JOIN students enrolled_student ON enrolled_student.id = sc.student_id
+      WHERE sc.class_id = p.class_id AND enrolled_student.user_id = ?
+    )`);
+    params.push(req.user.sub);
+  } else if (!isPlatformAdminRole(req.user.role)) {
+    const schoolId = getEffectiveSchoolId(req.user);
+    if (!schoolId) return res.status(403).json({ error: 'This account is not assigned to a school.' });
+    conditions.push('p.school_id = ?');
+    params.push(schoolId);
+  }
+  const [rows] = await pool.query(`
+    SELECT p.id AS planId, p.academic_year AS academicYear, p.teacher_id AS teacherId,
+      teacher.full_name AS teacherName, p.class_id AS classId, c.name AS className,
+      un.id AS unitId, un.title AS unitTitle, un.image_url AS unitImageUrl, un.unit_order AS unitOrder,
+      st.id AS subtopicId, st.title AS subtopicTitle, st.subtopic_order AS subtopicOrder
+    FROM teacher_plans p
+    JOIN classes c ON c.id = p.class_id
+    JOIN users teacher ON teacher.id = p.teacher_id
+    JOIN teacher_plan_units un ON un.plan_id = p.id
+    JOIN teacher_plan_subtopics st ON st.unit_id = un.id
+    WHERE ${conditions.join(' AND ')}
+    ORDER BY teacher.full_name, p.academic_year DESC, c.name, un.unit_order, st.subtopic_order
+  `, params);
+  if (!rows.length) return res.json({ units: [] });
+  const subtopicIds = [...new Set(rows.map((row) => Number(row.subtopicId)))];
+  const lessonConditions = ['subtopic_id IN (?)'];
+  const lessonParams = [subtopicIds];
+  if (req.user.role === 'student') lessonConditions.push('published_at IS NOT NULL');
+  const [lessons] = await pool.query(`
+    SELECT id, subtopic_id AS subtopicId, title, created_by AS createdBy,
+      published_at AS publishedAt, created_at AS createdAt, updated_at AS updatedAt
+    FROM teacher_plan_lessons
+    WHERE ${lessonConditions.join(' AND ')}
+    ORDER BY created_at, id
+  `, lessonParams);
+  const lessonIds = lessons.map((lesson) => Number(lesson.id));
+  const pages = lessonIds.length ? (await pool.query(`
+    SELECT lesson_id AS lessonId, page_order AS pageOrder, subtitle, heading,
+      content_type AS contentType, content_html AS contentHtml,
+      video_url AS videoUrl, video_description AS videoDescription
+    FROM teacher_plan_lesson_pages
+    WHERE lesson_id IN (?)
+    ORDER BY lesson_id, page_order
+  `, [lessonIds]))[0] : [];
+  const pagesByLesson = new Map();
+  for (const page of pages) {
+    const key = Number(page.lessonId);
+    if (!pagesByLesson.has(key)) pagesByLesson.set(key, []);
+    pagesByLesson.get(key).push(page);
+  }
+  const lessonsBySubtopic = new Map();
+  for (const lesson of lessons) {
+    const key = Number(lesson.subtopicId);
+    if (!lessonsBySubtopic.has(key)) lessonsBySubtopic.set(key, []);
+    lessonsBySubtopic.get(key).push({ ...lesson, pages: pagesByLesson.get(Number(lesson.id)) || [] });
+  }
+  if (req.user.role === 'student') {
+    const studentId = await getStudentForUser(req.user);
+    if (!studentId) return res.status(403).json({ error: 'Student profile not found.' });
+    if (lessonIds.length) {
+      const [progressRows] = await pool.query(`
+        SELECT lesson_id AS lessonId, started_at AS startedAt, completed_at AS completedAt
+        FROM teacher_plan_lesson_progress
+        WHERE student_id = ? AND lesson_id IN (?)
+      `, [studentId, lessonIds]);
+      const progressByLessonId = new Map(progressRows.map((progress) => [Number(progress.lessonId), progress]));
+      for (const subtopicLessons of lessonsBySubtopic.values()) {
+        for (const lesson of subtopicLessons) {
+          const progress = progressByLessonId.get(Number(lesson.id));
+          lesson.progress = {
+            startedAt: progress?.startedAt || null,
+            completedAt: progress?.completedAt || null,
+            started: Boolean(progress?.startedAt),
+            completed: Boolean(progress?.completedAt),
+          };
+        }
+      }
+    }
+  }
+  if (req.user.role === 'teacher' && subtopicIds.length) {
+    const planIds = [...new Set(rows.map((row) => Number(row.planId)))];
+    const [classCounts] = await pool.query(`
+      SELECT p.class_id AS classId, COUNT(DISTINCT sc.student_id) AS enrolledStudents
+      FROM teacher_plans p
+      LEFT JOIN student_classes sc ON sc.class_id = p.class_id
+      WHERE p.id IN (?)
+      GROUP BY p.class_id
+    `, [planIds]);
+    const enrolledByClassId = new Map(classCounts.map((item) => [Number(item.classId), Number(item.enrolledStudents)]));
+    const [progressRows] = await pool.query(`
+      SELECT l.id AS lessonId, l.subtopic_id AS subtopicId,
+        COUNT(DISTINCT CASE WHEN progress.started_at IS NOT NULL THEN sc.student_id END) AS studentsStarted,
+        COUNT(DISTINCT CASE WHEN progress.completed_at IS NOT NULL THEN sc.student_id END) AS studentsCompleted
+      FROM teacher_plan_lessons l
+      JOIN teacher_plan_subtopics st ON st.id = l.subtopic_id
+      JOIN teacher_plan_units un ON un.id = st.unit_id
+      JOIN teacher_plans p ON p.id = un.plan_id
+      LEFT JOIN student_classes sc ON sc.class_id = p.class_id
+      LEFT JOIN teacher_plan_lesson_progress progress
+        ON progress.lesson_id = l.id AND progress.student_id = sc.student_id
+      WHERE l.subtopic_id IN (?) AND l.published_at IS NOT NULL
+      GROUP BY l.id, l.subtopic_id
+    `, [subtopicIds]);
+    const progressByLessonId = new Map(progressRows.map((progress) => [Number(progress.lessonId), {
+      studentsStarted: Number(progress.studentsStarted),
+      studentsCompleted: Number(progress.studentsCompleted),
+    }]));
+    const enrolledBySubtopicId = new Map(rows.map((row) => [
+      Number(row.subtopicId),
+      enrolledByClassId.get(Number(row.classId)) || 0,
+    ]));
+    const statsBySubtopicId = new Map();
+    for (const [subtopicId, subtopicLessons] of lessonsBySubtopic) {
+      const publishedLessons = subtopicLessons.filter((lesson) => lesson.publishedAt);
+      const stats = { studentsStarted: 0, studentsCompleted: 0, enrolledStudents: enrolledBySubtopicId.get(subtopicId) || 0, publishedLessons: publishedLessons.length };
+      for (const lesson of publishedLessons) {
+        const lessonStats = progressByLessonId.get(Number(lesson.id)) || { studentsStarted: 0, studentsCompleted: 0 };
+        lesson.progress = { ...lessonStats, enrolledStudents: stats.enrolledStudents };
+        stats.studentsStarted += lessonStats.studentsStarted;
+        stats.studentsCompleted += lessonStats.studentsCompleted;
+      }
+      const possibleCompletions = stats.enrolledStudents * stats.publishedLessons;
+      stats.completionPercentage = possibleCompletions ? Math.round((stats.studentsCompleted / possibleCompletions) * 100) : 0;
+      stats.startedPercentage = possibleCompletions ? Math.round((stats.studentsStarted / possibleCompletions) * 100) : 0;
+      statsBySubtopicId.set(subtopicId, stats);
+    }
+    for (const row of rows) {
+      const subtopicStats = statsBySubtopicId.get(Number(row.subtopicId));
+      if (subtopicStats) row.progress = subtopicStats;
+    }
+  }
+  const unitsById = new Map();
+  for (const row of rows) {
+    const unitId = Number(row.unitId);
+    if (!unitsById.has(unitId)) unitsById.set(unitId, {
+      id: unitId, planId: Number(row.planId), title: row.unitTitle, imageUrl: row.unitImageUrl || null, unitOrder: Number(row.unitOrder),
+      academicYear: row.academicYear, classId: Number(row.classId), className: row.className,
+      teacherId: Number(row.teacherId), teacherName: row.teacherName, subjectId,
+      subtopics: [],
+    });
+    unitsById.get(unitId).subtopics.push({
+      id: Number(row.subtopicId), title: row.subtopicTitle, subtopicOrder: Number(row.subtopicOrder),
+      progress: row.progress || null,
+      lessons: lessonsBySubtopic.get(Number(row.subtopicId)) || [],
+    });
+  }
+  res.json({ units: [...unitsById.values()] });
+});
+
+app.post('/api/teacher/plan-lessons/:id/progress', requireAuth, authorize('student'), async (req, res) => {
+  const lessonId = Number(req.params.id);
+  const status = req.body?.status;
+  if (!Number.isInteger(lessonId) || !['started', 'completed'].includes(status)) {
+    return res.status(400).json({ error: 'A valid lesson and progress status are required.' });
+  }
+  const studentId = await getStudentForUser(req.user);
+  if (!studentId) return res.status(403).json({ error: 'Student profile not found.' });
+  const [lessons] = await pool.query(`
+    SELECT l.id, p.school_id AS schoolId
+    FROM teacher_plan_lessons l
+    JOIN teacher_plan_subtopics st ON st.id = l.subtopic_id
+    JOIN teacher_plan_units un ON un.id = st.unit_id
+    JOIN teacher_plans p ON p.id = un.plan_id
+    WHERE l.id = ? AND l.published_at IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM student_classes sc
+        WHERE sc.student_id = ? AND sc.class_id = p.class_id
+      )
+  `, [lessonId, studentId]);
+  if (!lessons.length) return res.status(404).json({ error: 'Published lesson not found for your class.' });
+  await pool.query(`
+    INSERT INTO teacher_plan_lesson_progress (school_id, lesson_id, student_id, started_at, completed_at)
+    VALUES (?, ?, ?, CURRENT_TIMESTAMP, CASE WHEN ? = 'completed' THEN CURRENT_TIMESTAMP ELSE NULL END)
+    ON CONFLICT (lesson_id, student_id) DO UPDATE SET
+      started_at = COALESCE(teacher_plan_lesson_progress.started_at, CURRENT_TIMESTAMP),
+      completed_at = CASE
+        WHEN ? = 'completed' THEN COALESCE(teacher_plan_lesson_progress.completed_at, CURRENT_TIMESTAMP)
+        ELSE teacher_plan_lesson_progress.completed_at
+      END
+  `, [lessons[0].schoolId, lessonId, studentId, status, status]);
+  const [[progress]] = await pool.query(`
+    SELECT started_at AS startedAt, completed_at AS completedAt
+    FROM teacher_plan_lesson_progress WHERE lesson_id = ? AND student_id = ?
+  `, [lessonId, studentId]);
+  res.json({ progress: { ...progress, started: Boolean(progress?.startedAt), completed: Boolean(progress?.completedAt) } });
+});
+
+app.post('/api/teacher/plan-subtopics/:id/lessons', requireAuth, authorize('teacher'), async (req, res) => {
+  const subtopicId = Number(req.params.id);
+  const title = String(req.body?.title || '').trim();
+  const pages = normalizeTeacherLessonPages(req.body?.pages);
+  if (!Number.isInteger(subtopicId) || !title || title.length > 180 || !pages) {
+    return res.status(400).json({ error: 'A lesson title and 1 to 40 complete lesson pages are required.' });
+  }
+  const subtopic = await getTeacherPlanSubtopic(subtopicId, req.user.sub);
+  if (!subtopic) return res.status(404).json({ error: 'Teacher Plan subtopic not found.' });
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [created] = await connection.query(
+      'INSERT INTO teacher_plan_lessons (school_id, subtopic_id, title, created_by) VALUES (?, ?, ?, ?)',
+      [subtopic.schoolId, subtopicId, title, req.user.sub],
+    );
+    for (const page of pages) {
+      await connection.query(
+        'INSERT INTO teacher_plan_lesson_pages (school_id, lesson_id, page_order, subtitle, heading, content_type, content_html, video_url, video_description) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [subtopic.schoolId, created.insertId, page.pageOrder, page.subtitle, page.heading, page.contentType, page.contentHtml, page.videoUrl, page.videoDescription],
+      );
+    }
+    await connection.commit();
+    res.status(201).json({ id: created.insertId, title, pages, publishedAt: null, message: 'Lesson saved as a draft.' });
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+});
+
+app.put('/api/teacher/plan-lessons/:id', requireAuth, authorize('teacher'), async (req, res) => {
+  const lessonId = Number(req.params.id);
+  const title = String(req.body?.title || '').trim();
+  const pages = normalizeTeacherLessonPages(req.body?.pages);
+  if (!Number.isInteger(lessonId) || !title || title.length > 180 || !pages) {
+    return res.status(400).json({ error: 'A lesson title and 1 to 40 complete lesson pages are required.' });
+  }
+  const [lessons] = await pool.query(`
+    SELECT l.id, l.subtopic_id AS subtopicId, p.school_id AS schoolId
+    FROM teacher_plan_lessons l
+    JOIN teacher_plan_subtopics st ON st.id = l.subtopic_id
+    JOIN teacher_plan_units un ON un.id = st.unit_id
+    JOIN teacher_plans p ON p.id = un.plan_id
+    WHERE l.id = ? AND p.teacher_id = ?
+  `, [lessonId, req.user.sub]);
+  if (!lessons.length) return res.status(404).json({ error: 'Lesson not found.' });
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    await connection.query('UPDATE teacher_plan_lessons SET title = ?, updated_at = NOW() WHERE id = ?', [title, lessonId]);
+    await connection.query('DELETE FROM teacher_plan_lesson_pages WHERE lesson_id = ?', [lessonId]);
+    for (const page of pages) {
+      await connection.query(
+        'INSERT INTO teacher_plan_lesson_pages (school_id, lesson_id, page_order, subtitle, heading, content_type, content_html, video_url, video_description) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [lessons[0].schoolId, lessonId, page.pageOrder, page.subtitle, page.heading, page.contentType, page.contentHtml, page.videoUrl, page.videoDescription],
+      );
+    }
+    await connection.commit();
+    res.json({ id: lessonId, title, pages, message: 'Lesson updated.' });
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+});
+
+app.patch('/api/teacher/plan-lessons/:id/publish', requireAuth, authorize('teacher'), async (req, res) => {
+  const lessonId = Number(req.params.id);
+  if (!Number.isInteger(lessonId)) return res.status(400).json({ error: 'A valid lesson id is required.' });
+  const [rows] = await pool.query(`
+    SELECT l.id FROM teacher_plan_lessons l
+    JOIN teacher_plan_subtopics st ON st.id = l.subtopic_id
+    JOIN teacher_plan_units un ON un.id = st.unit_id
+    JOIN teacher_plans p ON p.id = un.plan_id
+    WHERE l.id = ? AND p.teacher_id = ?
+  `, [lessonId, req.user.sub]);
+  if (!rows.length) return res.status(404).json({ error: 'Lesson not found.' });
+  const [[pageCount]] = await pool.query('SELECT COUNT(*) AS total FROM teacher_plan_lesson_pages WHERE lesson_id = ?', [lessonId]);
+  if (Number(pageCount.total) < 1) return res.status(409).json({ error: 'Add at least one complete subtitle before publishing.' });
+  await pool.query('UPDATE teacher_plan_lessons SET published_at = NOW(), updated_at = NOW() WHERE id = ?', [lessonId]);
+  res.json({ message: 'Lesson published to the student blended-learning page.' });
+});
+
+app.post('/api/teacher/plan-lessons/video', requireAuth, authorize('teacher'), (req, res, next) => {
+  blendedVideoUpload.single('video')(req, res, (error) => {
+    if (error) return res.status(error.statusCode || 400).json({ error: error.message || 'Unable to upload video.' });
+    next();
+  });
+}, async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'Choose an MP4, WebM, or MOV video.' });
+  const subtopicId = Number(req.body?.subtopicId);
+  const subtopic = await getTeacherPlanSubtopic(subtopicId, req.user.sub);
+  if (!subtopic) {
+    fs.rmSync(req.file.path, { force: true });
+    return res.status(404).json({ error: 'Teacher Plan subtopic not found.' });
+  }
+  res.status(201).json({ videoUrl: `/uploads/${req.file.filename}` });
+});
+
 app.get('/api/subjects/:id/modules', requireAuth, async (req, res) => {
   const subjectId = Number(req.params.id);
   if (!Number.isInteger(subjectId)) return res.status(400).json({ error: 'A valid subject id is required.' });
@@ -1571,6 +2893,7 @@ app.get('/api/subjects/:id/modules', requireAuth, async (req, res) => {
     if (!accumulator[key]) accumulator[key] = [];
     accumulator[key].push({
       ...note,
+      header: sanitizeLessonHtml(note.header),
       noteType: note.noteType || 'note',
     });
     return accumulator;
@@ -1635,8 +2958,8 @@ app.post('/api/subjects/:id/modules/:moduleId/notes', requireAuth, authorize('ad
   if (req.user.role === 'teacher' && Number(module.teacherId) !== Number(req.user.sub)) return res.status(403).json({ error: 'You can only add notes to your own units.' });
 
   const name = String(req.body?.name || '').trim();
-  const header = String(req.body?.header || '').trim();
-  if (!name || !header) return res.status(400).json({ error: 'Name and note header are required.' });
+  const header = sanitizeLessonHtml(req.body?.header || '').trim();
+  if (!name || !header.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim()) return res.status(400).json({ error: 'A note title and lesson content are required.' });
   const noteType = inferNoteType(req.file, 'note');
   const fileUrl = req.file ? `${process.env.PUBLIC_API_URL || `http://localhost:${port}`} / uploads / ${req.file.filename}` : null;
   const fileSize = req.file ? Number(req.file.size || 0) : null;
@@ -1662,8 +2985,8 @@ app.patch('/api/subjects/:id/modules/:moduleId/notes/:noteId', requireAuth, auth
   if (req.user.role === 'teacher' && Number(note.teacherId) !== Number(req.user.sub)) return res.status(403).json({ error: 'You can only edit your own notes.' });
 
   const name = req.body?.name !== undefined ? String(req.body.name).trim() : null;
-  const header = req.body?.header !== undefined ? String(req.body.header).trim() : null;
-  if ((name !== null && !name) || (header !== null && !header)) return res.status(400).json({ error: 'Note name and header cannot be empty.' });
+  const header = req.body?.header !== undefined ? sanitizeLessonHtml(req.body.header).trim() : null;
+  if ((name !== null && !name) || (header !== null && !header.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim())) return res.status(400).json({ error: 'Note title and lesson content cannot be empty.' });
 
   const nextType = inferNoteType(req.file, note.noteType || 'note');
   const fileUrl = req.file ? `${process.env.PUBLIC_API_URL || `http://localhost:${port}`} / uploads / ${req.file.filename}` : null;
@@ -1772,7 +3095,9 @@ app.delete('/api/subjects/:id/notes/:noteId', requireAuth, authorize('admin', 'd
 app.post('/api/subjects', requireAuth, authorize('admin', 'dos'), async (req, res) => {
   const error = bodyErrors(req.body, [['name', 'Subject name', 100], ['code', 'Subject code', 30]]);
   if (error) return res.status(400).json({ error });
-  const [result] = await pool.query('INSERT INTO subjects (name, code) VALUES (?, ?)', [req.body.name.trim(), req.body.code.trim().toUpperCase()]);
+  const schoolId = req.body.schoolId !== undefined ? Number(req.body.schoolId) : getEffectiveSchoolId(req.user);
+  if (!isPlatformAdminRole(req.user.role) && !Number.isInteger(schoolId)) return res.status(403).json({ error: 'This subject must belong to your school.' });
+  const [result] = await pool.query('INSERT INTO subjects (name, code, school_id) VALUES (?, ?, ?)', [req.body.name.trim(), req.body.code.trim().toUpperCase(), schoolId]);
   const classId = Number(req.body?.classId);
   if (Number.isInteger(classId)) await pool.query('INSERT INTO class_subjects (class_id, subject_id) VALUES (?, ?)', [classId, result.insertId]);
   res.status(201).json({ id: result.insertId, message: 'Subject created.' });
@@ -1793,8 +3118,1936 @@ app.get('/api/teacher-assignments', requireAuth, authorize('admin', 'dos'), asyn
 });
 
 app.get('/api/teacher/my-assignments', requireAuth, authorize('teacher'), async (req, res) => {
-  const [rows] = await pool.query(`SELECT ta.class_id AS classId, c.name AS className, ta.subject_id AS subjectId, s.name AS subjectName, s.code AS subjectCode FROM teacher_assignments ta JOIN classes c ON c.id = ta.class_id JOIN subjects s ON s.id = ta.subject_id WHERE ta.teacher_id = ? ORDER BY c.name, s.name`, [req.user.sub]);
+  const [rows] = await pool.query(`SELECT ta.class_id AS classId, c.name AS className, c.academic_year AS academicYear, ta.subject_id AS subjectId, s.name AS subjectName, s.code AS subjectCode FROM teacher_assignments ta JOIN classes c ON c.id = ta.class_id JOIN subjects s ON s.id = ta.subject_id WHERE ta.teacher_id = ? ORDER BY c.name, s.name`, [req.user.sub]);
   res.json({ assignments: rows });
+});
+
+app.get('/api/teacher/plans', requireAuth, authorize('teacher'), async (req, res) => {
+  const [assignments] = await pool.query(`
+    SELECT ta.class_id AS classId, c.name AS className, c.academic_year AS academicYear,
+      ta.subject_id AS subjectId, s.name AS subjectName, s.code AS subjectCode,
+      p.id AS planId, p.pass_percentage AS passPercentage, p.created_at AS createdAt,
+      (SELECT COUNT(*) FROM teacher_plan_units un WHERE un.plan_id = p.id) AS unitCount,
+      (SELECT COUNT(*) FROM teacher_plan_subtopics st
+        JOIN teacher_plan_units un ON un.id = st.unit_id WHERE un.plan_id = p.id) AS subtopicCount,
+      (SELECT COUNT(*) FROM teacher_plan_subtopics st
+        JOIN teacher_plan_units un ON un.id = st.unit_id WHERE un.plan_id = p.id AND st.completed_at IS NOT NULL) AS completedSubtopics,
+      (SELECT COUNT(*) FROM teacher_plan_subtopics st
+        JOIN teacher_plan_units un ON un.id = st.unit_id WHERE un.plan_id = p.id AND st.scored_at IS NOT NULL) AS gradedSubtopics,
+      (SELECT COALESCE(SUM(st.score), 0) FROM teacher_plan_subtopics st
+        JOIN teacher_plan_units un ON un.id = st.unit_id WHERE un.plan_id = p.id) AS subtopicScoreTotal,
+      (SELECT COUNT(*) FROM teacher_plan_units un
+        WHERE un.plan_id = p.id
+          AND EXISTS (SELECT 1 FROM teacher_plan_subtopics st WHERE st.unit_id = un.id)
+          AND NOT EXISTS (SELECT 1 FROM teacher_plan_subtopics st WHERE st.unit_id = un.id AND st.completed_at IS NULL)) AS completedUnits,
+      (SELECT COUNT(*) FROM teacher_plan_subtopics st
+        JOIN teacher_plan_units un ON un.id = st.unit_id
+        WHERE un.plan_id = p.id AND st.completed_at IS NOT NULL
+          AND (un.ends_on IS NULL OR st.completed_at < un.ends_on + INTERVAL '1 day')) AS onTimeSubtopics,
+      (SELECT COUNT(*) FROM teacher_plan_tests pt JOIN teacher_plan_units un ON un.id = pt.unit_id WHERE un.plan_id = p.id) AS testCount,
+      (SELECT COUNT(*) FROM teacher_plan_tests pt JOIN teacher_plan_units un ON un.id = pt.unit_id WHERE un.plan_id = p.id AND pt.test_id IS NOT NULL) AS preparedTests,
+      (SELECT a.status FROM teacher_plan_appeals a WHERE a.plan_id = p.id ORDER BY a.created_at DESC, a.id DESC LIMIT 1) AS latestAppealStatus,
+      (SELECT a.reviewed_at FROM teacher_plan_appeals a WHERE a.plan_id = p.id ORDER BY a.created_at DESC, a.id DESC LIMIT 1) AS latestAppealReviewedAt,
+      (SELECT reviewer.full_name FROM teacher_plan_appeals a
+        LEFT JOIN users reviewer ON reviewer.id = a.reviewed_by
+        WHERE a.plan_id = p.id ORDER BY a.created_at DESC, a.id DESC LIMIT 1) AS latestAppealReviewer,
+      (SELECT COUNT(*) FROM teacher_plan_appeals a WHERE a.plan_id = p.id AND a.status = 'approved') AS approvedAppeals,
+      (SELECT COUNT(*) FROM teacher_plan_appeals a WHERE a.plan_id = p.id AND a.status = 'pending') AS pendingAppeals,
+      (SELECT COUNT(*) FROM teacher_plan_appeals a WHERE a.plan_id = p.id AND a.status = 'rejected') AS rejectedAppeals
+    FROM teacher_assignments ta
+    JOIN classes c ON c.id = ta.class_id
+    JOIN subjects s ON s.id = ta.subject_id
+    LEFT JOIN teacher_plans p ON p.teacher_id = ta.teacher_id
+      AND p.class_id = ta.class_id AND p.subject_id = ta.subject_id
+      AND p.academic_year = c.academic_year
+    WHERE ta.teacher_id = ?
+    ORDER BY c.academic_year DESC, c.name, s.name
+  `, [req.user.sub]);
+  res.json({ assignments });
+});
+
+app.post('/api/teacher/plan-units/image', requireAuth, authorize('teacher'), (req, res, next) => {
+  teacherPlanUnitImageUpload.single('image')(req, res, (error) => {
+    if (error) return res.status(error.statusCode || 400).json({ error: error.message || 'Unable to upload the unit image.' });
+    next();
+  });
+}, async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'Choose a JPG, PNG, or WebP unit image.' });
+  try {
+    const processedPath = `${req.file.path}.processed`;
+    await sharp(req.file.path)
+      .rotate()
+      .resize(960, 540, { fit: 'cover', position: 'centre' })
+      .jpeg({ quality: 84, mozjpeg: true })
+      .toFile(processedPath);
+    fs.rmSync(req.file.path, { force: true });
+    fs.renameSync(processedPath, req.file.path);
+    res.status(201).json({ imageUrl: `/uploads/${req.file.filename}`, message: 'Unit image uploaded.' });
+  } catch (error) {
+    fs.rmSync(req.file.path, { force: true });
+    fs.rmSync(`${req.file.path}.processed`, { force: true });
+    throw error;
+  }
+});
+
+app.get('/api/teacher/plans/review', requireAuth, authorize('dos', 'admin', 'school_director', 'school_admin'), async (_req, res) => {
+  const [plans] = await pool.query(`
+    SELECT p.id, p.teacher_id AS teacherId, p.class_id AS classId, p.subject_id AS subjectId,
+      p.academic_year AS academicYear, p.pass_percentage AS passPercentage,
+      c.name AS className, s.name AS subjectName, u.full_name AS teacherName,
+      p.created_at AS createdAt,
+      (SELECT COUNT(*) FROM teacher_plan_units un
+        WHERE un.plan_id = p.id) AS unitCount,
+      (SELECT COUNT(*) FROM teacher_plan_subtopics st
+        JOIN teacher_plan_units un ON un.id = st.unit_id WHERE un.plan_id = p.id) AS subtopicCount,
+      (SELECT COUNT(*) FROM teacher_plan_subtopics st
+        JOIN teacher_plan_units un ON un.id = st.unit_id WHERE un.plan_id = p.id AND st.completed_at IS NOT NULL) AS completedSubtopics,
+      (SELECT COUNT(*) FROM teacher_plan_subtopics st
+        JOIN teacher_plan_units un ON un.id = st.unit_id WHERE un.plan_id = p.id AND st.scored_at IS NOT NULL) AS gradedSubtopics,
+      (SELECT COALESCE(SUM(st.score), 0) FROM teacher_plan_subtopics st
+        JOIN teacher_plan_units un ON un.id = st.unit_id WHERE un.plan_id = p.id) AS subtopicScoreTotal,
+      (SELECT COUNT(*) FROM teacher_plan_units un
+        WHERE un.plan_id = p.id
+          AND EXISTS (SELECT 1 FROM teacher_plan_subtopics st WHERE st.unit_id = un.id)
+          AND NOT EXISTS (SELECT 1 FROM teacher_plan_subtopics st WHERE st.unit_id = un.id AND st.completed_at IS NULL)) AS completedUnits,
+      (SELECT COUNT(*) FROM teacher_plan_subtopics st
+        JOIN teacher_plan_units un ON un.id = st.unit_id
+        WHERE un.plan_id = p.id AND st.completed_at IS NOT NULL
+          AND (un.ends_on IS NULL OR st.completed_at < un.ends_on + INTERVAL '1 day')) AS onTimeSubtopics,
+      (SELECT COUNT(*) FROM teacher_plan_tests pt
+        JOIN teacher_plan_units un ON un.id = pt.unit_id WHERE un.plan_id = p.id) AS testCount,
+      (SELECT COUNT(*) FROM teacher_plan_tests pt
+        JOIN teacher_plan_units un ON un.id = pt.unit_id WHERE un.plan_id = p.id AND pt.test_id IS NOT NULL) AS preparedTests,
+      (SELECT COUNT(*) FROM teacher_plan_appeals a
+        WHERE a.plan_id = p.id AND a.status = 'pending') AS pendingAppeals
+    FROM teacher_plans p
+    JOIN classes c ON c.id = p.class_id
+    JOIN subjects s ON s.id = p.subject_id
+    JOIN users u ON u.id = p.teacher_id
+    ORDER BY p.academic_year DESC, c.name, s.name, u.full_name
+  `);
+  res.json({ plans });
+});
+
+app.get('/api/teacher/plans/dashboard', requireAuth, authorize('dos', 'admin', 'school_director', 'school_admin'), async (req, res) => {
+  const schoolId = getEffectiveSchoolId(req.user);
+  if (!isPlatformAdminRole(req.user.role) && !schoolId) return res.status(403).json({ error: 'This account is not assigned to a school.' });
+  const schoolFilter = isPlatformAdminRole(req.user.role) ? '' : 'WHERE c.school_id = ?';
+  const [plans] = await pool.query(`
+    SELECT p.id, p.id AS planId, ta.teacher_id AS teacherId, ta.class_id AS classId,
+      ta.subject_id AS subjectId, COALESCE(p.academic_year, c.academic_year) AS academicYear,
+      p.pass_percentage AS passPercentage, c.name AS className, s.name AS subjectName,
+      u.full_name AS teacherName, p.created_at AS createdAt,
+      (SELECT COUNT(*) FROM teacher_plan_units un WHERE un.plan_id = p.id) AS unitCount,
+      (SELECT COUNT(*) FROM teacher_plan_subtopics st
+        JOIN teacher_plan_units un ON un.id = st.unit_id WHERE un.plan_id = p.id) AS subtopicCount,
+      (SELECT COUNT(*) FROM teacher_plan_subtopics st
+        JOIN teacher_plan_units un ON un.id = st.unit_id WHERE un.plan_id = p.id AND st.completed_at IS NOT NULL) AS completedSubtopics,
+      (SELECT COUNT(*) FROM teacher_plan_subtopics st
+        JOIN teacher_plan_units un ON un.id = st.unit_id WHERE un.plan_id = p.id AND st.scored_at IS NOT NULL) AS gradedSubtopics,
+      (SELECT COALESCE(SUM(st.score), 0) FROM teacher_plan_subtopics st
+        JOIN teacher_plan_units un ON un.id = st.unit_id WHERE un.plan_id = p.id) AS subtopicScoreTotal,
+      (SELECT COUNT(*) FROM teacher_plan_units un
+        WHERE un.plan_id = p.id
+          AND EXISTS (SELECT 1 FROM teacher_plan_subtopics st WHERE st.unit_id = un.id)
+          AND NOT EXISTS (SELECT 1 FROM teacher_plan_subtopics st WHERE st.unit_id = un.id AND st.completed_at IS NULL)) AS completedUnits,
+      (SELECT COUNT(*) FROM teacher_plan_subtopics st
+        JOIN teacher_plan_units un ON un.id = st.unit_id
+        WHERE un.plan_id = p.id AND st.completed_at IS NOT NULL
+          AND (un.ends_on IS NULL OR st.completed_at < un.ends_on + INTERVAL '1 day')) AS onTimeSubtopics,
+      (SELECT COUNT(*) FROM teacher_plan_tests pt
+        JOIN teacher_plan_units un ON un.id = pt.unit_id WHERE un.plan_id = p.id) AS testCount,
+      (SELECT COUNT(*) FROM teacher_plan_tests pt
+        JOIN teacher_plan_units un ON un.id = pt.unit_id WHERE un.plan_id = p.id AND pt.test_id IS NOT NULL) AS preparedTests,
+      (SELECT COUNT(*) FROM teacher_plan_appeals a
+        WHERE a.plan_id = p.id AND a.status = 'pending') AS pendingAppeals
+    FROM teacher_assignments ta
+    JOIN users u ON u.id = ta.teacher_id AND u.role = 'teacher'
+    JOIN classes c ON c.id = ta.class_id
+    JOIN subjects s ON s.id = ta.subject_id
+    LEFT JOIN teacher_plans p ON p.teacher_id = ta.teacher_id
+      AND p.class_id = ta.class_id AND p.subject_id = ta.subject_id
+      AND p.academic_year = c.academic_year
+    ${schoolFilter}
+    ORDER BY u.full_name, c.academic_year DESC, c.name, s.name
+  `, isPlatformAdminRole(req.user.role) ? [] : [schoolId]);
+  res.json({ plans });
+});
+
+app.get('/api/teacher/plans/report.pdf', requireAuth, authorize('teacher', 'dos', 'admin', 'school_director', 'school_admin'), async (req, res) => {
+  const schoolId = getEffectiveSchoolId(req.user);
+  if (!schoolId) return res.status(403).json({ error: 'This account is not assigned to a school.' });
+
+  const filters = {
+    academicYear: String(req.query.academicYear || '').trim(),
+    teacherId: String(req.query.teacherId || '').trim(),
+    subjectId: String(req.query.subjectId || '').trim(),
+    classId: String(req.query.classId || '').trim(),
+    from: String(req.query.from || '').trim(),
+    to: String(req.query.to || '').trim(),
+    search: String(req.query.search || '').trim(),
+    reportType: String(req.query.reportType || 'summary').trim(),
+    reviewStatus: String(req.query.reviewStatus || '').trim(),
+  };
+  const reportLabels = {
+    summary: 'Summary Report',
+    unit: 'Unit Report',
+    subtopic: 'Sub Topic Report',
+    test: 'Test Report',
+    performance: 'Performance Report',
+    scoring: 'DOS Scoring Report',
+  };
+  if (!Object.hasOwn(reportLabels, filters.reportType)) return res.status(400).json({ error: 'Choose a valid Teacher Plan report type.' });
+  const isDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+  if ((filters.from && !isDate(filters.from)) || (filters.to && !isDate(filters.to))) {
+    return res.status(400).json({ error: 'Report dates must use YYYY-MM-DD format.' });
+  }
+  for (const key of ['teacherId', 'subjectId', 'classId']) {
+    if (filters[key] && !/^\d+$/.test(filters[key])) return res.status(400).json({ error: `A valid ${key} is required.` });
+  }
+  if (req.user.role === 'teacher' && filters.teacherId && Number(filters.teacherId) !== Number(req.user.sub)) {
+    return res.status(403).json({ error: 'You can only download reports for your own plans.' });
+  }
+
+  const where = ['(ta.school_id = ? OR p.school_id = ? OR u.school_id = ? OR c.school_id = ?)'];
+  const params = [schoolId, schoolId, schoolId, schoolId];
+  if (req.user.role === 'teacher') {
+    where.push('ta.teacher_id = ?');
+    params.push(req.user.sub);
+  }
+  if (filters.academicYear) {
+    where.push('COALESCE(p.academic_year, c.academic_year) = ?');
+    params.push(filters.academicYear);
+  }
+  if (filters.teacherId) {
+    where.push('ta.teacher_id = ?');
+    params.push(Number(filters.teacherId));
+  }
+  if (filters.subjectId) {
+    where.push('ta.subject_id = ?');
+    params.push(Number(filters.subjectId));
+  }
+  if (filters.classId) {
+    where.push('ta.class_id = ?');
+    params.push(Number(filters.classId));
+  }
+  if (filters.from) {
+    where.push('DATE(p.created_at) >= ?');
+    params.push(filters.from);
+  }
+  if (filters.to) {
+    where.push('DATE(p.created_at) <= ?');
+    params.push(filters.to);
+  }
+  if (filters.reviewStatus) {
+    if (!['approved', 'pending', 'rejected', 'no_reclamation', 'no_plan'].includes(filters.reviewStatus)) {
+      return res.status(400).json({ error: 'Choose a valid reclamation status.' });
+    }
+    if (filters.reviewStatus === 'no_plan') {
+      where.push('p.id IS NULL');
+    } else if (filters.reviewStatus === 'no_reclamation') {
+      where.push('p.id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM teacher_plan_appeals a WHERE a.plan_id = p.id)');
+    } else {
+      where.push('(SELECT a.status FROM teacher_plan_appeals a WHERE a.plan_id = p.id ORDER BY a.created_at DESC, a.id DESC LIMIT 1) = ?');
+      params.push(filters.reviewStatus);
+    }
+  }
+  if (filters.search) {
+    where.push('(u.full_name LIKE ? OR s.name LIKE ? OR c.name LIKE ?)');
+    const search = `%${filters.search}%`;
+    params.push(search, search, search);
+  }
+
+  const [plans] = await pool.query(`
+    SELECT p.id AS planId, ta.teacher_id AS teacherId, ta.class_id AS classId,
+      ta.subject_id AS subjectId, COALESCE(p.academic_year, c.academic_year) AS academicYear,
+      p.pass_percentage AS passPercentage, c.name AS className, s.name AS subjectName,
+      u.full_name AS teacherName, p.created_at AS createdAt,
+      (SELECT COUNT(*) FROM teacher_plan_units un WHERE un.plan_id = p.id) AS unitCount,
+      (SELECT COUNT(*) FROM teacher_plan_subtopics st
+        JOIN teacher_plan_units un ON un.id = st.unit_id WHERE un.plan_id = p.id) AS subtopicCount,
+      (SELECT COUNT(*) FROM teacher_plan_subtopics st
+        JOIN teacher_plan_units un ON un.id = st.unit_id WHERE un.plan_id = p.id AND st.completed_at IS NOT NULL) AS completedSubtopics,
+      (SELECT COUNT(*) FROM teacher_plan_subtopics st
+        JOIN teacher_plan_units un ON un.id = st.unit_id WHERE un.plan_id = p.id AND st.scored_at IS NOT NULL) AS gradedSubtopics,
+      (SELECT COALESCE(SUM(st.score), 0) FROM teacher_plan_subtopics st
+        JOIN teacher_plan_units un ON un.id = st.unit_id WHERE un.plan_id = p.id) AS subtopicScoreTotal,
+      (SELECT COUNT(*) FROM teacher_plan_units un
+        WHERE un.plan_id = p.id
+          AND EXISTS (SELECT 1 FROM teacher_plan_subtopics st WHERE st.unit_id = un.id)
+          AND NOT EXISTS (SELECT 1 FROM teacher_plan_subtopics st WHERE st.unit_id = un.id AND st.completed_at IS NULL)) AS completedUnits,
+      (SELECT COUNT(*) FROM teacher_plan_subtopics st
+        JOIN teacher_plan_units un ON un.id = st.unit_id
+        WHERE un.plan_id = p.id AND st.completed_at IS NOT NULL
+          AND (un.ends_on IS NULL OR st.completed_at < un.ends_on + INTERVAL '1 day')) AS onTimeSubtopics,
+      (SELECT COUNT(*) FROM teacher_plan_tests pt
+        JOIN teacher_plan_units un ON un.id = pt.unit_id WHERE un.plan_id = p.id) AS testCount,
+      (SELECT COUNT(*) FROM teacher_plan_tests pt
+        JOIN teacher_plan_units un ON un.id = pt.unit_id WHERE un.plan_id = p.id AND pt.test_id IS NOT NULL) AS preparedTests
+      ,(SELECT a.status FROM teacher_plan_appeals a WHERE a.plan_id = p.id ORDER BY a.created_at DESC, a.id DESC LIMIT 1) AS latestAppealStatus
+      ,(SELECT a.reviewed_at FROM teacher_plan_appeals a WHERE a.plan_id = p.id ORDER BY a.created_at DESC, a.id DESC LIMIT 1) AS latestAppealReviewedAt
+      ,(SELECT reviewer.full_name FROM teacher_plan_appeals a
+        LEFT JOIN users reviewer ON reviewer.id = a.reviewed_by
+        WHERE a.plan_id = p.id ORDER BY a.created_at DESC, a.id DESC LIMIT 1) AS latestAppealReviewer
+      ,(SELECT COUNT(*) FROM teacher_plan_appeals a WHERE a.plan_id = p.id AND a.status = 'approved') AS approvedAppeals
+      ,(SELECT COUNT(*) FROM teacher_plan_appeals a WHERE a.plan_id = p.id AND a.status = 'pending') AS pendingAppeals
+      ,(SELECT COUNT(*) FROM teacher_plan_appeals a WHERE a.plan_id = p.id AND a.status = 'rejected') AS rejectedAppeals
+    FROM teacher_assignments ta
+    JOIN users u ON u.id = ta.teacher_id AND u.role = 'teacher'
+    JOIN classes c ON c.id = ta.class_id
+    JOIN subjects s ON s.id = ta.subject_id
+    LEFT JOIN teacher_plans p ON p.teacher_id = ta.teacher_id
+      AND p.class_id = ta.class_id AND p.subject_id = ta.subject_id
+      AND p.academic_year = c.academic_year
+    WHERE ${where.join(' AND ')}
+    ORDER BY u.full_name, c.academic_year DESC, c.name, s.name
+  `, params);
+  const [[school]] = await pool.query(
+    'SELECT school_name AS schoolName, school_code AS schoolCode, logo_url AS logoUrl, address, phone, email FROM schools WHERE id = ?',
+    [schoolId],
+  );
+  if (!school) return res.status(404).json({ error: 'School details were not found.' });
+
+  const logoFilename = String(school.logoUrl || '').split('/').pop();
+  if (logoFilename && /^[a-f0-9-]+\.(?:png|jpg|webp)$/i.test(logoFilename)) {
+    const logoPath = path.join(schoolUploadDirectory, logoFilename);
+    if (fs.existsSync(logoPath)) school.logoBuffer = await sharp(logoPath, { limitInputPixels: 20_000_000 }).png().toBuffer();
+  }
+
+  const reportData = plans.map((plan) => {
+    const unitCount = Number(plan.unitCount || 0);
+    const subtopicCount = Number(plan.subtopicCount || 0);
+    const testCount = Number(plan.testCount || 0);
+    const completedSubtopics = Number(plan.completedSubtopics || 0);
+    const preparedTests = Number(plan.preparedTests || 0);
+    const completedUnits = Number(plan.completedUnits || 0);
+    const onTimeSubtopics = Number(plan.onTimeSubtopics || 0);
+    const scoreTotal = Number(plan.subtopicScoreTotal || 0);
+    const score = Math.round((
+      (unitCount ? completedUnits / unitCount * 10 : 0)
+      + (subtopicCount ? scoreTotal / subtopicCount : 0)
+      + (testCount ? preparedTests / testCount * 10 : 0)
+      + (subtopicCount ? onTimeSubtopics / subtopicCount * 10 : 0)
+    ) / 40 * 100);
+    return {
+      ...plan,
+      unitCount,
+      subtopicCount,
+      testCount,
+      completedSubtopics,
+      completedUnits,
+      preparedTests,
+      passPercentage: Number(plan.passPercentage || 0),
+      completion: subtopicCount ? Math.round(completedSubtopics / subtopicCount * 100) : 0,
+      score,
+      latestAppealStatus: plan.latestAppealStatus || 'no_reclamation',
+      latestAppealReviewedAt: plan.latestAppealReviewedAt,
+      latestAppealReviewer: plan.latestAppealReviewer,
+      approvedAppeals: Number(plan.approvedAppeals || 0),
+      pendingAppeals: Number(plan.pendingAppeals || 0),
+      rejectedAppeals: Number(plan.rejectedAppeals || 0),
+      status: !plan.planId ? 'No Plan' : unitCount > 0 && completedUnits >= unitCount ? 'Completed' : 'In Progress',
+    };
+  });
+  const totals = reportData.reduce((result, item) => ({
+    teachers: result.teachers.add(String(item.teacherId)),
+    plans: result.plans + Number(Boolean(item.planId)),
+    units: result.units + item.unitCount,
+    subtopics: result.subtopics + item.subtopicCount,
+    tests: result.tests + item.testCount,
+  }), { teachers: new Set(), plans: 0, units: 0, subtopics: 0, tests: 0 });
+
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="teacher-plan-${filters.reportType}-report.pdf"`);
+  const document = new PDFDocument({ size: 'A4', margin: 30, info: { Title: `${school.schoolName} Teacher Plan Report`, Author: req.user.fullName || 'DOS' } });
+  document.pipe(res);
+  const pageWidth = document.page.width;
+  const pageHeight = document.page.height;
+  const margin = 30;
+  const contentWidth = pageWidth - margin * 2;
+  const colors = { navy: '#102d63', blue: '#1769e8', pale: '#e9f2ff', ink: '#17233f', muted: '#64748b', green: '#16a36a', orange: '#f59e0b', red: '#f04452', violet: '#8b3dea' };
+  const generatedAt = new Date();
+  const generatedBy = req.user.fullName || 'DOS';
+  let pageNumber = 0;
+  const drawPageHeader = () => {
+    pageNumber += 1;
+    document.save().rect(0, 0, pageWidth, 72).fill('#eff6ff').restore();
+    if (school.logoBuffer) document.image(school.logoBuffer, margin, 10, { fit: [48, 48] });
+    else {
+      document.save().roundedRect(margin, 15, 42, 42, 8).fill(colors.violet).restore();
+      document.font('Helvetica-Bold').fontSize(22).fillColor('#ffffff').text(String(school.schoolName || 'S').slice(0, 1), margin, 25, { width: 42, align: 'center' });
+    }
+    document.font('Helvetica-Bold').fontSize(13).fillColor(colors.navy).text(school.schoolName || 'School', margin + 56, 15, { width: contentWidth - 56, lineBreak: false, ellipsis: true });
+    const contact = [school.address, school.phone, school.email].filter(Boolean).join(' · ');
+    if (contact) document.font('Helvetica').fontSize(7).fillColor(colors.muted).text(contact, margin + 56, 33, { width: contentWidth - 56, lineBreak: false, ellipsis: true });
+    document.font('Helvetica-Bold').fontSize(8).fillColor(colors.blue).text(`HOME  ›  TEACHER PLAN  ›  REPORTS  ·  PAGE ${pageNumber}`, margin + 56, 49, { width: contentWidth - 56 });
+  };
+  const drawFooter = () => {
+    const y = pageHeight - 28;
+    document.save().rect(0, y - 5, pageWidth, 5).fill(colors.green).rect(0, y, pageWidth, 28).fill(colors.navy).restore();
+    document.font('Helvetica-Bold').fontSize(7).fillColor('#ffffff').text(school.schoolName || 'School', margin, y + 10, { width: contentWidth / 2, lineBreak: false, ellipsis: true });
+    document.font('Helvetica').fontSize(7).fillColor('#ffffff').text('Teacher Plan Reports', pageWidth / 2, y + 10, { width: contentWidth / 2, align: 'right' });
+  };
+  const nextPage = () => {
+    drawFooter();
+    document.addPage();
+    drawPageHeader();
+    return 82;
+  };
+  drawPageHeader();
+  let y = 82;
+  document.save().roundedRect(margin, y, contentWidth, 27, 5).fill(colors.navy).restore();
+  document.font('Helvetica-Bold').fontSize(13).fillColor('#ffffff').text(`TEACHER PLAN · ${reportLabels[filters.reportType].toUpperCase()}`, margin, y + 8, { width: contentWidth, align: 'center', lineBreak: false, ellipsis: true });
+  y += 35;
+  const meta = [
+    `Academic Year: ${filters.academicYear || 'All Years'}`,
+    `Report Type: ${reportLabels[filters.reportType]}`,
+    `Generated On: ${generatedAt.toLocaleString()}`,
+    `Generated By: ${generatedBy}`,
+    `Date Range: ${filters.from || '—'} to ${filters.to || 'Today'}`,
+    `Teacher: ${filters.teacherId ? reportData[0]?.teacherName || 'Selected Teacher' : req.user.role === 'teacher' ? req.user.fullName || 'Teacher' : 'All Teachers'}`,
+    `Subject / Class: ${filters.subjectId ? reportData[0]?.subjectName || 'Selected Subject' : 'All Subjects'} / ${filters.classId ? reportData[0]?.className || 'Selected Class' : 'All Classes'}`,
+    `Teachers: ${totals.teachers.size}   Plans: ${totals.plans}   Units: ${totals.units}   Subtopics: ${totals.subtopics}   Tests: ${totals.tests}`,
+  ];
+  document.save().roundedRect(margin, y, contentWidth, 70, 5).fill('#f3f7fc').restore();
+  meta.forEach((text, index) => {
+    const column = index % 2;
+    const row = Math.floor(index / 2);
+    document.font(index === 5 ? 'Helvetica-Bold' : 'Helvetica').fontSize(7.5).fillColor(colors.ink)
+      .text(text, margin + 10 + column * (contentWidth / 2), y + 9 + row * 15, { width: contentWidth / 2 - 16, lineBreak: false, ellipsis: true });
+  });
+  y += 80;
+  const metricValues = [
+    ['Teachers', totals.teachers.size, colors.blue],
+    ['Plans Created', totals.plans, colors.green],
+    ['Total Units', totals.units, colors.violet],
+    ['Total Sub Topics', totals.subtopics, colors.orange],
+    ['Total Tests', totals.tests, colors.red],
+  ];
+  const metricGap = 5;
+  const metricWidth = (contentWidth - metricGap * (metricValues.length - 1)) / metricValues.length;
+  metricValues.forEach(([label, value, color], index) => {
+    const x = margin + index * (metricWidth + metricGap);
+    document.save().roundedRect(x, y, metricWidth, 38, 4).fill(color).restore();
+    document.font('Helvetica').fontSize(5.8).fillColor('#ffffff').text(label, x + 5, y + 7, { width: metricWidth - 10, lineBreak: false, ellipsis: true });
+    document.font('Helvetica-Bold').fontSize(12).fillColor('#ffffff').text(String(value), x + 5, y + 19, { width: metricWidth - 10, lineBreak: false });
+  });
+  y += 48;
+
+  const reportMetricLabels = req.user.role === 'teacher' ? [
+    'Units', 'Sub Topics', 'Tests', 'Target %', 'Plan Period', 'Status', 'Approved By', 'Approved Date',
+  ] : {
+    summary: ['Units', 'Sub Topics', 'Tests', 'Target %', 'Completion %', 'Status'],
+    unit: ['Units', 'Completed Units', 'Sub Topics', 'Completion %', 'Status'],
+    subtopic: ['Sub Topics', 'Completed', 'Scored', 'Average Score', 'Completion %'],
+    test: ['Tests', 'Prepared', 'Not Prepared', 'Preparation %', 'Target %'],
+    performance: ['Completion %', 'DOS Score %', 'Target %', 'Status'],
+    scoring: ['Sub Topics', 'Scored', 'Pending Scores', 'DOS Score %', 'Status'],
+  }[filters.reportType];
+  const reportMetricValues = (item) => {
+    if (req.user.role === 'teacher') {
+      const status = !item.planId ? 'No Plan' : reviewLabels[item.latestAppealStatus] || 'Not Reviewed';
+      return [
+        item.unitCount,
+        item.subtopicCount,
+        item.testCount,
+        item.passPercentage ? `${item.passPercentage}%` : '—',
+        item.createdAt ? new Date(item.createdAt).toLocaleDateString('en-GB') : '—',
+        status,
+        item.latestAppealReviewer || '—',
+        item.latestAppealReviewedAt ? new Date(item.latestAppealReviewedAt).toLocaleDateString('en-GB') : '—',
+      ];
+    }
+    switch (filters.reportType) {
+      case 'unit': return [item.unitCount, item.completedUnits, item.subtopicCount, `${item.completion}%`, item.status];
+      case 'subtopic': return [item.subtopicCount, item.completedSubtopics, item.gradedSubtopics, item.subtopicCount ? `${(Number(item.subtopicScoreTotal || 0) / item.subtopicCount).toFixed(1)} / 10` : '—', `${item.completion}%`];
+      case 'test': return [item.testCount, item.preparedTests, Math.max(item.testCount - item.preparedTests, 0), item.testCount ? `${Math.round(item.preparedTests / item.testCount * 100)}%` : '—', item.passPercentage ? `${item.passPercentage}%` : '—'];
+      case 'performance': return [`${item.completion}%`, `${item.score}%`, item.passPercentage ? `${item.passPercentage}%` : '—', item.status];
+      case 'scoring': return [item.subtopicCount, item.gradedSubtopics, Math.max(item.subtopicCount - item.gradedSubtopics, 0), `${item.score}%`, item.gradedSubtopics ? 'Scored' : 'Pending'];
+      default: return [item.unitCount, item.subtopicCount, item.testCount, item.passPercentage ? `${item.passPercentage}%` : '—', `${item.completion}%`, item.status];
+    }
+  };
+  const reviewLabels = { approved: 'Approved', pending: 'Under Review', rejected: 'Rejected', no_reclamation: 'Not Reviewed' };
+  const fixedTableColumns = req.user.role === 'teacher' ? [
+    { label: '#', width: 20 },
+    { label: 'Subject', width: 76 },
+    { label: 'Class', width: 45 },
+  ] : [
+    { label: '#', width: 18 },
+    { label: 'Teacher Name', width: 88 },
+    { label: 'Subject', width: 64 },
+    { label: 'Class', width: 36 },
+  ];
+  const metricColumnWidth = (contentWidth - fixedTableColumns.reduce((sum, column) => sum + column.width, 0)) / reportMetricLabels.length;
+  const tableColumns = [
+    ...fixedTableColumns,
+    ...reportMetricLabels.map((label) => ({ label, width: metricColumnWidth })),
+  ];
+  const drawTableHeader = () => {
+    document.save().rect(margin, y, contentWidth, 24).fill(colors.pale).restore();
+    let x = margin;
+    tableColumns.forEach((column) => {
+      document.font('Helvetica-Bold').fontSize(6.3).fillColor(colors.navy)
+        .text(column.label, x + 2, y + 8, { width: column.width - 4, align: 'center', lineBreak: false, ellipsis: true });
+      x += column.width;
+    });
+    y += 24;
+  };
+  document.font('Helvetica-Bold').fontSize(9).fillColor(colors.ink).text(`${reportLabels[filters.reportType]}  (${reportData.length})`, margin, y);
+  y += 17;
+  drawTableHeader();
+  for (const [index, item] of reportData.entries()) {
+    if (y > pageHeight - 62) {
+      y = nextPage();
+      drawTableHeader();
+    }
+    const cells = req.user.role === 'teacher'
+      ? [String(index + 1), item.subjectName, item.className, ...reportMetricValues(item)]
+      : [String(index + 1), item.teacherName, item.subjectName, item.className, ...reportMetricValues(item)];
+    document.save().rect(margin, y, contentWidth, 20).fill(index % 2 ? '#ffffff' : '#f7f9fc').restore();
+    let x = margin;
+    cells.forEach((cell, cellIndex) => {
+      const column = tableColumns[cellIndex];
+      document.font(cellIndex === 1 ? 'Helvetica-Bold' : 'Helvetica').fontSize(6.2)
+        .fillColor(cell === 'Completed' || cell === 'Scored' || cell === 'Approved' ? colors.green : cell === 'Under Review' ? colors.orange : cell === 'Rejected' ? colors.red : colors.ink)
+        .text(String(cell ?? '—'), x + 2, y + 7, { width: column.width - 4, align: cellIndex === 1 || cellIndex === 2 ? 'left' : 'center', lineBreak: false, ellipsis: true });
+      x += column.width;
+    });
+    y += 20;
+  }
+
+  if (y > pageHeight - 185) y = nextPage();
+  y += 14;
+  const chartGap = 16;
+  const chartWidth = (contentWidth - chartGap) / 2;
+  const chartHeight = 128;
+  const chartTop = y;
+  const drawChartTitle = (title, x) => {
+    document.font('Helvetica-Bold').fontSize(8).fillColor(colors.ink).text(title, x, chartTop, { width: chartWidth });
+  };
+  drawChartTitle('Plan Completion Chart', margin);
+  drawChartTitle('Units and Tests Overview', margin + chartWidth + chartGap);
+  const teacherChartRows = reportData.filter((item) => item.planId).slice(0, 8);
+  const maxCompletion = Math.max(1, ...teacherChartRows.map((item) => item.completion));
+  const drawBars = (items, x, barColor, max, valueOf, labelOf, suffix = '') => {
+    const baseline = chartTop + 101;
+    const slot = chartWidth / Math.max(items.length, 1);
+    document.save().moveTo(x, baseline).lineTo(x + chartWidth, baseline).lineWidth(0.6).strokeColor('#cbd5e1').stroke().restore();
+    items.forEach((item, index) => {
+      const value = Number(valueOf(item)) || 0;
+      const barHeight = value ? Math.max(3, value / max * 68) : 0;
+      const barX = x + index * slot + Math.max(2, (slot - 13) / 2);
+      document.save().fillColor(barColor[index % barColor.length]).rect(barX, baseline - barHeight, 13, barHeight).fill().restore();
+      document.font('Helvetica-Bold').fontSize(6).fillColor(colors.ink).text(`${Math.round(value)}${suffix}`, x + index * slot, baseline - barHeight - 10, { width: slot, align: 'center', lineBreak: false });
+      document.font('Helvetica').fontSize(5.5).fillColor(colors.muted).text(String(labelOf(item) || '').slice(0, 13), x + index * slot, baseline + 5, { width: slot, align: 'center', lineBreak: false, ellipsis: true });
+    });
+  };
+  drawBars(teacherChartRows, margin, [colors.green, colors.blue, colors.orange, colors.red, colors.violet], maxCompletion, (item) => item.completion, (item) => item.teacherName, '%');
+  const subjectMap = new Map();
+  reportData.forEach((item) => {
+    const row = subjectMap.get(String(item.subjectId)) || { name: item.subjectName, units: 0, subtopics: 0, tests: 0 };
+    row.units += item.unitCount;
+    row.subtopics += item.subtopicCount;
+    row.tests += item.testCount;
+    subjectMap.set(String(item.subjectId), row);
+  });
+  const subjectRows = [...subjectMap.values()].slice(0, 8);
+  const maxCount = Math.max(1, ...subjectRows.flatMap((item) => [item.units, item.subtopics, item.tests]));
+  const groupedBase = margin + chartWidth + chartGap;
+  const groupedSlot = chartWidth / Math.max(subjectRows.length, 1);
+  const groupedBaseline = chartTop + 101;
+  document.save().moveTo(groupedBase, groupedBaseline).lineTo(groupedBase + chartWidth, groupedBaseline).lineWidth(0.6).strokeColor('#cbd5e1').stroke().restore();
+  subjectRows.forEach((item, index) => {
+    const values = [item.units, item.subtopics, item.tests];
+    const colorsByType = [colors.blue, colors.green, colors.orange];
+    values.forEach((value, barIndex) => {
+      const barHeight = value ? Math.max(3, value / maxCount * 68) : 0;
+      const barX = groupedBase + index * groupedSlot + Math.max(1, (groupedSlot - 27) / 2) + barIndex * 9;
+      document.save().fillColor(colorsByType[barIndex]).rect(barX, groupedBaseline - barHeight, 7, barHeight).fill().restore();
+    });
+    document.font('Helvetica').fontSize(5.5).fillColor(colors.muted).text(String(item.name || '').slice(0, 13), groupedBase + index * groupedSlot, groupedBaseline + 5, { width: groupedSlot, align: 'center', lineBreak: false, ellipsis: true });
+  });
+  y = chartTop + chartHeight;
+  if (y > pageHeight - 60) y = nextPage();
+  drawFooter();
+  document.end();
+});
+
+app.post('/api/teacher/plans', requireAuth, authorize('teacher'), async (req, res) => {
+  const classId = Number(req.body?.classId);
+  const subjectId = Number(req.body?.subjectId);
+  const passPercentage = Number(req.body?.passPercentage);
+  const units = req.body?.units;
+  const guidelinesTitle = String(req.body?.guidelinesTitle || '').trim();
+  const guidelines = String(req.body?.guidelines || '').trim();
+  const invalidDateRange = (start, end) => {
+    const startTime = start ? Date.parse(start) : null;
+    const endTime = end ? Date.parse(end) : null;
+    return (start && Number.isNaN(startTime)) || (end && Number.isNaN(endTime)) || (start && end && startTime > endTime);
+  };
+  if (!Number.isInteger(classId) || !Number.isInteger(subjectId)
+    || !Number.isInteger(passPercentage) || passPercentage < 1 || passPercentage > 100
+    || !Array.isArray(units) || units.length < 1 || units.length > 50
+    || units.some((unit) => !String(unit?.title || '').trim()
+      || String(unit.title).trim().length > 180 || !isValidTeacherPlanUnitImage(unit.imageUrl) || invalidDateRange(unit.startsOn, unit.endsOn)
+      || !Array.isArray(unit.subtopics) || unit.subtopics.some((item) => !String(item?.title || '').trim() || String(item.title).trim().length > 180)
+      || unit.subtopics.length > 100
+      || !Array.isArray(unit.tests) || unit.tests.length > 20
+      || unit.tests.some((item) => !String(item?.title || '').trim() || String(item.title).trim().length > 180 || invalidDateRange(item.startsAt, item.endsAt)))) {
+    return res.status(400).json({ error: 'Choose a valid class, subject, pass percentage, and at least one complete unit.' });
+  }
+  const [assignments] = await pool.query(`
+    SELECT c.academic_year AS academicYear
+    FROM teacher_assignments ta JOIN classes c ON c.id = ta.class_id
+    WHERE ta.teacher_id = ? AND ta.class_id = ? AND ta.subject_id = ?
+  `, [req.user.sub, classId, subjectId]);
+  if (!assignments.length) return res.status(403).json({ error: 'You can only plan subjects assigned to you.' });
+
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [created] = await connection.query(
+      'INSERT INTO teacher_plans (teacher_id, class_id, subject_id, academic_year, pass_percentage, guidelines_title, guidelines) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [req.user.sub, classId, subjectId, assignments[0].academicYear, passPercentage, guidelinesTitle || null, guidelines || null],
+    );
+    for (const [unitIndex, unit] of units.entries()) {
+      const [unitResult] = await connection.query(
+        'INSERT INTO teacher_plan_units (plan_id, title, image_url, starts_on, ends_on, unit_order) VALUES (?, ?, ?, ?, ?, ?)',
+        [created.insertId, String(unit.title).trim(), unit.imageUrl || null, unit.startsOn || null, unit.endsOn || null, unitIndex + 1],
+      );
+      for (const [subtopicIndex, subtopic] of unit.subtopics.entries()) {
+        await connection.query(
+          'INSERT INTO teacher_plan_subtopics (unit_id, title, subtopic_order) VALUES (?, ?, ?)',
+          [unitResult.insertId, String(subtopic.title).trim(), subtopicIndex + 1],
+        );
+      }
+      for (const [testIndex, test] of unit.tests.entries()) {
+        await connection.query(
+          'INSERT INTO teacher_plan_tests (unit_id, title, starts_at, ends_at, test_order) VALUES (?, ?, ?, ?, ?)',
+          [unitResult.insertId, String(test.title).trim(), test.startsAt || null, test.endsAt || null, testIndex + 1],
+        );
+      }
+    }
+    await connection.commit();
+    res.status(201).json({ id: created.insertId, message: 'Teacher plan created.' });
+  } catch (error) {
+    await connection.rollback();
+    if (error.code === 'ER_DUP_ENTRY' || error.code === '23505') {
+      return res.status(409).json({ error: 'A plan already exists for this class, subject, and academic year.' });
+    }
+    throw error;
+  } finally {
+    connection.release();
+  }
+});
+
+app.get('/api/teacher/plans/:id', requireAuth, authorize('teacher', 'admin', 'dos', 'school_director', 'school_admin'), async (req, res) => {
+  const planId = Number(req.params.id);
+  if (!Number.isInteger(planId)) return res.status(400).json({ error: 'A valid plan id is required.' });
+  const [plans] = await pool.query(`
+    SELECT p.id, p.teacher_id AS teacherId, p.class_id AS classId, p.subject_id AS subjectId,
+      p.academic_year AS academicYear, p.pass_percentage AS passPercentage,
+      p.created_at AS createdAt,
+      p.guidelines_title AS guidelinesTitle, p.guidelines,
+      c.name AS className, s.name AS subjectName, u.full_name AS teacherName
+    FROM teacher_plans p
+    JOIN classes c ON c.id = p.class_id
+    JOIN subjects s ON s.id = p.subject_id
+    JOIN users u ON u.id = p.teacher_id
+    WHERE p.id = ?
+  `, [planId]);
+  const plan = plans[0];
+  if (!plan) return res.status(404).json({ error: 'Teacher plan not found.' });
+  if (req.user.role === 'teacher' && Number(plan.teacherId) !== Number(req.user.sub)) {
+    return res.status(403).json({ error: 'You can only access your own plans.' });
+  }
+  const [units] = await pool.query(
+    'SELECT id, title, image_url AS imageUrl, starts_on AS startsOn, ends_on AS endsOn, completed_at AS completedAt, created_at AS createdAt, unit_order AS unitOrder FROM teacher_plan_units WHERE plan_id = ? ORDER BY unit_order',
+    [planId],
+  );
+  for (const unit of units) {
+    const [subtopics] = await pool.query(
+      'SELECT st.id, st.title, st.completed_at AS completedAt, st.score, st.score_note AS scoreNote, st.scored_by AS scoredBy, scorer.full_name AS scoredByName, st.scored_at AS scoredAt, st.subtopic_order AS subtopicOrder FROM teacher_plan_subtopics st LEFT JOIN users scorer ON scorer.id = st.scored_by WHERE st.unit_id = ? ORDER BY st.subtopic_order',
+      [unit.id],
+    );
+    const [tests] = await pool.query(
+      'SELECT pt.id, pt.test_id AS testId, pt.title, pt.starts_at AS startsAt, pt.ends_at AS endsAt, pt.delivery_mode AS deliveryMode, pt.created_at AS createdAt, pt.test_order AS testOrder, t.is_draft AS isDraft, t.is_published AS isPublished FROM teacher_plan_tests pt LEFT JOIN tests t ON t.id = pt.test_id WHERE pt.unit_id = ? ORDER BY pt.test_order',
+      [unit.id],
+    );
+    unit.subtopics = subtopics;
+    unit.tests = tests;
+  }
+  const [appeals] = await pool.query(
+    'SELECT id, unit_id AS unitId, subtopic_id AS subtopicId, title, reason, status, review_note AS reviewNote, reviewed_at AS reviewedAt, created_at AS createdAt FROM teacher_plan_appeals WHERE plan_id = ? ORDER BY created_at DESC',
+    [planId],
+  );
+  plan.units = units;
+  plan.appeals = appeals;
+  res.json({ plan });
+});
+
+app.patch('/api/teacher/plans/:id', requireAuth, authorize('teacher'), async (req, res) => {
+  const planId = Number(req.params.id);
+  const passPercentage = Number(req.body?.passPercentage);
+  const guidelinesTitle = String(req.body?.guidelinesTitle || '').trim();
+  const guidelines = String(req.body?.guidelines || '').trim();
+  if (!Number.isInteger(planId) || !Number.isInteger(passPercentage)
+    || passPercentage < 1 || passPercentage > 100 || guidelinesTitle.length > 180) {
+    return res.status(400).json({ error: 'Enter a valid pass percentage and strategy title.' });
+  }
+  const [result] = await pool.query(
+    'UPDATE teacher_plans SET pass_percentage = ?, guidelines_title = ?, guidelines = ?, updated_at = NOW() WHERE id = ? AND teacher_id = ?',
+    [passPercentage, guidelinesTitle || null, guidelines || null, planId, req.user.sub],
+  );
+  if (!result.affectedRows) return res.status(404).json({ error: 'Teacher plan not found.' });
+  res.json({ message: 'Teacher plan updated.' });
+});
+
+app.put('/api/teacher/plans/:id', requireAuth, authorize('teacher'), async (req, res) => {
+  const planId = Number(req.params.id);
+  const passPercentage = Number(req.body?.passPercentage);
+  const units = req.body?.units;
+  const guidelinesTitle = String(req.body?.guidelinesTitle || '').trim();
+  const guidelines = String(req.body?.guidelines || '').trim();
+  const invalidDateRange = (start, end) => {
+    const startTime = start ? Date.parse(start) : null;
+    const endTime = end ? Date.parse(end) : null;
+    return (start && Number.isNaN(startTime)) || (end && Number.isNaN(endTime)) || (start && end && startTime > endTime);
+  };
+  if (!Number.isInteger(planId) || !Number.isInteger(passPercentage) || passPercentage < 1 || passPercentage > 100
+    || guidelinesTitle.length > 180 || !Array.isArray(units) || units.length < 1 || units.length > 50
+    || units.some((unit) => !String(unit?.title || '').trim()
+      || String(unit.title).trim().length > 180 || !isValidTeacherPlanUnitImage(unit.imageUrl) || invalidDateRange(unit.startsOn, unit.endsOn)
+      || !Array.isArray(unit.subtopics) || unit.subtopics.some((item) => !String(item?.title || '').trim() || String(item.title).trim().length > 180)
+      || unit.subtopics.length > 100
+      || !Array.isArray(unit.tests) || unit.tests.length > 20
+      || unit.tests.some((item) => !String(item?.title || '').trim() || String(item.title).trim().length > 180 || invalidDateRange(item.startsAt, item.endsAt)))) {
+    return res.status(400).json({ error: 'Enter a valid plan, pass percentage, and complete units.' });
+  }
+  const [plans] = await pool.query('SELECT id FROM teacher_plans WHERE id = ? AND teacher_id = ?', [planId, req.user.sub]);
+  if (!plans.length) return res.status(404).json({ error: 'Teacher plan not found.' });
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    await connection.query(
+      'UPDATE teacher_plans SET pass_percentage = ?, guidelines_title = ?, guidelines = ?, updated_at = NOW() WHERE id = ? AND teacher_id = ?',
+      [passPercentage, guidelinesTitle || null, guidelines || null, planId, req.user.sub],
+    );
+    const unitIds = [];
+    for (const [unitIndex, unit] of units.entries()) {
+      let unitId = Number(unit.id) || null;
+      if (unitId) {
+        const [owned] = await connection.query('SELECT id FROM teacher_plan_units WHERE id = ? AND plan_id = ?', [unitId, planId]);
+        if (!owned.length) throw Object.assign(new Error('One of the units is not part of this plan.'), { statusCode: 400 });
+        await connection.query(
+          'UPDATE teacher_plan_units SET title = ?, image_url = ?, starts_on = ?, ends_on = ?, unit_order = ? WHERE id = ? AND plan_id = ?',
+          [String(unit.title).trim(), unit.imageUrl || null, unit.startsOn || null, unit.endsOn || null, unitIndex + 1, unitId, planId],
+        );
+      } else {
+        const [created] = await connection.query(
+          'INSERT INTO teacher_plan_units (plan_id, title, image_url, starts_on, ends_on, unit_order) VALUES (?, ?, ?, ?, ?, ?)',
+          [planId, String(unit.title).trim(), unit.imageUrl || null, unit.startsOn || null, unit.endsOn || null, unitIndex + 1],
+        );
+        unitId = created.insertId;
+      }
+      unitIds.push(unitId);
+      const subtopicIds = [];
+      for (const [subtopicIndex, subtopic] of unit.subtopics.entries()) {
+        let subtopicId = Number(subtopic.id) || null;
+        if (subtopicId) {
+          const [owned] = await connection.query('SELECT id FROM teacher_plan_subtopics WHERE id = ? AND unit_id = ?', [subtopicId, unitId]);
+          if (!owned.length) throw Object.assign(new Error('One of the subtopics is not part of this unit.'), { statusCode: 400 });
+          await connection.query(
+            'UPDATE teacher_plan_subtopics SET title = ?, subtopic_order = ? WHERE id = ? AND unit_id = ?',
+            [String(subtopic.title).trim(), subtopicIndex + 1, subtopicId, unitId],
+          );
+        } else {
+          const [created] = await connection.query(
+            'INSERT INTO teacher_plan_subtopics (unit_id, title, subtopic_order) VALUES (?, ?, ?)',
+            [unitId, String(subtopic.title).trim(), subtopicIndex + 1],
+          );
+          subtopicId = created.insertId;
+        }
+        subtopicIds.push(subtopicId);
+      }
+      const [existingSubtopics] = await connection.query(
+        'SELECT id, scored_at AS scoredAt FROM teacher_plan_subtopics WHERE unit_id = ?',
+        [unitId],
+      );
+      for (const item of existingSubtopics.filter((entry) => !subtopicIds.includes(Number(entry.id)))) {
+        const [[appeal]] = await connection.query('SELECT COUNT(*) AS total FROM teacher_plan_appeals WHERE subtopic_id = ?', [item.id]);
+        if (item.scoredAt || Number(appeal.total)) throw Object.assign(new Error('A scored or appealed subtopic cannot be removed.'), { statusCode: 409 });
+        await connection.query('DELETE FROM teacher_plan_subtopics WHERE id = ?', [item.id]);
+      }
+
+      const testIds = [];
+      for (const [testIndex, test] of unit.tests.entries()) {
+        let plannedTestId = Number(test.id) || null;
+        if (plannedTestId) {
+          const [owned] = await connection.query('SELECT id FROM teacher_plan_tests WHERE id = ? AND unit_id = ?', [plannedTestId, unitId]);
+          if (!owned.length) throw Object.assign(new Error('One of the tests is not part of this unit.'), { statusCode: 400 });
+          await connection.query(
+            'UPDATE teacher_plan_tests SET title = ?, starts_at = ?, ends_at = ?, test_order = ? WHERE id = ? AND unit_id = ?',
+            [String(test.title).trim(), test.startsAt || null, test.endsAt || null, testIndex + 1, plannedTestId, unitId],
+          );
+          if (test.testId) {
+            await connection.query(
+              'UPDATE tests SET starts_at = ?, ends_at = ? WHERE id = ? AND teacher_id = ?',
+              [test.startsAt || null, test.endsAt || null, test.testId, req.user.sub],
+            );
+          }
+        } else {
+          const [created] = await connection.query(
+            'INSERT INTO teacher_plan_tests (unit_id, title, starts_at, ends_at, test_order) VALUES (?, ?, ?, ?, ?)',
+            [unitId, String(test.title).trim(), test.startsAt || null, test.endsAt || null, testIndex + 1],
+          );
+          plannedTestId = created.insertId;
+        }
+        testIds.push(plannedTestId);
+      }
+      const [existingTests] = await connection.query('SELECT id FROM teacher_plan_tests WHERE unit_id = ?', [unitId]);
+      for (const item of existingTests.filter((entry) => !testIds.includes(Number(entry.id)))) {
+        await connection.query('DELETE FROM teacher_plan_tests WHERE id = ?', [item.id]);
+      }
+    }
+    const [existingUnits] = await connection.query('SELECT id FROM teacher_plan_units WHERE plan_id = ?', [planId]);
+    for (const item of existingUnits.filter((entry) => !unitIds.includes(Number(entry.id)))) {
+      const [[graded]] = await connection.query(
+        'SELECT COUNT(*) AS total FROM teacher_plan_subtopics WHERE unit_id = ? AND scored_at IS NOT NULL',
+        [item.id],
+      );
+      const [[appealed]] = await connection.query('SELECT COUNT(*) AS total FROM teacher_plan_appeals WHERE unit_id = ?', [item.id]);
+      if (Number(graded.total) || Number(appealed.total)) throw Object.assign(new Error('A unit with scored or appealed subtopics cannot be removed.'), { statusCode: 409 });
+      await connection.query('DELETE FROM teacher_plan_units WHERE id = ?', [item.id]);
+    }
+    await connection.commit();
+    res.json({ message: 'Teacher plan updated.' });
+  } catch (error) {
+    await connection.rollback();
+    if (error.statusCode) return res.status(error.statusCode).json({ error: error.message });
+    throw error;
+  } finally {
+    connection.release();
+  }
+});
+
+app.get('/api/teacher/plans/:id/pdf', requireAuth, authorize('teacher', 'dos', 'admin', 'school_director', 'school_admin'), async (req, res) => {
+  const planId = Number(req.params.id);
+  if (!Number.isInteger(planId)) return res.status(400).json({ error: 'A valid plan id is required.' });
+  const [plans] = await pool.query(`
+    SELECT p.id, p.teacher_id AS teacherId, p.academic_year AS academicYear,
+      p.pass_percentage AS passPercentage, p.guidelines_title AS guidelinesTitle,
+      p.guidelines, p.created_at AS createdAt, c.name AS className, s.name AS subjectName,
+      u.full_name AS teacherName, sc.school_name AS schoolName, sc.logo_url AS schoolLogo,
+      sc.address AS schoolAddress, sc.phone AS schoolPhone, sc.email AS schoolEmail,
+      (SELECT a.status FROM teacher_plan_appeals a WHERE a.plan_id = p.id ORDER BY a.created_at DESC, a.id DESC LIMIT 1) AS reviewStatus,
+      (SELECT reviewer.full_name FROM teacher_plan_appeals a
+        LEFT JOIN users reviewer ON reviewer.id = a.reviewed_by
+        WHERE a.plan_id = p.id ORDER BY a.created_at DESC, a.id DESC LIMIT 1) AS reviewedBy,
+      (SELECT a.reviewed_at FROM teacher_plan_appeals a WHERE a.plan_id = p.id ORDER BY a.created_at DESC, a.id DESC LIMIT 1) AS reviewedAt
+    FROM teacher_plans p
+    JOIN classes c ON c.id = p.class_id
+    JOIN subjects s ON s.id = p.subject_id
+    JOIN users u ON u.id = p.teacher_id
+    LEFT JOIN schools sc ON sc.id = u.school_id
+    WHERE p.id = ?
+  `, [planId]);
+  const plan = plans[0];
+  if (!plan) return res.status(404).json({ error: 'Teacher plan not found.' });
+  if (req.user.role === 'teacher' && Number(plan.teacherId) !== Number(req.user.sub)) {
+    return res.status(403).json({ error: 'You can only download your own plans.' });
+  }
+  const [units] = await pool.query(
+    'SELECT id, title, starts_on AS startsOn, ends_on AS endsOn FROM teacher_plan_units WHERE plan_id = ? ORDER BY unit_order',
+    [planId],
+  );
+  for (const unit of units) {
+    const [subtopics] = await pool.query('SELECT title FROM teacher_plan_subtopics WHERE unit_id = ? ORDER BY subtopic_order', [unit.id]);
+    const [tests] = await pool.query('SELECT test_id AS testId, title, starts_at AS startsAt, ends_at AS endsAt FROM teacher_plan_tests WHERE unit_id = ? ORDER BY test_order', [unit.id]);
+    unit.subtopics = subtopics;
+    unit.tests = tests;
+  }
+  const logoFilename = String(plan.schoolLogo || '').split('/').pop();
+  if (logoFilename && /^[a-f0-9-]+\.(?:png|jpg|webp)$/i.test(logoFilename)) {
+    const logoPath = path.join(schoolUploadDirectory, logoFilename);
+    if (fs.existsSync(logoPath)) {
+      const logoBuffer = await sharp(logoPath, { limitInputPixels: 20_000_000 }).png().toBuffer();
+      plan.schoolLogoBuffer = logoBuffer;
+    }
+  }
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="teacher-plan-report-${planId}.pdf"`);
+  const document = new PDFDocument({
+    size: 'A4',
+    margin: 42,
+    info: { Title: `${plan.schoolName || 'School'} Teacher Plan Report`, Author: plan.teacherName || 'Teacher' },
+  });
+  document.pipe(res);
+  const pageWidth = document.page.width;
+  const pageHeight = document.page.height;
+  const margin = 42;
+  const contentWidth = pageWidth - margin * 2;
+  const colors = { navy: '#102d63', teal: '#1769e8', light: '#e9f2ff', muted: '#64748b', line: '#dbe4e8', ink: '#17233f', green: '#16a36a' };
+  const reviewLabels = { approved: 'Approved', pending: 'Under Review', rejected: 'Rejected', no_reclamation: 'Not Reviewed' };
+  const reviewStatus = plan.reviewStatus || 'no_reclamation';
+  const reviewColor = reviewStatus === 'approved' ? colors.green : reviewStatus === 'pending' ? '#f59e0b' : reviewStatus === 'rejected' ? '#f04452' : '#64748b';
+  let contentY = 0;
+  let pageNumber = 0;
+  const drawPageHeader = () => {
+    pageNumber += 1;
+    document.save().rect(0, 0, pageWidth, 82).fill('#f8fafc').restore();
+    document.save().rect(0, 79, pageWidth, 3).fill(colors.green).restore();
+    if (plan.schoolLogoBuffer) {
+      document.image(plan.schoolLogoBuffer, margin, 17, { fit: [48, 48] });
+    } else {
+      document.save().circle(margin + 24, 41, 23).fill(colors.navy).restore();
+      document.font('Helvetica-Bold').fontSize(12).fillColor('#ffffff')
+        .text(String(plan.schoolName || 'S').trim().slice(0, 2).toUpperCase(), margin + 2, 34, { width: 44, align: 'center', lineBreak: false });
+    }
+    document.font('Helvetica-Bold').fontSize(12).fillColor(colors.navy)
+      .text(String(plan.schoolName || 'School'), margin + 60, 22, { width: contentWidth - 60, lineBreak: false, ellipsis: true });
+    if (plan.schoolAddress || plan.schoolPhone || plan.schoolEmail) {
+      const contact = [plan.schoolAddress, plan.schoolPhone, plan.schoolEmail].filter(Boolean).join('  |  ');
+      document.font('Helvetica').fontSize(7).fillColor(colors.muted)
+        .text(contact, margin + 60, 41, { width: contentWidth - 60, lineBreak: false, ellipsis: true });
+    }
+    document.font('Helvetica-Bold').fontSize(8).fillColor(colors.teal)
+      .text(`TEACHER PLAN REPORT  ·  PAGE ${pageNumber}`, margin + 60, 59, { width: contentWidth - 60, characterSpacing: 0.5 });
+    contentY = 98;
+  };
+  const drawFooter = () => {
+    document.save().rect(0, pageHeight - 31, pageWidth, 3).fill(colors.green).rect(0, pageHeight - 28, pageWidth, 28).fill(colors.navy).restore();
+    document.font('Helvetica-Bold').fontSize(7).fillColor('#ffffff')
+      .text(`${plan.schoolName || 'School'}  ·  Discipline | Knowledge | Bright Future`, margin, pageHeight - 18, { width: contentWidth, lineBreak: false, ellipsis: true });
+  };
+  const startNewPage = () => {
+    drawFooter();
+    document.addPage();
+    drawPageHeader();
+  };
+  const ensureSpace = (height) => {
+    if (contentY + height > pageHeight - 52) startNewPage();
+  };
+  const drawSectionTitle = (title) => {
+    ensureSpace(32);
+    document.save().roundedRect(margin, contentY, contentWidth, 23, 5).fill(colors.navy).restore();
+    document.font('Helvetica-Bold').fontSize(9).fillColor('#ffffff')
+      .text(title, margin + 10, contentY + 7, { width: contentWidth - 20, lineBreak: false, ellipsis: true });
+    contentY += 31;
+  };
+  function formatDate(value) {
+    if (!value) return 'Not set';
+    const text = String(value);
+    if (/^\d{4}-\d{2}-\d{2}/.test(text)) {
+      const [year, month, day] = text.slice(0, 10).split('-');
+      return `${day}/${month}/${year}`;
+    }
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? text : date.toLocaleDateString('en-GB');
+  }
+  const formatDateTime = (value) => {
+    if (!value) return 'Not set';
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' });
+  };
+
+  drawPageHeader();
+  document.save().roundedRect(margin, contentY, contentWidth, 25, 5).fill(colors.navy).restore();
+  document.font('Helvetica-Bold').fontSize(12).fillColor('#ffffff')
+    .text('TEACHER PLAN REPORT', margin + 10, contentY + 7, { width: contentWidth - 120, lineBreak: false });
+  document.save().roundedRect(pageWidth - margin - 106, contentY + 4, 96, 17, 4).fill(reviewColor).restore();
+  document.font('Helvetica-Bold').fontSize(7).fillColor('#ffffff')
+    .text(reviewLabels[reviewStatus], pageWidth - margin - 102, contentY + 9, { width: 88, align: 'center', lineBreak: false, ellipsis: true });
+  contentY += 31;
+  const metaHeight = 104;
+  document.save().roundedRect(margin, contentY, contentWidth, metaHeight, 7).fill('#f3f8fa').restore();
+  document.save().roundedRect(margin, contentY, 4, metaHeight, 2).fill(colors.green).restore();
+  const metaItems = [
+    ['ACADEMIC YEAR', plan.academicYear],
+    ['TEACHER NAME', plan.teacherName],
+    ['SUBJECT', plan.subjectName],
+    ['CLASS', plan.className],
+    ['UNITS / SUB TOPICS / TESTS', `${units.length} / ${units.reduce((total, unit) => total + unit.subtopics.length, 0)} / ${units.reduce((total, unit) => total + unit.tests.length, 0)}`],
+    ['TARGET PERCENTAGE', `${plan.passPercentage}%`],
+    ['PLAN CREATED', formatDate(plan.createdAt)],
+    ['RECLAMATION STATUS', reviewLabels[reviewStatus]],
+    ['REVIEWED BY', plan.reviewedBy || 'Not reviewed'],
+    ['REVIEW DATE', formatDate(plan.reviewedAt)],
+  ];
+  const metaColumnWidth = (contentWidth - 28) / 2;
+  metaItems.forEach(([label, value], index) => {
+    const column = index % 2;
+    const row = Math.floor(index / 2);
+    const x = margin + 14 + column * metaColumnWidth;
+    const y = contentY + 8 + row * 19;
+    document.font('Helvetica-Bold').fontSize(5.8).fillColor(colors.muted).text(label, x, y, { width: metaColumnWidth - 12, lineBreak: false, ellipsis: true });
+    document.font('Helvetica-Bold').fontSize(7.5).fillColor(colors.ink).text(String(value || 'Not set'), x, y + 8, { width: metaColumnWidth - 12, lineBreak: false, ellipsis: true });
+  });
+  contentY += metaHeight + 12;
+
+  const drawTableHeader = (columns) => {
+    ensureSpace(28);
+    let x = margin;
+    document.save().rect(margin, contentY, contentWidth, 23).fill(colors.light).restore();
+    for (const column of columns) {
+      document.font('Helvetica-Bold').fontSize(7).fillColor(colors.teal).text(column.label, x + 5, contentY + 8, { width: column.width - 10 });
+      x += column.width;
+    }
+    contentY += 23;
+  };
+  const drawTableRow = (columns, values, index) => {
+    const rowHeight = Math.max(27, ...values.map((value, columnIndex) => value
+      ? document.heightOfString(value, { width: columns[columnIndex].width - 12, fontSize: 7.2, lineGap: 1.5 }) + 12
+      : 0));
+    ensureSpace(rowHeight + 23);
+    if (contentY === 98) drawTableHeader(columns);
+    document.save().rect(margin, contentY, contentWidth, rowHeight).fill(index % 2 ? '#ffffff' : '#f8fafb').restore();
+    let x = margin;
+    values.forEach((value, columnIndex) => {
+      if (value) {
+        document.font(columnIndex === 0 ? 'Helvetica-Bold' : 'Helvetica').fontSize(7.2)
+          .fillColor(columnIndex === 0 ? colors.ink : '#475569')
+          .text(value, x + 6, contentY + 6, { width: columns[columnIndex].width - 12, lineGap: 1.5 });
+      }
+      x += columns[columnIndex].width;
+    });
+    document.save().moveTo(margin, contentY + rowHeight).lineTo(margin + contentWidth, contentY + rowHeight).lineWidth(0.4).strokeColor(colors.line).stroke().restore();
+    contentY += rowHeight;
+  };
+
+  drawSectionTitle('1. UNITS, SUB TOPICS AND TESTS');
+  const unitColumns = [
+    { label: '# / UNIT (TOPIC)', width: 132 },
+    { label: 'START / END DATE', width: 92 },
+    { label: 'SUB TOPICS', width: 155 },
+    { label: 'TESTS', width: 48 },
+    { label: 'TARGET %', width: contentWidth - 427 },
+  ];
+  drawTableHeader(unitColumns);
+  if (!units.length) {
+    drawTableRow(unitColumns, ['—', '—', 'No units have been added to this plan.', '0', `${plan.passPercentage}%`], 0);
+  }
+  for (const [index, unit] of units.entries()) {
+    const subtopicText = unit.subtopics.length
+      ? `(${unit.subtopics.length})\n${unit.subtopics.map((item, itemIndex) => `${itemIndex + 1}. ${item.title}`).join('\n')}`
+      : 'No subtopics';
+    drawTableRow(unitColumns, [
+      `${index + 1}. ${unit.title}`,
+      `${formatDate(unit.startsOn)}\n${formatDate(unit.endsOn)}`,
+      subtopicText,
+      String(unit.tests.length),
+      `${plan.passPercentage}%`,
+    ], index);
+  }
+
+  contentY += 12;
+  drawSectionTitle('2. TEST SCHEDULE');
+  const testColumns = [
+    { label: '#', width: 24 },
+    { label: 'TEST NAME', width: 140 },
+    { label: 'UNIT', width: 100 },
+    { label: 'TEST DATE', width: 90 },
+    { label: 'EXPIRES', width: 90 },
+    { label: 'ASSESSMENT', width: contentWidth - 444 },
+  ];
+  drawTableHeader(testColumns);
+  const scheduledTests = units.flatMap((unit) => unit.tests.map((test) => ({ ...test, unitTitle: unit.title })));
+  if (!scheduledTests.length) {
+    drawTableRow(testColumns, ['—', 'No tests scheduled', '—', '—', '—', '—'], 0);
+  }
+  for (const [index, test] of scheduledTests.entries()) {
+    drawTableRow(testColumns, [
+      String(index + 1),
+      test.title,
+      test.unitTitle,
+      formatDateTime(test.startsAt),
+      formatDateTime(test.endsAt),
+      test.testId ? 'Linked' : 'Plan only',
+    ], index);
+  }
+
+  if (plan.guidelinesTitle || plan.guidelines) {
+    contentY += 12;
+    drawSectionTitle(`3. TEACHING STRATEGIES${plan.guidelinesTitle ? ` - ${plan.guidelinesTitle}` : ''}`);
+    const strategies = String(plan.guidelines || '').split('\n').map((item) => item.trim()).filter(Boolean);
+    for (const [index, strategy] of strategies.entries()) {
+      const text = `${index + 1}. ${strategy}`;
+      const height = document.heightOfString(text, { width: contentWidth - 24, fontSize: 8.5, lineGap: 2 }) + 12;
+      ensureSpace(height);
+      document.save().roundedRect(margin, contentY, contentWidth, height, 4).fill(index % 2 ? '#ffffff' : '#f8fafb').restore();
+      document.font('Helvetica').fontSize(8.5).fillColor(colors.ink).text(text, margin + 10, contentY + 6, { width: contentWidth - 20, lineGap: 2 });
+      contentY += height + 3;
+    }
+  }
+
+  contentY += 12;
+  ensureSpace(150);
+  drawSectionTitle('4. TARGET PERCENTAGE AND SIGNATURE');
+  document.save().roundedRect(margin, contentY, contentWidth, 42, 6).fill('#f3f8fa').restore();
+  document.font('Helvetica-Bold').fontSize(8).fillColor(colors.ink)
+    .text('EXPECTED PASS PERCENTAGE', margin + 12, contentY + 9, { width: contentWidth - 100 });
+  document.font('Helvetica-Bold').fontSize(14).fillColor(colors.green)
+    .text(`${plan.passPercentage}%`, pageWidth - margin - 74, contentY + 12, { width: 60, align: 'right' });
+  contentY += 55;
+  document.font('Helvetica').fontSize(8).fillColor(colors.ink)
+    .text(`Teacher signature: ${plan.teacherName}`, margin, contentY, { width: contentWidth * 0.62 });
+  document.save().moveTo(margin, contentY + 25).lineTo(margin + contentWidth * 0.58, contentY + 25).lineWidth(0.7).strokeColor(colors.line).stroke().restore();
+  document.font('Helvetica').fontSize(7).fillColor(colors.muted)
+    .text(`Generated ${new Date().toLocaleDateString('en-GB')}`, margin + contentWidth * 0.66, contentY + 8, { width: contentWidth * 0.34, align: 'right' });
+  drawFooter();
+  document.end();
+});
+
+app.patch('/api/teacher/plan-subtopics/:id/completion', requireAuth, authorize('teacher'), async (req, res) => {
+  const subtopicId = Number(req.params.id);
+  if (!Number.isInteger(subtopicId) || typeof req.body?.completed !== 'boolean') {
+    return res.status(400).json({ error: 'A valid subtopic and completion status are required.' });
+  }
+  const [rows] = await pool.query(`
+    SELECT p.teacher_id AS teacherId FROM teacher_plan_subtopics st
+    JOIN teacher_plan_units un ON un.id = st.unit_id
+    JOIN teacher_plans p ON p.id = un.plan_id
+    WHERE st.id = ?
+  `, [subtopicId]);
+  if (!rows[0]) return res.status(404).json({ error: 'Subtopic not found.' });
+  if (Number(rows[0].teacherId) !== Number(req.user.sub)) return res.status(403).json({ error: 'You can only update your own plan.' });
+  await pool.query('UPDATE teacher_plan_subtopics SET completed_at = ? WHERE id = ?', [req.body.completed ? new Date() : null, subtopicId]);
+  res.json({ message: 'Subtopic progress updated.' });
+});
+
+app.patch('/api/teacher/plan-subtopics/:id/score', requireAuth, authorize('dos', 'admin', 'school_director', 'school_admin'), async (req, res) => {
+  const subtopicId = Number(req.params.id);
+  const score = Number(req.body?.score);
+  const note = String(req.body?.note || '').trim();
+  if (!Number.isInteger(subtopicId) || !Number.isFinite(score) || score < 0 || score > 10) {
+    return res.status(400).json({ error: 'Enter a valid subtopic score between 0 and 10.' });
+  }
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [rows] = await connection.query(`
+      SELECT st.id, st.completed_at AS completedAt, un.plan_id AS planId, p.school_id AS schoolId
+      FROM teacher_plan_subtopics st
+      JOIN teacher_plan_units un ON un.id = st.unit_id
+      JOIN teacher_plans p ON p.id = un.plan_id
+      WHERE st.id = ?
+      FOR UPDATE
+    `, [subtopicId]);
+    if (!rows.length) {
+      await connection.rollback();
+      return res.status(404).json({ error: 'Subtopic not found.' });
+    }
+    if (!rows[0].completedAt) {
+      await connection.rollback();
+      return res.status(409).json({ error: 'A subtopic must be marked complete before it can be scored.' });
+    }
+    const scoredAt = new Date();
+    await connection.query(
+      'INSERT INTO teacher_plan_score_history (school_id, plan_id, subtopic_id, score, score_note, scored_by, scored_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [rows[0].schoolId, rows[0].planId, subtopicId, score, note || null, req.user.sub, scoredAt],
+    );
+    await connection.query(
+      'UPDATE teacher_plan_subtopics SET score = ?, score_note = ?, scored_by = ?, scored_at = ? WHERE id = ?',
+      [score, note || null, req.user.sub, scoredAt, subtopicId],
+    );
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+  res.json({ message: 'Subtopic score saved.' });
+});
+
+app.get('/api/teacher/plans/:id/score-history', requireAuth, authorize('teacher', 'dos', 'admin', 'school_director', 'school_admin'), async (req, res) => {
+  const planId = Number(req.params.id);
+  if (!Number.isInteger(planId)) return res.status(400).json({ error: 'A valid teacher plan id is required.' });
+  const [plans] = await pool.query('SELECT teacher_id AS teacherId, school_id AS schoolId FROM teacher_plans WHERE id = ?', [planId]);
+  const plan = plans[0];
+  if (!plan) return res.status(404).json({ error: 'Teacher plan not found.' });
+  if (req.user.role === 'teacher' && Number(plan.teacherId) !== Number(req.user.sub)) {
+    return res.status(403).json({ error: 'You can only view score history for your own plans.' });
+  }
+  if (req.user.role !== 'teacher' && !isPlatformAdminRole(req.user.role)
+    && Number(plan.schoolId) !== Number(getEffectiveSchoolId(req.user))) {
+    return res.status(403).json({ error: 'You can only view score history for plans from your school.' });
+  }
+  const [history] = await pool.query(`
+    SELECT h.id, h.plan_id AS planId, h.subtopic_id AS subtopicId,
+      h.score, h.score_note AS scoreNote, h.scored_at AS scoredAt,
+      reviewer.full_name AS scoredByName, un.title AS unitTitle, st.title AS subtopicTitle
+    FROM teacher_plan_score_history h
+    LEFT JOIN users reviewer ON reviewer.id = h.scored_by
+    LEFT JOIN teacher_plan_subtopics st ON st.id = h.subtopic_id
+    LEFT JOIN teacher_plan_units un ON un.id = st.unit_id
+    WHERE h.plan_id = ?
+    ORDER BY h.scored_at DESC, h.id DESC
+  `, [planId]);
+  res.json({ history });
+});
+
+app.get('/api/teacher/plans/:id/scoring-report.pdf', requireAuth, authorize('dos', 'admin', 'school_director', 'school_admin'), async (req, res) => {
+  const planId = Number(req.params.id);
+  if (!Number.isInteger(planId)) return res.status(400).json({ error: 'A valid teacher plan id is required.' });
+  const [plans] = await pool.query(`
+    SELECT p.id, p.teacher_id AS teacherId, p.class_id AS classId,
+      p.subject_id AS subjectId, p.academic_year AS academicYear,
+      p.pass_percentage AS passPercentage, p.school_id AS schoolId,
+      c.name AS className, s.name AS subjectName, u.full_name AS teacherName
+    FROM teacher_plans p
+    JOIN classes c ON c.id = p.class_id
+    JOIN subjects s ON s.id = p.subject_id
+    JOIN users u ON u.id = p.teacher_id
+    WHERE p.id = ?
+  `, [planId]);
+  const plan = plans[0];
+  if (!plan) return res.status(404).json({ error: 'Teacher plan not found.' });
+  if (!isPlatformAdminRole(req.user.role) && !await userHasSchoolAccess(req.user, plan.schoolId)) {
+    return res.status(403).json({ error: 'You can only download reports for plans from your school.' });
+  }
+  const [units] = await pool.query(`
+    SELECT un.id, un.title, un.ends_on AS endsOn
+    FROM teacher_plan_units un WHERE un.plan_id = ? ORDER BY un.unit_order
+  `, [planId]);
+  for (const unit of units) {
+    const [subtopics] = await pool.query(`
+      SELECT title, score, score_note AS scoreNote, completed_at AS completedAt,
+        scored_at AS scoredAt, (SELECT full_name FROM users WHERE id = scored_by) AS scoredByName
+      FROM teacher_plan_subtopics WHERE unit_id = ? ORDER BY subtopic_order
+    `, [unit.id]);
+    unit.subtopics = subtopics;
+    const [tests] = await pool.query('SELECT id, test_id AS testId FROM teacher_plan_tests WHERE unit_id = ?', [unit.id]);
+    unit.tests = tests;
+  }
+  const subtopics = units.flatMap((unit) => unit.subtopics);
+  const scoredSubtopics = subtopics.filter((item) => item.score !== null && item.score !== undefined);
+  const completedUnits = units.filter((unit) => unit.subtopics.length && unit.subtopics.every((item) => item.completedAt)).length;
+  const completedOnTime = subtopics.filter((item) => {
+    if (!item.completedAt) return false;
+    const unit = units.find((candidate) => candidate.subtopics.includes(item));
+    return !unit?.endsOn || new Date(item.completedAt) < new Date(`${unit.endsOn}T23:59:59`);
+  }).length;
+  const plannedTests = units.flatMap((unit) => unit.tests);
+  const componentRows = [
+    ['Unit completion', units.length ? completedUnits / units.length * 10 : 0],
+    ['Subtopic scores', subtopics.length ? subtopics.reduce((sum, item) => sum + Number(item.score || 0), 0) / subtopics.length : 0],
+    ['Tests prepared', plannedTests.length ? plannedTests.filter((item) => item.testId).length / plannedTests.length * 10 : 0],
+    ['On-time completion', subtopics.length ? completedOnTime / subtopics.length * 10 : 0],
+  ];
+  const totalScore = componentRows.reduce((sum, [, score]) => sum + score, 0);
+  const totalMaxScore = componentRows.length * 10;
+  const overallPercentage = totalMaxScore ? Math.round(totalScore / totalMaxScore * 100) : 0;
+  const [history] = await pool.query(`
+    SELECT h.score, h.score_note AS scoreNote, h.scored_at AS scoredAt,
+      reviewer.full_name AS scoredByName, un.title AS unitTitle, st.title AS subtopicTitle
+    FROM teacher_plan_score_history h
+    LEFT JOIN users reviewer ON reviewer.id = h.scored_by
+    LEFT JOIN teacher_plan_subtopics st ON st.id = h.subtopic_id
+    LEFT JOIN teacher_plan_units un ON un.id = st.unit_id
+    WHERE h.plan_id = ? ORDER BY h.scored_at DESC, h.id DESC LIMIT 100
+  `, [planId]);
+  const safeTeacher = String(plan.teacherName).replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || `teacher-${plan.teacherId}`;
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="doc-scoring-${safeTeacher}-${planId}.pdf"`);
+  const document = new PDFDocument({ size: 'A4', margin: 42, info: { Title: `${plan.teacherName} DOS Scoring Report`, Author: req.user.fullName || 'DOS' } });
+  document.pipe(res);
+  document.fontSize(19).fillColor('#176f7a').text('Teacher Plan · DOS Scoring Report');
+  document.moveDown(0.5);
+  document.fontSize(10).fillColor('#334155')
+    .text(`Teacher: ${plan.teacherName}`)
+    .text(`Subject: ${plan.subjectName} · Class: ${plan.className}`)
+    .text(`Academic year: ${plan.academicYear} · Pass target: ${plan.passPercentage}%`)
+    .text(`Overall score: ${totalScore.toFixed(1)} / ${totalMaxScore} (${overallPercentage}%)`)
+    .text(`Subtopics scored: ${scoredSubtopics.length} / ${subtopics.length}`);
+  document.moveDown();
+  document.fontSize(13).fillColor('#176f7a').text('Scoring criteria');
+  document.moveDown(0.3);
+  document.fontSize(9).fillColor('#334155');
+  for (const [label, score] of componentRows) document.text(`${label}  |  ${score.toFixed(1)} / 10`);
+  document.moveDown();
+  document.fontSize(13).fillColor('#176f7a').text('Subtopic scoring');
+  document.moveDown(0.3);
+  document.fontSize(9).fillColor('#334155');
+  for (const unit of units) {
+    if (document.y > 735) document.addPage();
+    document.fontSize(10).fillColor('#0f172a').text(unit.title);
+    document.fontSize(9).fillColor('#334155');
+    for (const item of unit.subtopics) {
+      if (document.y > 750) document.addPage();
+      document.text(`  ${item.title}  |  ${item.score === null || item.score === undefined ? 'Not scored' : `${Number(item.score).toFixed(1)} / 10`}  |  ${item.completedAt ? 'Completed' : 'Not complete'}`);
+    }
+    if (!unit.subtopics.length) document.text('  No subtopics in this unit.');
+    document.moveDown(0.4);
+  }
+  if (history.length) {
+    if (document.y > 680) document.addPage();
+    document.moveDown();
+    document.fontSize(13).fillColor('#176f7a').text('Recent score history');
+    document.moveDown(0.3);
+    document.fontSize(9).fillColor('#334155');
+    for (const item of history) {
+      if (document.y > 750) document.addPage();
+      document.text(`${item.unitTitle || 'Unit'} · ${item.subtopicTitle || 'Subtopic'}  |  ${Number(item.score).toFixed(1)} / 10  |  ${new Date(item.scoredAt).toLocaleString()}  |  ${item.scoredByName || 'DOS'}`);
+    }
+  }
+  document.end();
+});
+
+app.post('/api/teacher/plan-tests/:id/link', requireAuth, authorize('teacher'), async (req, res) => {
+  const planTestId = Number(req.params.id);
+  const testId = Number(req.body?.testId);
+  const deliveryMode = req.body?.deliveryMode;
+  if (!Number.isInteger(planTestId) || !Number.isInteger(testId)
+    || (deliveryMode !== undefined && !['online', 'manual'].includes(deliveryMode))) {
+    return res.status(400).json({ error: 'A valid test selection and delivery mode are required.' });
+  }
+  const [tests] = await pool.query(`
+    SELECT p.teacher_id AS teacherId, p.class_id AS classId, p.subject_id AS subjectId,
+      pt.starts_at AS startsAt, pt.ends_at AS endsAt, pt.delivery_mode AS deliveryMode
+    FROM teacher_plan_tests pt
+    JOIN teacher_plan_units un ON un.id = pt.unit_id
+    JOIN teacher_plans p ON p.id = un.plan_id
+    WHERE pt.id = ?
+  `, [planTestId]);
+  if (!tests[0]) return res.status(404).json({ error: 'Planned test not found.' });
+  if (Number(tests[0].teacherId) !== Number(req.user.sub)) return res.status(403).json({ error: 'You can only update your own plan.' });
+  const [matches] = await pool.query(
+    'SELECT id FROM tests WHERE id = ? AND teacher_id = ? AND class_id = ? AND subject_id = ?',
+    [testId, req.user.sub, tests[0].classId, tests[0].subjectId],
+  );
+  if (!matches.length) return res.status(403).json({ error: 'Choose one of your tests for the same class and subject.' });
+  const selectedMode = deliveryMode || tests[0].deliveryMode || 'online';
+  await pool.query('UPDATE teacher_plan_tests SET test_id = ?, delivery_mode = ? WHERE id = ?', [testId, selectedMode, planTestId]);
+  await pool.query(
+    'UPDATE tests SET starts_at = ?, ends_at = ?, is_published = CASE WHEN ? = ? THEN FALSE ELSE is_published END WHERE id = ? AND teacher_id = ?',
+    [tests[0].startsAt || null, tests[0].endsAt || null, selectedMode, 'manual', testId, req.user.sub],
+  );
+  res.json({ message: 'Test linked to the plan.', deliveryMode: selectedMode });
+});
+
+app.get('/api/teacher/plan-tests/:id/results', requireAuth, authorize('teacher', 'dos', 'admin', 'school_director', 'school_admin'), async (req, res) => {
+  const plannedTestId = Number(req.params.id);
+  if (!Number.isInteger(plannedTestId)) return res.status(400).json({ error: 'A valid planned test id is required.' });
+  const [rows] = await pool.query(`
+    SELECT pt.id, pt.title, pt.delivery_mode AS deliveryMode, pt.test_id AS testId,
+      p.teacher_id AS teacherId, p.class_id AS classId, p.pass_percentage AS passPercentage,
+      p.school_id AS schoolId, t.is_published AS isPublished
+    FROM teacher_plan_tests pt
+    JOIN teacher_plan_units un ON un.id = pt.unit_id
+    JOIN teacher_plans p ON p.id = un.plan_id
+    LEFT JOIN tests t ON t.id = pt.test_id
+    WHERE pt.id = ?
+  `, [plannedTestId]);
+  const plannedTest = rows[0];
+  if (!plannedTest) return res.status(404).json({ error: 'Planned test not found.' });
+  if (req.user.role === 'teacher' && Number(plannedTest.teacherId) !== Number(req.user.sub)) {
+    return res.status(403).json({ error: 'You can only view your own plan results.' });
+  }
+  if (req.user.role !== 'teacher' && !isPlatformAdminRole(req.user.role)
+    && !await userHasSchoolAccess(req.user, plannedTest.schoolId)) {
+    return res.status(403).json({ error: 'You can only view results from your school.' });
+  }
+
+  const [[marks]] = plannedTest.testId
+    ? await pool.query('SELECT COALESCE(SUM(points), 0) AS maxScore FROM test_questions WHERE test_id = ?', [plannedTest.testId])
+    : [[{ maxScore: 0 }]];
+  const [students] = await pool.query(`
+    SELECT st.id AS studentId, st.full_name AS studentName, st.admission_number AS admissionNumber,
+      manual.score AS manualScore, manual.max_score AS manualMaxScore,
+      attempt.id AS attemptId, attempt.score AS onlineScore, attempt.status AS attemptStatus,
+      attempt.submitted_at AS submittedAt
+    FROM student_classes sc
+    JOIN students st ON st.id = sc.student_id
+    LEFT JOIN teacher_plan_test_scores manual
+      ON manual.planned_test_id = ? AND manual.student_id = st.id
+    LEFT JOIN LATERAL (
+      SELECT attempts.id, attempts.score, attempts.status, attempts.submitted_at
+      FROM test_attempts attempts
+      WHERE attempts.test_id = ? AND attempts.student_id = st.id
+      ORDER BY attempts.submitted_at DESC NULLS LAST, attempts.id DESC
+      LIMIT 1
+    ) attempt ON TRUE
+    WHERE sc.class_id = ? AND st.status = 'active'
+    ORDER BY st.full_name, st.id
+  `, [plannedTestId, plannedTest.testId || 0, plannedTest.classId]);
+  const maxScore = Number(marks.maxScore || 0);
+  const results = students.map((student) => {
+    const manual = plannedTest.deliveryMode === 'manual';
+    const score = manual ? student.manualScore : student.onlineScore;
+    const rowMaxScore = manual ? Number(student.manualMaxScore || maxScore) : maxScore;
+    const hasScore = score !== null && score !== undefined;
+    const percentage = hasScore && rowMaxScore > 0 ? Math.round(Number(score) / rowMaxScore * 100) : null;
+    return {
+      studentId: student.studentId,
+      studentName: student.studentName,
+      admissionNumber: student.admissionNumber,
+      score: hasScore ? Number(score) : null,
+      maxScore: rowMaxScore,
+      percentage,
+      status: manual ? (hasScore ? 'scored' : 'pending') : (student.attemptStatus || 'not_started'),
+      submittedAt: student.submittedAt,
+      passed: percentage === null ? null : percentage >= Number(plannedTest.passPercentage || 50),
+    };
+  });
+  const scored = results.filter((student) => student.percentage !== null);
+  const percentages = scored.map((student) => student.percentage);
+  res.json({
+    test: { id: plannedTest.id, title: plannedTest.title, testId: plannedTest.testId, deliveryMode: plannedTest.deliveryMode, isPublished: Boolean(plannedTest.isPublished), maxScore, passPercentage: Number(plannedTest.passPercentage || 50) },
+    results,
+    statistics: {
+      students: results.length,
+      scored: scored.length,
+      pending: results.length - scored.length,
+      averageScore: percentages.length ? Math.round(percentages.reduce((total, value) => total + value, 0) / percentages.length) : 0,
+      highestScore: percentages.length ? Math.max(...percentages) : 0,
+      lowestScore: percentages.length ? Math.min(...percentages) : 0,
+      passed: scored.filter((student) => student.passed).length,
+      belowPass: scored.filter((student) => !student.passed).length,
+    },
+  });
+});
+
+app.put('/api/teacher/plan-tests/:id/scores', requireAuth, authorize('teacher'), async (req, res) => {
+  const plannedTestId = Number(req.params.id);
+  const scores = req.body?.scores;
+  if (!Number.isInteger(plannedTestId) || !Array.isArray(scores) || !scores.length || scores.length > 500) {
+    return res.status(400).json({ error: 'Provide a valid planned test and at least one student score.' });
+  }
+  const [rows] = await pool.query(`
+    SELECT pt.id, pt.test_id AS testId, pt.delivery_mode AS deliveryMode,
+      p.teacher_id AS teacherId, p.class_id AS classId, p.school_id AS schoolId
+    FROM teacher_plan_tests pt
+    JOIN teacher_plan_units un ON un.id = pt.unit_id
+    JOIN teacher_plans p ON p.id = un.plan_id
+    WHERE pt.id = ?
+  `, [plannedTestId]);
+  const plannedTest = rows[0];
+  if (!plannedTest) return res.status(404).json({ error: 'Planned test not found.' });
+  if (Number(plannedTest.teacherId) !== Number(req.user.sub)) return res.status(403).json({ error: 'You can only score tests in your own plans.' });
+  if (plannedTest.deliveryMode !== 'manual') return res.status(409).json({ error: 'Manual scores can only be entered for manual tests.' });
+  if (!plannedTest.testId) return res.status(409).json({ error: 'Link and prepare the test before entering student scores.' });
+  const [[marks]] = await pool.query('SELECT COALESCE(SUM(points), 0) AS maxScore FROM test_questions WHERE test_id = ?', [plannedTest.testId]);
+  const maxScore = Number(marks.maxScore || 0);
+  if (maxScore <= 0) return res.status(409).json({ error: 'Add questions and marks to the test before scoring students.' });
+  const normalizedScores = [];
+  const seenStudents = new Set();
+  for (const entry of scores) {
+    const studentId = Number(entry?.studentId);
+    const score = Number(entry?.score);
+    if (!Number.isInteger(studentId) || !Number.isFinite(score) || score < 0 || score > maxScore || seenStudents.has(studentId)) {
+      return res.status(400).json({ error: `Each student score must be unique and between 0 and ${maxScore}.` });
+    }
+    seenStudents.add(studentId);
+    normalizedScores.push({ studentId, score });
+  }
+  const [eligible] = await pool.query(
+    'SELECT id FROM students WHERE id IN (?) AND id IN (SELECT student_id FROM student_classes WHERE class_id = ?)',
+    [normalizedScores.map((entry) => entry.studentId), plannedTest.classId],
+  );
+  if (eligible.length !== normalizedScores.length) return res.status(400).json({ error: 'One or more selected students are not in this plan class.' });
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    for (const entry of normalizedScores) {
+      await connection.query(`
+        INSERT INTO teacher_plan_test_scores
+          (planned_test_id, student_id, score, max_score, recorded_by)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (planned_test_id, student_id) DO UPDATE SET
+          score = EXCLUDED.score,
+          max_score = EXCLUDED.max_score,
+          recorded_by = EXCLUDED.recorded_by,
+          recorded_at = CURRENT_TIMESTAMP
+      `, [plannedTestId, entry.studentId, entry.score, maxScore, req.user.sub]);
+    }
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+  res.json({ message: 'Manual test scores saved.', maxScore, count: normalizedScores.length });
+});
+
+app.get('/api/teacher/plan-tests/:id/paper.pdf', requireAuth, authorize('teacher', 'dos', 'admin', 'school_director', 'school_admin'), async (req, res) => {
+  const plannedTestId = Number(req.params.id);
+  if (!Number.isInteger(plannedTestId)) return res.status(400).json({ error: 'A valid planned test id is required.' });
+  const [rows] = await pool.query(`
+    SELECT pt.id, pt.title, pt.test_id AS testId, pt.delivery_mode AS deliveryMode,
+      pt.starts_at AS startsAt, pt.ends_at AS endsAt, t.duration_minutes AS durationMinutes,
+      p.teacher_id AS teacherId, p.class_id AS classId, p.subject_id AS subjectId,
+      p.school_id AS schoolId, p.academic_year AS academicYear, u.full_name AS teacherName,
+      c.name AS className, s.name AS subjectName,
+      sc.school_name AS schoolName, sc.logo_url AS schoolLogo,
+      sc.address AS schoolAddress, sc.phone AS schoolPhone, sc.email AS schoolEmail
+    FROM teacher_plan_tests pt
+    JOIN teacher_plan_units un ON un.id = pt.unit_id
+    JOIN teacher_plans p ON p.id = un.plan_id
+    JOIN users u ON u.id = p.teacher_id
+    JOIN classes c ON c.id = p.class_id
+    JOIN subjects s ON s.id = p.subject_id
+    LEFT JOIN tests t ON t.id = pt.test_id
+    LEFT JOIN schools sc ON sc.id = p.school_id
+    WHERE pt.id = ?
+  `, [plannedTestId]);
+  const test = rows[0];
+  if (!test) return res.status(404).json({ error: 'Planned test not found.' });
+  if (req.user.role === 'teacher' && Number(test.teacherId) !== Number(req.user.sub)) {
+    return res.status(403).json({ error: 'You can only download tests from your own plans.' });
+  }
+  if (req.user.role !== 'teacher' && !isPlatformAdminRole(req.user.role)
+    && !await userHasSchoolAccess(req.user, test.schoolId)) {
+    return res.status(403).json({ error: 'You can only download tests from your school.' });
+  }
+  if (test.deliveryMode !== 'manual') return res.status(409).json({ error: 'Only manual tests have a printable question paper.' });
+  if (!test.testId) return res.status(409).json({ error: 'Link and prepare the test before downloading its paper.' });
+  const [questions] = await pool.query(
+    'SELECT question_order AS questionOrder, question_type AS questionType, prompt, options_json AS options, points, answer_space AS answerSpace FROM test_questions WHERE test_id = ? ORDER BY question_order',
+    [test.testId],
+  );
+  if (!questions.length) return res.status(409).json({ error: 'Add questions before downloading the test paper.' });
+  for (const question of questions) {
+    if (typeof question.options === 'string') {
+      try {
+        question.options = JSON.parse(question.options);
+      } catch {
+        return res.status(500).json({ error: 'The saved test contains invalid question options.' });
+      }
+    }
+  }
+  const [[school]] = await pool.query(
+    'SELECT school_name AS schoolName, logo_url AS schoolLogo, address, phone, email FROM schools WHERE id = ?',
+    [test.schoolId],
+  );
+  const reportSchool = school || { schoolName: test.schoolName, schoolLogo: test.schoolLogo, address: test.schoolAddress, phone: test.schoolPhone, email: test.schoolEmail };
+  const logoFilename = String(reportSchool.schoolLogo || '').split('/').pop();
+  let logoBuffer = null;
+  if (logoFilename && /^[a-f0-9-]+\.(?:png|jpg|webp)$/i.test(logoFilename)) {
+    const logoPath = path.join(schoolUploadDirectory, logoFilename);
+    if (fs.existsSync(logoPath)) logoBuffer = await sharp(logoPath, { limitInputPixels: 20_000_000 }).png().toBuffer();
+  }
+  const publicUrl = (process.env.PUBLIC_APP_URL || allowedOrigin || 'https://foreverkingacademy.com').replace(/\/+$/, '');
+  const qrBuffer = await QRCode.toBuffer(publicUrl, { width: 110, margin: 1, errorCorrectionLevel: 'M' });
+  const safeTitle = String(test.title).replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '').slice(0, 70) || `test-${plannedTestId}`;
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="manual-test-${safeTitle}.pdf"`);
+  const document = new PDFDocument({ size: 'A4', margin: 32, bufferPages: true, info: { Title: `${test.title} Question Paper`, Author: test.teacherName } });
+  document.pipe(res);
+  const pageWidth = document.page.width;
+  const pageHeight = document.page.height;
+  const margin = 32;
+  const contentWidth = pageWidth - margin * 2;
+  const colors = { navy: '#102d63', blue: '#1769e8', green: '#16a36a', pale: '#e9f2ff', ink: '#17233f', muted: '#64748b', line: '#dbe4e8', white: '#ffffff' };
+  const gutter = 18;
+  const columnWidth = (contentWidth - gutter) / 2;
+  const contentBottom = pageHeight - 76;
+  let column = 0;
+  let y = 0;
+  const totalMarks = questions.reduce((total, question) => total + Number(question.points || 0), 0);
+  const examDateValue = test.startsAt || test.endsAt;
+  const examDate = examDateValue && !Number.isNaN(new Date(examDateValue).getTime())
+    ? new Date(examDateValue).toLocaleDateString('en-GB')
+    : '________________';
+  const examDuration = Number(test.durationMinutes) > 0 ? `${test.durationMinutes} minutes` : 'Not set';
+  const drawPageHeader = () => {
+    document.save().rect(0, 0, pageWidth, 96).fill(colors.white).restore();
+    if (logoBuffer) document.image(logoBuffer, margin + 2, 9, { fit: [48, 48] });
+    const schoolTextX = logoBuffer ? margin + 58 : margin;
+    document.font('Helvetica-Bold').fontSize(13).fillColor(colors.navy)
+      .text(reportSchool.schoolName || 'School', schoolTextX, 12, { width: contentWidth - (schoolTextX - margin), lineBreak: false, ellipsis: true });
+    const contact = [reportSchool.address, reportSchool.phone, reportSchool.email].filter(Boolean).join('  |  ');
+    if (contact) document.font('Helvetica').fontSize(7).fillColor(colors.muted)
+      .text(contact, schoolTextX, 31, { width: contentWidth - (schoolTextX - margin), lineBreak: false, ellipsis: true });
+    document.save().roundedRect(margin, 62, contentWidth, 26, 4).fill(colors.navy).restore();
+    document.font('Helvetica-Bold').fontSize(11).fillColor(colors.white)
+      .text(String(test.title).toUpperCase(), margin + 8, 69, { width: contentWidth - 16, align: 'center', lineBreak: false, ellipsis: true });
+    document.save().moveTo(margin, 94).lineTo(pageWidth - margin, 94).lineWidth(1.5).strokeColor(colors.green).stroke().restore();
+  };
+  const drawPageFooter = (page) => {
+    document.save().moveTo(margin, pageHeight - 30).lineTo(pageWidth - margin, pageHeight - 30).lineWidth(0.6).strokeColor(colors.line).stroke().restore();
+    document.font('Helvetica-Bold').fontSize(7).fillColor(colors.navy)
+      .text(`${reportSchool.schoolName || 'School'}  ·  FKAMS`, margin, pageHeight - 21, { width: contentWidth, align: 'left', lineBreak: false });
+    document.font('Helvetica-Bold').fontSize(7).fillColor(colors.navy)
+      .text(`Page ${page}`, margin, pageHeight - 21, { width: contentWidth, align: 'right', lineBreak: false });
+  };
+  const newPage = () => {
+    document.addPage();
+    drawPageHeader();
+    column = 0;
+    y = 108;
+  };
+  const columnX = () => margin + column * (columnWidth + gutter);
+  const advanceColumn = (requiredHeight) => {
+    if (y + requiredHeight <= contentBottom) return;
+    if (column === 0) {
+      column = 1;
+      y = 108;
+      if (y + requiredHeight <= contentBottom) return;
+    }
+    newPage();
+  };
+  const textHeight = (text, width, size, options = {}) => document.heightOfString(String(text || ''), {
+    width, font: options.font || 'Helvetica', fontSize: size, lineGap: options.lineGap || 1,
+  });
+  const shuffled = (items) => {
+    const result = [...items];
+    for (let index = result.length - 1; index > 0; index -= 1) {
+      const swapIndex = Math.floor(Math.random() * (index + 1));
+      [result[index], result[swapIndex]] = [result[swapIndex], result[index]];
+    }
+    return result;
+  };
+  const toList = (value) => Array.isArray(value) ? value : value === null || value === undefined ? [] : [value];
+  const optionText = (option, index) => `${String.fromCharCode(65 + index)}. ${String(option)}`;
+  const sectionInfo = {
+    choice: { title: 'CHOOSE THE CORRECT ANSWER', instruction: 'Choose the correct answer and write the letter.', label: 'CHOICE' },
+    fill: { title: 'FILL IN THE BLANKS', instruction: 'Fill in each blank with the correct answer.', label: 'FILL IN' },
+    rearrange: { title: 'REARRANGE THE WORDS', instruction: 'Rearrange the words to make a correct sentence.', label: 'REARRANGE' },
+    match: { title: 'MATCHING', instruction: 'Match each item in Column A with the correct item in Column B.', label: 'MATCHING' },
+    drag: { title: 'DRAG AND DROP', instruction: 'Choose or place the correct item for each question.', },
+    open: { title: 'OPEN QUESTIONS', instruction: 'Write your answers in the spaces provided.' },
+  };
+  drawPageHeader();
+  const metaY = 103;
+  const metaGap = 8;
+  const metaWidth = (contentWidth - metaGap) / 2;
+  const drawMetaCell = (label, value, x, top, width) => {
+    document.save().roundedRect(x, top, width, 23, 3).fill('#f8fafc').strokeColor(colors.line).lineWidth(0.5).stroke().restore();
+    document.font('Helvetica-Bold').fontSize(7).fillColor(colors.muted).text(label.toUpperCase(), x + 6, top + 4, { width: width - 12, lineBreak: false });
+    document.font('Helvetica-Bold').fontSize(8).fillColor(colors.ink).text(String(value || '—'), x + 6, top + 12, { width: width - 12, lineBreak: false, ellipsis: true });
+  };
+  drawMetaCell('Subject', test.subjectName, margin, metaY, metaWidth);
+  drawMetaCell('Teacher', test.teacherName, margin + metaWidth + metaGap, metaY, metaWidth);
+  drawMetaCell('Class', test.className, margin, metaY + 28, metaWidth);
+  drawMetaCell('Academic year', test.academicYear, margin + metaWidth + metaGap, metaY + 28, metaWidth);
+  drawMetaCell('Student name', '________________________________________', margin, metaY + 56, metaWidth);
+  drawMetaCell('Date', examDate, margin + metaWidth + metaGap, metaY + 56, metaWidth);
+  document.font('Helvetica').fontSize(7).fillColor(colors.muted)
+    .text(`Exam date: ${examDate}     Duration: ${examDuration}     Total marks: ${totalMarks}`, margin + 2, metaY + 87, { width: contentWidth - 4, lineBreak: false, ellipsis: true });
+  y = 202;
+
+  const questionGroups = new Map();
+  for (const question of questions) {
+    const type = sectionInfo[question.questionType] ? question.questionType : 'open';
+    if (!questionGroups.has(type)) questionGroups.set(type, []);
+    questionGroups.get(type).push(question);
+  }
+  let questionNumber = 0;
+  for (const [type, groupQuestions] of questionGroups) {
+    const section = sectionInfo[type];
+    const sectionHeight = 25;
+    advanceColumn(sectionHeight + 24);
+    const x = columnX();
+    document.save().roundedRect(x, y, columnWidth, sectionHeight, 3).fill(colors.pale).strokeColor('#bfdbfe').lineWidth(0.5).stroke().restore();
+    document.font('Helvetica-Bold').fontSize(8).fillColor(colors.navy)
+      .text(`SECTION: ${section.title}`, x + 7, y + 6, { width: columnWidth - 68, lineBreak: false, ellipsis: true });
+    const sectionMarks = groupQuestions.reduce((total, question) => total + Number(question.points || 0), 0);
+    document.font('Helvetica-Bold').fontSize(7).fillColor(colors.navy)
+      .text(`(${sectionMarks} MARKS)`, x + columnWidth - 63, y + 7, { width: 56, align: 'right', lineBreak: false });
+    y += sectionHeight + 6;
+    const instructionHeight = textHeight(section.instruction, columnWidth, 7);
+    document.font('Helvetica-Bold').fontSize(7).fillColor(colors.ink)
+      .text(section.instruction, x, y, { width: columnWidth, lineGap: 1 });
+    y += instructionHeight + 5;
+
+    for (const question of groupQuestions) {
+      questionNumber += 1;
+      const options = Array.isArray(question.options) ? question.options : [];
+      const optionLines = ['choice', 'drag'].includes(type)
+        ? options.map(optionText)
+        : type === 'rearrange'
+          ? [options.length ? `Arrange: ${shuffled(options).map((item) => String(item)).join(' / ')}` : '']
+          : [];
+      const objectOptions = question.options && !Array.isArray(question.options) && typeof question.options === 'object'
+        ? question.options
+        : null;
+      const leftItems = toList(objectOptions?.leftItems || objectOptions?.left || objectOptions?.items);
+      const rightItems = toList(objectOptions?.rightItems || objectOptions?.right || objectOptions?.groups);
+      const matchingChoices = shuffled(rightItems);
+      const promptWidth = columnWidth - 38;
+      const promptHeight = textHeight(question.prompt, promptWidth, 8, { font: 'Helvetica-Bold', lineGap: 2 });
+      const optionsHeight = optionLines.reduce((height, line) => height + textHeight(line, columnWidth - 12, 7) + 2, 0);
+      const matchingRows = type === 'match' ? Math.max(leftItems.length, rightItems.length) : 0;
+      const matchingHeight = matchingRows ? matchingRows * 15 + 20 : 0;
+      const answerLines = type === 'open'
+        ? Math.max(3, Math.min(10, Number(question.answerSpace) || Math.ceil(Number(question.points || 1) / 2)))
+        : type === 'match' || type === 'drag' ? Math.max(2, matchingRows) : type === 'rearrange' ? 2 : 1;
+      const lineHeight = type === 'open' ? 14 : 13;
+      const answerHeight = answerLines * lineHeight + 4;
+      const height = 14 + promptHeight + optionsHeight + matchingHeight + answerHeight + 12;
+      advanceColumn(height);
+      const qx = columnX();
+      document.font('Helvetica-Bold').fontSize(8).fillColor(colors.ink)
+        .text(`${questionNumber}. ${question.prompt}`, qx, y, { width: promptWidth, lineGap: 2 });
+      document.font('Helvetica-Bold').fontSize(7).fillColor(colors.ink)
+        .text(`(${Number(question.points || 0)} marks)`, qx + columnWidth - 36, y, { width: 36, align: 'right', lineBreak: false });
+      let questionY = y + promptHeight + 4;
+      for (const line of optionLines) {
+        document.font('Helvetica').fontSize(7).fillColor(colors.ink)
+          .text(line, qx + 5, questionY, { width: columnWidth - 12, lineGap: 1 });
+        questionY += textHeight(line, columnWidth - 12, 7) + 2;
+      }
+      if (type === 'match' && matchingRows) {
+        const tableX = qx + 2;
+        const tableWidth = columnWidth - 4;
+        const halfWidth = tableWidth / 2;
+        document.save().rect(tableX, questionY, tableWidth, 14).fill('#dbeafe').restore();
+        document.font('Helvetica-Bold').fontSize(6).fillColor(colors.navy)
+          .text('Column A', tableX + 4, questionY + 4, { width: halfWidth - 8, align: 'center', lineBreak: false });
+        document.font('Helvetica-Bold').fontSize(6).fillColor(colors.navy)
+          .text('Column B', tableX + halfWidth + 4, questionY + 4, { width: halfWidth - 8, align: 'center', lineBreak: false });
+        questionY += 14;
+        for (let row = 0; row < matchingRows; row += 1) {
+          document.save().rect(tableX, questionY, tableWidth, 15).fill(row % 2 ? colors.white : '#f8fafc').strokeColor(colors.line).lineWidth(0.35).stroke().restore();
+          document.save().moveTo(tableX + halfWidth, questionY).lineTo(tableX + halfWidth, questionY + 15).lineWidth(0.35).strokeColor(colors.line).stroke().restore();
+          document.font('Helvetica').fontSize(6.5).fillColor(colors.ink)
+            .text(`${row + 1}. ${leftItems[row] || ''}`, tableX + 4, questionY + 4, { width: halfWidth - 8, lineBreak: false, ellipsis: true });
+          document.font('Helvetica').fontSize(6.5).fillColor(colors.ink)
+            .text(`${String.fromCharCode(65 + row)}. ${matchingChoices[row] || ''}`, tableX + halfWidth + 4, questionY + 4, { width: halfWidth - 8, lineBreak: false, ellipsis: true });
+          questionY += 15;
+        }
+        questionY += 4;
+      } else if (type === 'drag' && objectOptions) {
+        const groups = toList(objectOptions.groups || Object.keys(objectOptions));
+        const items = toList(objectOptions.items);
+        const dragText = `Groups: ${groups.join(', ')}\\nItems: ${items.join(', ')}`;
+        document.font('Helvetica').fontSize(7).fillColor(colors.ink)
+          .text(dragText, qx + 4, questionY, { width: columnWidth - 8, lineGap: 1 });
+        questionY += textHeight(dragText, columnWidth - 8, 7) + 3;
+      }
+      for (let line = 0; line < answerLines; line += 1) {
+        const lineY = questionY + 8 + line * lineHeight;
+        document.save().moveTo(qx + 4, lineY).lineTo(qx + columnWidth - 4, lineY).lineWidth(0.35).strokeColor('#a9bad0').stroke().restore();
+      }
+      y += height;
+      if (y + 12 <= contentBottom) y += 9;
+    }
+  }
+
+  const range = document.bufferedPageRange();
+  for (let index = range.start; index < range.start + range.count; index += 1) {
+    document.switchToPage(index);
+    drawPageFooter(index + 1);
+    const qrSize = 34;
+    document.image(qrBuffer, pageWidth - margin - qrSize, pageHeight - 69, { width: qrSize, height: qrSize });
+    document.font('Helvetica').fontSize(5.5).fillColor(colors.muted)
+      .text('Scan for FKAMS', pageWidth - margin - 58, pageHeight - 32, { width: 58, align: 'center' });
+  }
+  document.end();
+});
+
+app.post('/api/teacher/plan-appeals', requireAuth, authorize('teacher'), async (req, res) => {
+  const planId = Number(req.body?.planId);
+  const unitId = req.body?.unitId ? Number(req.body.unitId) : null;
+  const subtopicId = req.body?.subtopicId ? Number(req.body.subtopicId) : null;
+  const title = String(req.body?.title || '').trim();
+  const reason = String(req.body?.reason || '').trim();
+  if (!Number.isInteger(planId) || !title || title.length > 180 || !reason || reason.length > 4000
+    || (unitId !== null && !Number.isInteger(unitId)) || (subtopicId !== null && !Number.isInteger(subtopicId))) {
+    return res.status(400).json({ error: 'A plan, reclamation title, and explanation are required.' });
+  }
+  const [plans] = await pool.query('SELECT teacher_id AS teacherId FROM teacher_plans WHERE id = ?', [planId]);
+  if (!plans[0]) return res.status(404).json({ error: 'Teacher plan not found.' });
+  if (Number(plans[0].teacherId) !== Number(req.user.sub)) return res.status(403).json({ error: 'You can only appeal scores in your own plans.' });
+  if (subtopicId !== null) {
+    const [targets] = await pool.query(`
+      SELECT st.id FROM teacher_plan_subtopics st
+      JOIN teacher_plan_units un ON un.id = st.unit_id
+      WHERE st.id = ? AND un.plan_id = ? ${unitId === null ? '' : 'AND un.id = ?'}
+    `, unitId === null ? [subtopicId, planId] : [subtopicId, planId, unitId]);
+    if (!targets.length) return res.status(400).json({ error: 'The selected subtopic does not belong to this plan.' });
+  } else if (unitId !== null) {
+    const [targets] = await pool.query('SELECT id FROM teacher_plan_units WHERE id = ? AND plan_id = ?', [unitId, planId]);
+    if (!targets.length) return res.status(400).json({ error: 'The selected unit does not belong to this plan.' });
+  }
+  const [result] = await pool.query(`
+    INSERT INTO teacher_plan_appeals
+      (plan_id, unit_id, subtopic_id, teacher_id, title, reason, score_at_submission)
+    VALUES (?, ?, ?, ?, ?, ?, (
+      SELECT score FROM teacher_plan_subtopics WHERE id = ?
+    ))
+  `, [planId, unitId, subtopicId, req.user.sub, title, reason, subtopicId]);
+  res.status(201).json({ id: result.insertId, message: 'Reclamation submitted for review.' });
+});
+
+app.get('/api/teacher/plan-appeals', requireAuth, authorize('teacher', 'dos', 'admin', 'school_director', 'school_admin'), async (req, res) => {
+  const conditions = [];
+  const params = [];
+  if (req.user.role === 'teacher') {
+    conditions.push('a.teacher_id = ?');
+    params.push(req.user.sub);
+  } else if (!isPlatformAdminRole(req.user.role)) {
+    const schoolId = getEffectiveSchoolId(req.user);
+    if (!schoolId) return res.status(403).json({ error: 'This account is not assigned to a school.' });
+    conditions.push('p.school_id = ?');
+    params.push(schoolId);
+  }
+  const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  const [appeals] = await pool.query(`
+    SELECT a.id, a.plan_id AS planId, a.unit_id AS unitId, a.subtopic_id AS subtopicId,
+      a.teacher_id AS teacherId, u.full_name AS teacherName, a.title, a.reason, a.status,
+      a.review_note AS reviewNote, a.created_at AS createdAt, a.reviewed_at AS reviewedAt,
+      a.score_at_submission AS scoreAtSubmission, a.reviewed_by AS reviewedBy,
+      reviewer.full_name AS reviewedByName, p.academic_year AS academicYear,
+      c.name AS className, s.name AS subjectName, un.title AS unitTitle,
+      st.title AS subtopicTitle, st.score AS currentScore, st.score_note AS currentScoreNote,
+      st.scored_at AS currentScoredAt, st.completed_at AS completedAt
+    FROM teacher_plan_appeals a
+    JOIN teacher_plans p ON p.id = a.plan_id
+    JOIN users u ON u.id = a.teacher_id
+    JOIN classes c ON c.id = p.class_id
+    JOIN subjects s ON s.id = p.subject_id
+    LEFT JOIN teacher_plan_subtopics st ON st.id = a.subtopic_id
+    LEFT JOIN teacher_plan_units un ON un.id = COALESCE(a.unit_id, st.unit_id)
+    LEFT JOIN users reviewer ON reviewer.id = a.reviewed_by
+    ${whereClause}
+    ORDER BY CASE WHEN a.status = 'pending' THEN 0 ELSE 1 END, a.created_at DESC
+  `, params);
+  res.json({ appeals });
+});
+
+app.patch('/api/teacher/plan-appeals/:id', requireAuth, authorize('dos', 'admin', 'school_director', 'school_admin'), async (req, res) => {
+  const appealId = Number(req.params.id);
+  const status = req.body?.status;
+  const reviewNote = String(req.body?.reviewNote || '').trim();
+  const scoreProvided = req.body?.score !== undefined && req.body?.score !== null && req.body?.score !== '';
+  const score = scoreProvided ? Number(req.body.score) : null;
+  if (!Number.isInteger(appealId) || !['approved', 'rejected'].includes(status)
+    || (scoreProvided && (!Number.isFinite(score) || score < 0 || score > 10))
+    || (scoreProvided && status !== 'approved')) {
+    return res.status(400).json({ error: 'Choose whether to approve or reject the reclamation.' });
+  }
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [appeals] = await connection.query(`
+      SELECT a.id, a.subtopic_id AS subtopicId, a.status,
+        st.completed_at AS completedAt, un.plan_id AS planId,
+        p.school_id AS schoolId
+      FROM teacher_plan_appeals a
+      JOIN teacher_plans p ON p.id = a.plan_id
+      LEFT JOIN teacher_plan_subtopics st ON st.id = a.subtopic_id
+      LEFT JOIN teacher_plan_units un ON un.id = st.unit_id
+      WHERE a.id = ?
+      FOR UPDATE
+    `, [appealId]);
+    const appeal = appeals[0];
+    if (!appeal || appeal.status !== 'pending') {
+      await connection.rollback();
+      return res.status(404).json({ error: 'Pending reclamation not found.' });
+    }
+    if (!isPlatformAdminRole(req.user.role)
+      && Number(appeal.schoolId) !== Number(getEffectiveSchoolId(req.user))) {
+      await connection.rollback();
+      return res.status(403).json({ error: 'You can only review reclamations from your school.' });
+    }
+    if (scoreProvided && (!appeal.subtopicId || !appeal.completedAt)) {
+      await connection.rollback();
+      return res.status(409).json({ error: 'A revised score can only be saved for a completed subtopic.' });
+    }
+    if (scoreProvided) {
+      const scoredAt = new Date();
+      await connection.query(
+        'INSERT INTO teacher_plan_score_history (school_id, plan_id, subtopic_id, score, score_note, scored_by, scored_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [appeal.schoolId, appeal.planId, appeal.subtopicId, score, reviewNote || null, req.user.sub, scoredAt],
+      );
+      await connection.query(
+        'UPDATE teacher_plan_subtopics SET score = ?, score_note = ?, scored_by = ?, scored_at = ? WHERE id = ?',
+        [score, reviewNote || null, req.user.sub, scoredAt, appeal.subtopicId],
+      );
+    }
+    await connection.query(
+      'UPDATE teacher_plan_appeals SET status = ?, review_note = ?, reviewed_by = ?, reviewed_at = NOW() WHERE id = ? AND status = ?',
+      [status, reviewNote || null, req.user.sub, appealId, 'pending'],
+    );
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+  res.json({ message: `Reclamation ${status}.` });
+});
+
+app.get('/api/teacher/plan-appeals/:id/report.pdf', requireAuth, authorize('teacher', 'dos', 'admin', 'school_director', 'school_admin'), async (req, res) => {
+  const appealId = Number(req.params.id);
+  if (!Number.isInteger(appealId)) return res.status(400).json({ error: 'A valid reclamation id is required.' });
+  const [rows] = await pool.query(`
+    SELECT a.id, a.title, a.reason, a.status, a.review_note AS reviewNote,
+      a.created_at AS createdAt, a.reviewed_at AS reviewedAt,
+      a.score_at_submission AS scoreAtSubmission,
+      a.teacher_id AS teacherId, p.id AS planId, p.school_id AS schoolId, p.academic_year AS academicYear,
+      c.name AS className, s.name AS subjectName,
+      teacher.full_name AS teacherName, reviewer.full_name AS reviewedByName,
+      un.title AS unitTitle, st.title AS subtopicTitle, st.score AS currentScore,
+      st.score_note AS currentScoreNote
+    FROM teacher_plan_appeals a
+    JOIN teacher_plans p ON p.id = a.plan_id
+    JOIN classes c ON c.id = p.class_id
+    JOIN subjects s ON s.id = p.subject_id
+    JOIN users teacher ON teacher.id = a.teacher_id
+    LEFT JOIN users reviewer ON reviewer.id = a.reviewed_by
+    LEFT JOIN teacher_plan_subtopics st ON st.id = a.subtopic_id
+    LEFT JOIN teacher_plan_units un ON un.id = COALESCE(a.unit_id, st.unit_id)
+    WHERE a.id = ?
+  `, [appealId]);
+  const appeal = rows[0];
+  if (!appeal) return res.status(404).json({ error: 'Reclamation not found.' });
+  if (req.user.role === 'teacher' && Number(appeal.teacherId) !== Number(req.user.sub)) {
+    return res.status(403).json({ error: 'You can only download reports for your own reclamations.' });
+  }
+  if (req.user.role !== 'teacher' && !isPlatformAdminRole(req.user.role)
+    && Number(appeal.schoolId) !== Number(getEffectiveSchoolId(req.user))) {
+    return res.status(403).json({ error: 'You can only download reclamation reports from your school.' });
+  }
+  const [history] = await pool.query(`
+    SELECT h.score, h.score_note AS scoreNote, h.scored_at AS scoredAt,
+      reviewer.full_name AS scoredByName
+    FROM teacher_plan_score_history h
+    LEFT JOIN users reviewer ON reviewer.id = h.scored_by
+    WHERE h.plan_id = ? AND h.subtopic_id = ?
+    ORDER BY h.scored_at DESC, h.id DESC LIMIT 20
+  `, [appeal.planId, appeal.subtopicId || 0]);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="reclamation-${appealId}-report.pdf"`);
+  const document = new PDFDocument({ size: 'A4', margin: 42, info: { Title: `Reclamation ${appeal.title}`, Author: req.user.fullName || 'DOS' } });
+  document.pipe(res);
+  document.fontSize(19).fillColor('#176f7a').text('Teacher Plan · Reclamation Report');
+  document.moveDown(0.6);
+  document.fontSize(10).fillColor('#334155')
+    .text(`Reclamation: ${appeal.title}`)
+    .text(`Teacher: ${appeal.teacherName}`)
+    .text(`Subject: ${appeal.subjectName} · Class: ${appeal.className}`)
+    .text(`Academic year: ${appeal.academicYear}`)
+    .text(`Unit: ${appeal.unitTitle || 'Whole plan'}`)
+    .text(`Subtopic: ${appeal.subtopicTitle || 'Whole unit / plan'}`)
+    .text(`Status: ${appeal.status}`)
+    .text(`Submitted: ${new Date(appeal.createdAt).toLocaleString()}`)
+    .text(`Reviewed: ${appeal.reviewedAt ? new Date(appeal.reviewedAt).toLocaleString() : 'Not reviewed'}`)
+    .text(`Reviewed by: ${appeal.reviewedByName || 'Not reviewed'}`);
+  if (appeal.scoreAtSubmission !== null && appeal.scoreAtSubmission !== undefined) {
+    document.moveDown(0.5).text(`Previous score: ${Number(appeal.scoreAtSubmission).toFixed(1)} / 10`);
+    document.text(`Current score: ${appeal.currentScore === null ? 'Not scored' : `${Number(appeal.currentScore).toFixed(1)} / 10`}`);
+  }
+  document.moveDown().fontSize(13).fillColor('#176f7a').text('Teacher explanation');
+  document.moveDown(0.4).fontSize(10).fillColor('#334155').text(appeal.reason, { width: 510 });
+  if (appeal.reviewNote) {
+    document.moveDown().fontSize(13).fillColor('#176f7a').text('DOS review note');
+    document.moveDown(0.4).fontSize(10).fillColor('#334155').text(appeal.reviewNote, { width: 510 });
+  }
+  if (history.length) {
+    document.moveDown().fontSize(13).fillColor('#176f7a').text('Score history');
+    document.moveDown(0.4).fontSize(9).fillColor('#334155');
+    for (const item of history) {
+      if (document.y > 750) document.addPage();
+      document.text(`${Number(item.score).toFixed(1)} / 10 · ${new Date(item.scoredAt).toLocaleString()} · ${item.scoredByName || 'DOS'}${item.scoreNote ? ` · ${item.scoreNote}` : ''}`, { width: 510 });
+      document.moveDown(0.25);
+    }
+  }
+  document.end();
 });
 
 app.delete('/api/teacher-assignments', requireAuth, authorize('admin', 'dos'), async (req, res) => {
@@ -1849,15 +5102,16 @@ app.post('/api/teacher/tests/draft', requireAuth, authorize('teacher', 'admin', 
   res.status(201).json({ id: result.insertId, title, description: req.body.description?.trim() || null, classId, subjectId, durationMinutes: duration, isPublished: false, isDraft: true });
 });
 
-app.get('/api/teacher/tests/:id/draft', requireAuth, authorize('teacher', 'admin', 'dos'), async (req, res) => {
-  const [tests] = await pool.query('SELECT t.id, t.title, t.description, t.class_id AS classId, c.name AS className, t.subject_id AS subjectId, s.name AS subjectName, t.duration_minutes AS durationMinutes, t.starts_at AS startsAt, t.ends_at AS endsAt, t.is_published AS isPublished FROM tests t JOIN classes c ON c.id = t.class_id JOIN subjects s ON s.id = t.subject_id WHERE t.id = ?', [req.params.id]);
+app.get('/api/teacher/tests/:id/draft', requireAuth, authorize('teacher', 'admin', 'dos', 'school_director', 'school_admin'), async (req, res) => {
+  const [tests] = await pool.query('SELECT t.id, t.title, t.description, t.school_id AS schoolId, t.class_id AS classId, c.name AS className, t.subject_id AS subjectId, s.name AS subjectName, t.duration_minutes AS durationMinutes, t.starts_at AS startsAt, t.ends_at AS endsAt, t.is_published AS isPublished FROM tests t JOIN classes c ON c.id = t.class_id JOIN subjects s ON s.id = t.subject_id WHERE t.id = ?', [req.params.id]);
   const test = tests[0];
   if (!test) return res.status(404).json({ error: 'Test not found.' });
+  if (!isPlatformAdminRole(req.user.role) && !await userHasSchoolAccess(req.user, test.schoolId)) return res.status(403).json({ error: 'You can only view tests from your school.' });
   if (req.user.role === 'teacher' && Number(test.teacherId || 0) !== Number(req.user.sub)) {
     const [owned] = await pool.query('SELECT 1 FROM tests WHERE id = ? AND teacher_id = ?', [req.params.id, req.user.sub]);
     if (!owned.length) return res.status(403).json({ error: 'You can only edit your own tests.' });
   }
-  const [questions] = await pool.query('SELECT id, question_order AS questionOrder, question_type AS questionType, prompt, options_json AS options, answer_json AS answer, points FROM test_questions WHERE test_id = ? ORDER BY question_order', [req.params.id]);
+  const [questions] = await pool.query('SELECT id, question_order AS questionOrder, question_type AS questionType, prompt, options_json AS options, answer_json AS answer, explanation, points, answer_space AS answerSpace, image_url AS imageUrl FROM test_questions WHERE test_id = ? ORDER BY question_order', [req.params.id]);
   res.json({ test, questions: questions.map((question) => ({ ...question, options: typeof question.options === 'string' ? JSON.parse(question.options) : question.options, answer: typeof question.answer === 'string' ? JSON.parse(question.answer) : question.answer })) });
 });
 
@@ -1882,21 +5136,38 @@ app.put('/api/teacher/tests/:id', requireAuth, authorize('teacher', 'admin', 'do
 app.post('/api/teacher/tests/:id/questions', requireAuth, authorize('teacher', 'admin', 'dos'), async (req, res) => {
   const type = ['choice', 'fill', 'match', 'drag', 'rearrange', 'open'].includes(req.body?.questionType) ? req.body.questionType : null;
   const prompt = String(req.body?.prompt || '').trim(); const points = Number(req.body?.points || 1);
+  const answerSpace = Number(req.body?.answerSpace ?? (type === 'open' ? 5 : 1));
   if (!type || !prompt || !Number.isFinite(points) || points <= 0 || req.body.answer === undefined || req.body.answer === null) return res.status(400).json({ error: 'Question type, prompt, answer and positive points are required.' });
+  if (type === 'open' && (!Number.isFinite(answerSpace) || answerSpace < 3 || answerSpace > 12)) return res.status(400).json({ error: 'Open questions must have 3 to 12 answer lines.' });
   const [tests] = await pool.query('SELECT teacher_id AS teacherId FROM tests WHERE id = ?', [req.params.id]); if (!tests[0]) return res.status(404).json({ error: 'Test not found.' });
   if (req.user.role === 'teacher' && Number(tests[0].teacherId) !== Number(req.user.sub)) return res.status(403).json({ error: 'You can only edit your own tests.' });
   const [[order]] = await pool.query('SELECT COALESCE(MAX(question_order), 0) + 1 AS nextOrder FROM test_questions WHERE test_id = ?', [req.params.id]);
-  const [result] = await pool.query('INSERT INTO test_questions (test_id, question_order, question_type, prompt, options_json, answer_json, points) VALUES (?, ?, ?, ?, ?, ?, ?)', [req.params.id, order.nextOrder, type, prompt, JSON.stringify(req.body.options || []), JSON.stringify(req.body.answer), points]);
-  res.status(201).json({ id: result.insertId, questionOrder: order.nextOrder, questionType: type, prompt, options: req.body.options || [], answer: req.body.answer, points });
+  const explanation = String(req.body?.explanation || '').trim();
+  const [result] = await pool.query('INSERT INTO test_questions (test_id, question_order, question_type, prompt, options_json, answer_json, explanation, points, answer_space) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [req.params.id, order.nextOrder, type, prompt, JSON.stringify(req.body.options || []), JSON.stringify(req.body.answer), explanation || null, points, answerSpace]);
+  res.status(201).json({ id: result.insertId, questionOrder: order.nextOrder, questionType: type, prompt, options: req.body.options || [], answer: req.body.answer, explanation, points, answerSpace });
+});
+
+app.put('/api/teacher/tests/:id/questions/:questionId/image', requireAuth, authorize('teacher', 'admin', 'dos'), async (req, res) => {
+  const imageUrl = String(req.body?.imageUrl || '');
+  if (!/^\/api\/books\/[a-f0-9]{32}\/pages\/\d+\/images\/\d+$/.test(imageUrl)) return res.status(400).json({ error: 'Question image must reference a verified local textbook illustration.' });
+  const [tests] = await pool.query('SELECT teacher_id AS teacherId FROM tests WHERE id = ?', [req.params.id]);
+  if (!tests[0]) return res.status(404).json({ error: 'Test not found.' });
+  if (req.user.role === 'teacher' && Number(tests[0].teacherId) !== Number(req.user.sub)) return res.status(403).json({ error: 'You can only edit your own tests.' });
+  const [result] = await pool.query('UPDATE test_questions SET image_url = ? WHERE id = ? AND test_id = ?', [imageUrl, req.params.questionId, req.params.id]);
+  if (!result.affectedRows) return res.status(404).json({ error: 'Question not found.' });
+  res.json({ id: Number(req.params.questionId), imageUrl });
 });
 
 app.put('/api/teacher/tests/:id/questions/:questionId', requireAuth, authorize('teacher', 'admin', 'dos'), async (req, res) => {
   const [tests] = await pool.query('SELECT teacher_id AS teacherId FROM tests WHERE id = ?', [req.params.id]); if (!tests[0]) return res.status(404).json({ error: 'Test not found.' });
   if (req.user.role === 'teacher' && Number(tests[0].teacherId) !== Number(req.user.sub)) return res.status(403).json({ error: 'You can only edit your own tests.' });
   const type = ['choice', 'fill', 'match', 'drag', 'rearrange', 'open'].includes(req.body?.questionType) ? req.body.questionType : null; const prompt = String(req.body?.prompt || '').trim(); const points = Number(req.body?.points || 1);
+  const answerSpace = Number(req.body?.answerSpace ?? (type === 'open' ? 5 : 1));
   if (!type || !prompt || !Number.isFinite(points) || points <= 0 || req.body.answer === undefined || req.body.answer === null) return res.status(400).json({ error: 'Question type, prompt, answer and positive points are required.' });
-  const [result] = await pool.query('UPDATE test_questions SET question_type = ?, prompt = ?, options_json = ?, answer_json = ?, points = ? WHERE id = ? AND test_id = ?', [type, prompt, JSON.stringify(req.body.options || []), JSON.stringify(req.body.answer), points, req.params.questionId, req.params.id]);
-  if (!result.affectedRows) return res.status(404).json({ error: 'Question not found.' }); res.json({ id: Number(req.params.questionId), questionType: type, prompt, options: req.body.options || [], answer: req.body.answer, points });
+  if (type === 'open' && (!Number.isFinite(answerSpace) || answerSpace < 3 || answerSpace > 12)) return res.status(400).json({ error: 'Open questions must have 3 to 12 answer lines.' });
+  const explanation = String(req.body?.explanation || '').trim();
+  const [result] = await pool.query('UPDATE test_questions SET question_type = ?, prompt = ?, options_json = ?, answer_json = ?, explanation = ?, points = ?, answer_space = ? WHERE id = ? AND test_id = ?', [type, prompt, JSON.stringify(req.body.options || []), JSON.stringify(req.body.answer), explanation || null, points, answerSpace, req.params.questionId, req.params.id]);
+  if (!result.affectedRows) return res.status(404).json({ error: 'Question not found.' }); res.json({ id: Number(req.params.questionId), questionType: type, prompt, options: req.body.options || [], answer: req.body.answer, explanation, points, answerSpace });
 });
 
 app.delete('/api/teacher/tests/:id/questions/:questionId', requireAuth, authorize('teacher', 'admin', 'dos'), async (req, res) => {
@@ -1912,12 +5183,13 @@ app.post('/api/teacher/tests/:id/publish', requireAuth, authorize('teacher', 'ad
   await pool.query('UPDATE tests SET is_published = TRUE, is_draft = FALSE WHERE id = ?', [req.params.id]); res.json({ message: 'Test published.' });
 });
 
-app.get('/api/teacher/tests/:id/results', requireAuth, authorize('teacher', 'admin', 'dos'), async (req, res) => {
-  const [tests] = await pool.query('SELECT id, title, subject_id AS subjectId, teacher_id AS teacherId FROM tests WHERE id = ?', [req.params.id]); const test = tests[0];
+app.get('/api/teacher/tests/:id/results', requireAuth, authorize('teacher', 'admin', 'dos', 'school_director', 'school_admin'), async (req, res) => {
+  const [tests] = await pool.query('SELECT id, title, school_id AS schoolId, subject_id AS subjectId, teacher_id AS teacherId FROM tests WHERE id = ?', [req.params.id]); const test = tests[0];
   if (!test) return res.status(404).json({ error: 'Test not found.' });
+  if (!isPlatformAdminRole(req.user.role) && !await userHasSchoolAccess(req.user, test.schoolId)) return res.status(403).json({ error: 'You can only view tests from your school.' });
   if (req.user.role === 'teacher' && Number(test.teacherId) !== Number(req.user.sub)) return res.status(403).json({ error: 'You can only view your own test results.' });
   const [[maxRow]] = await pool.query('SELECT COALESCE(SUM(points), 0) AS maxScore FROM test_questions WHERE test_id = ?', [req.params.id]);
-  const [questions] = await pool.query('SELECT id, question_order AS questionOrder, question_type AS questionType, prompt, options_json AS options, answer_json AS answer, points FROM test_questions WHERE test_id = ? ORDER BY question_order', [req.params.id]);
+  const [questions] = await pool.query('SELECT id, question_order AS questionOrder, question_type AS questionType, prompt, options_json AS options, answer_json AS answer, points, answer_space AS answerSpace FROM test_questions WHERE test_id = ? ORDER BY question_order', [req.params.id]);
   const [results] = await pool.query(`SELECT a.id AS attemptId, a.student_id AS studentId, st.full_name AS studentName, st.admission_number AS admissionNumber,
     a.score, a.status, a.submitted_at AS submittedAt, a.started_at AS startedAt, a.answers_json AS answersJson,
     g.id AS reportEntryId
@@ -1944,7 +5216,8 @@ app.get('/api/teacher/tests/:id/results', requireAuth, authorize('teacher', 'adm
 });
 
 app.get('/api/teacher/tests/:id/progress', requireAuth, authorize('teacher', 'admin', 'dos'), async (req, res) => {
-  const [tests] = await pool.query('SELECT teacher_id AS teacherId FROM tests WHERE id = ?', [req.params.id]); if (!tests[0]) return res.status(404).json({ error: 'Test not found.' });
+  const [tests] = await pool.query('SELECT teacher_id AS teacherId, school_id AS schoolId FROM tests WHERE id = ?', [req.params.id]); if (!tests[0]) return res.status(404).json({ error: 'Test not found.' });
+  if (!isPlatformAdminRole(req.user.role) && !await userHasSchoolAccess(req.user, tests[0].schoolId)) return res.status(403).json({ error: 'You can only view tests from your school.' });
   if (req.user.role === 'teacher' && Number(tests[0].teacherId) !== Number(req.user.sub)) return res.status(403).json({ error: 'You can only view your own test progress.' });
   const [progress] = await pool.query('SELECT a.id AS attemptId, a.student_id AS studentId, st.full_name AS studentName, st.admission_number AS admissionNumber, a.started_at AS startedAt, a.submitted_at AS submittedAt, a.score, a.status FROM test_attempts a JOIN students st ON st.id = a.student_id WHERE a.test_id = ? ORDER BY a.started_at DESC', [req.params.id]);
   const stats = { total: progress.length, completed: progress.filter((item) => item.status === 'submitted').length, inProgress: progress.filter((item) => item.status === 'in_progress').length, expired: progress.filter((item) => item.status === 'expired').length };
@@ -1974,6 +5247,106 @@ app.get('/api/tests', requireAuth, async (req, res) => {
   res.json({ tests: rows });
 });
 
+app.get('/api/teacher/test-review', requireAuth, authorize('teacher', 'dos', 'admin', 'school_director', 'school_admin'), async (req, res) => {
+  const conditions = [];
+  const params = [];
+  if (req.user.role === 'teacher') {
+    conditions.push('t.teacher_id = ?');
+    params.push(req.user.sub);
+  } else if (!isPlatformAdminRole(req.user.role)) {
+    const schoolId = getEffectiveSchoolId(req.user);
+    if (!schoolId) return res.status(403).json({ error: 'This account is not assigned to a school.' });
+    conditions.push('t.school_id = ?');
+    params.push(schoolId);
+  }
+  const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  const [tests] = await pool.query(`
+    SELECT t.id, t.title, t.class_id AS classId, c.name AS className,
+      t.subject_id AS subjectId, s.name AS subjectName,
+      t.teacher_id AS teacherId, u.full_name AS teacherName,
+      t.duration_minutes AS durationMinutes, t.starts_at AS startsAt,
+      t.ends_at AS endsAt, t.created_at AS createdAt, t.is_published AS isPublished,
+      (SELECT un.title FROM teacher_plan_tests pt
+        JOIN teacher_plan_units un ON un.id = pt.unit_id
+        WHERE pt.test_id = t.id ORDER BY pt.id LIMIT 1) AS unitTitle,
+      (SELECT COUNT(*) FROM test_questions q WHERE q.test_id = t.id) AS questionCount,
+      (SELECT COALESCE(SUM(q.points), 0) FROM test_questions q WHERE q.test_id = t.id) AS totalMarks,
+      (SELECT COUNT(*) FROM test_attempts a WHERE a.test_id = t.id) AS attemptCount,
+      (SELECT COUNT(*) FROM test_attempts a WHERE a.test_id = t.id AND a.status = 'submitted') AS submittedCount,
+      (SELECT p.pass_percentage FROM teacher_plans p
+        JOIN classes pc ON pc.id = p.class_id AND pc.academic_year = p.academic_year
+        WHERE p.teacher_id = t.teacher_id AND p.class_id = t.class_id
+          AND p.subject_id = t.subject_id ORDER BY p.created_at DESC LIMIT 1) AS passPercentage
+    FROM tests t
+    JOIN classes c ON c.id = t.class_id
+    JOIN subjects s ON s.id = t.subject_id
+    JOIN users u ON u.id = t.teacher_id
+    ${whereClause}
+    ORDER BY COALESCE(t.starts_at, t.created_at) DESC, t.id DESC
+  `, params);
+  res.json({ tests });
+});
+
+app.get('/api/teacher/tests/:id/report.pdf', requireAuth, authorize('teacher', 'dos', 'admin', 'school_director', 'school_admin'), async (req, res) => {
+  const testId = Number(req.params.id);
+  if (!Number.isInteger(testId)) return res.status(400).json({ error: 'A valid test id is required.' });
+  const [tests] = await pool.query(`
+    SELECT t.id, t.title, t.school_id AS schoolId, t.teacher_id AS teacherId, u.full_name AS teacherName,
+      c.name AS className, s.name AS subjectName
+    FROM tests t
+    JOIN users u ON u.id = t.teacher_id
+    JOIN classes c ON c.id = t.class_id
+    JOIN subjects s ON s.id = t.subject_id
+    WHERE t.id = ?
+  `, [testId]);
+  const test = tests[0];
+  if (!test) return res.status(404).json({ error: 'Test not found.' });
+  if (!isPlatformAdminRole(req.user.role) && !await userHasSchoolAccess(req.user, test.schoolId)) return res.status(403).json({ error: 'You can only download reports for tests from your school.' });
+  if (req.user.role === 'teacher' && Number(test.teacherId) !== Number(req.user.sub)) {
+    return res.status(403).json({ error: 'You can only download reports for your own tests.' });
+  }
+  const [[marks]] = await pool.query('SELECT COALESCE(SUM(points), 0) AS totalMarks FROM test_questions WHERE test_id = ?', [testId]);
+  const [results] = await pool.query(`
+    SELECT st.full_name AS studentName, st.admission_number AS admissionNumber,
+      a.score, a.status, a.submitted_at AS submittedAt
+    FROM test_attempts a
+    JOIN students st ON st.id = a.student_id
+    WHERE a.test_id = ?
+    ORDER BY a.submitted_at DESC, a.id DESC
+  `, [testId]);
+  const totalMarks = Number(marks.totalMarks || 0);
+  const percentages = results.filter((item) => item.status !== 'in_progress')
+    .map((item) => totalMarks ? Number(item.score || 0) / totalMarks * 100 : 0);
+  const average = percentages.length ? Math.round(percentages.reduce((sum, value) => sum + value, 0) / percentages.length) : 0;
+  const safeTitle = String(test.title).replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '').slice(0, 70) || `test-${testId}`;
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="test-report-${safeTitle}.pdf"`);
+  const document = new PDFDocument({ size: 'A4', margin: 42, info: { Title: `${test.title} Test Report`, Author: test.teacherName } });
+  document.pipe(res);
+  document.fontSize(19).fillColor('#176f7a').text('Test Performance Report');
+  document.moveDown(0.6);
+  document.fontSize(11).fillColor('#1e293b')
+    .text(`Test: ${test.title}`)
+    .text(`Teacher: ${test.teacherName}`)
+    .text(`Subject: ${test.subjectName}`)
+    .text(`Class: ${test.className}`)
+    .text(`Total marks: ${totalMarks}`)
+    .text(`Students with submitted or expired attempts: ${percentages.length}`)
+    .text(`Average score: ${average}%`);
+  document.moveDown();
+  document.fontSize(13).fillColor('#176f7a').text('Student results');
+  document.moveDown(0.5);
+  document.fontSize(9).fillColor('#334155');
+  for (const result of results) {
+    if (document.y > 735) document.addPage();
+    const percentage = totalMarks ? Math.round(Number(result.score || 0) / totalMarks * 100) : 0;
+    const submittedAt = result.submittedAt ? new Date(result.submittedAt).toLocaleString() : 'Not submitted';
+    document.text(`${result.studentName} (${result.admissionNumber || 'No admission number'})  |  ${result.score ?? '—'} / ${totalMarks}  |  ${result.status}  |  ${result.status === 'in_progress' ? '—' : `${percentage}%`}  |  ${submittedAt}`, { width: 510 });
+    document.moveDown(0.25);
+  }
+  document.end();
+});
+
 app.get('/api/teacher/dashboard', requireAuth, authorize('teacher'), async (req, res) => {
   const teacherId = Number(req.user.sub);
   const today = new Date().toISOString().slice(0, 10);
@@ -1989,13 +5362,118 @@ app.get('/api/teacher/dashboard', requireAuth, authorize('teacher'), async (req,
   res.json({ students: students[0], attendance: { total: attendanceTotal, present: attendancePresent, percent: attendanceTotal ? Math.round((attendancePresent / attendanceTotal) * 100) : 0 }, activeAssessments: Number(assessments[0][0]?.total || 0), notices: notices[0], timetable: timetable[0] });
 });
 
+app.get('/api/teacher/overview', requireAuth, authorize('teacher'), async (req, res) => {
+  const teacherId = Number(req.user.sub);
+  const today = todayDate();
+  const monthStart = `${today.slice(0, 7)}-01`;
+  const [year, month] = today.slice(0, 7).split('-').map(Number);
+  const nextMonth = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 10);
+  const weekStart = new Date(Date.UTC(year, month - 1, Number(today.slice(8, 10)) - 6)).toISOString().slice(0, 10);
+  const dataStart = weekStart < monthStart ? weekStart : monthStart;
+  const assignedStudents = `SELECT DISTINCT sc.student_id
+    FROM student_classes sc
+    JOIN teacher_assignments ta ON ta.class_id = sc.class_id
+    JOIN students assigned_student ON assigned_student.id = sc.student_id AND assigned_student.status = 'active'
+    WHERE ta.teacher_id = ?`;
+
+  const [
+    [summaryRows],
+    [attendanceRows],
+    [teacherAttendanceRows],
+    [disciplineRows],
+    [marksRows],
+    [readingRows],
+  ] = await Promise.all([
+    pool.query(`SELECT
+      (SELECT COUNT(*) FROM (${assignedStudents}) assigned_students) AS students,
+      (SELECT COUNT(DISTINCT class_id) FROM teacher_assignments WHERE teacher_id = ?) AS classes,
+      (SELECT COUNT(DISTINCT subject_id) FROM teacher_assignments WHERE teacher_id = ?) AS subjects,
+      (SELECT COUNT(*) FROM permission_requests WHERE status = 'pending'
+        AND student_id IN (${assignedStudents})) AS pendingPermissions,
+      (SELECT COUNT(*) FROM tests WHERE teacher_id = ?) AS tests,
+      (SELECT COUNT(*) FROM tests WHERE teacher_id = ? AND COALESCE(is_published, FALSE) = FALSE) AS pendingTests`,
+    [teacherId, teacherId, teacherId, teacherId, teacherId, teacherId]),
+    pool.query(`SELECT a.attendance_date AS date, a.status, COUNT(DISTINCT a.student_id) AS total
+      FROM attendance a
+      WHERE a.student_id IN (${assignedStudents})
+        AND a.attendance_date >= ? AND a.attendance_date < ?
+      GROUP BY a.attendance_date, a.status
+      ORDER BY a.attendance_date, a.status`,
+    [teacherId, dataStart, nextMonth]),
+    pool.query(`SELECT attendance_date AS date, morning_status AS morningStatus,
+        afternoon_status AS afternoonStatus
+      FROM department_attendance
+      WHERE user_id = ? AND attendance_date >= ? AND attendance_date < ?
+      ORDER BY attendance_date`,
+    [teacherId, dataStart, nextMonth]),
+    pool.query(`SELECT CAST(b.created_at AS DATE) AS date, COUNT(*) AS total
+      FROM behavior_records b
+      WHERE b.category = 'discipline'
+        AND b.student_id IN (${assignedStudents})
+        AND b.created_at >= ? AND b.created_at < ?
+      GROUP BY CAST(b.created_at AS DATE)
+      ORDER BY date`,
+    [teacherId, dataStart, nextMonth]),
+    pool.query(`SELECT sub.name AS subject,
+        ROUND(AVG(CASE WHEN g.max_score > 0 THEN g.score * 100.0 / g.max_score ELSE NULL END), 1) AS averagePercent,
+        ROUND(100.0 * COUNT(*) FILTER (WHERE g.max_score > 0 AND g.score * 100.0 / g.max_score >= 50)
+          / NULLIF(COUNT(*) FILTER (WHERE g.max_score > 0), 0), 1) AS passRate,
+        ROUND(100.0 * COUNT(*) FILTER (WHERE g.max_score > 0 AND g.score * 100.0 / g.max_score < 50)
+          / NULLIF(COUNT(*) FILTER (WHERE g.max_score > 0), 0), 1) AS failRate,
+        COUNT(*) AS total
+      FROM grades g
+      JOIN subjects sub ON sub.id = g.subject_id
+      WHERE g.student_id IN (${assignedStudents})
+        AND g.subject_id IN (SELECT subject_id FROM teacher_assignments WHERE teacher_id = ?)
+      GROUP BY sub.id, sub.name
+      ORDER BY sub.name`,
+    [teacherId, teacherId]),
+    pool.query(`SELECT CAST(progress.started_at AS DATE) AS date, 'started' AS status, COUNT(*) AS total
+        FROM teacher_plan_lesson_progress progress
+        JOIN teacher_plan_lessons lesson ON lesson.id = progress.lesson_id
+        JOIN teacher_plan_subtopics subtopic ON subtopic.id = lesson.subtopic_id
+        JOIN teacher_plan_units unit ON unit.id = subtopic.unit_id
+        JOIN teacher_plans plan ON plan.id = unit.plan_id
+        WHERE plan.teacher_id = ? AND progress.started_at >= ? AND progress.started_at < ?
+        GROUP BY CAST(progress.started_at AS DATE)
+      UNION ALL
+      SELECT CAST(progress.completed_at AS DATE) AS date, 'completed' AS status, COUNT(*) AS total
+        FROM teacher_plan_lesson_progress progress
+        JOIN teacher_plan_lessons lesson ON lesson.id = progress.lesson_id
+        JOIN teacher_plan_subtopics subtopic ON subtopic.id = lesson.subtopic_id
+        JOIN teacher_plan_units unit ON unit.id = subtopic.unit_id
+        JOIN teacher_plans plan ON plan.id = unit.plan_id
+        WHERE plan.teacher_id = ? AND progress.completed_at >= ? AND progress.completed_at < ?
+        GROUP BY CAST(progress.completed_at AS DATE)
+      ORDER BY date, status`,
+    [teacherId, dataStart, nextMonth, teacherId, dataStart, nextMonth]),
+  ]);
+
+  const summary = summaryRows[0] || {};
+  res.json({
+    summary: Object.fromEntries(Object.entries(summary).map(([key, value]) => [key, Number(value || 0)])),
+    attendance: attendanceRows.map((row) => ({ ...row, total: Number(row.total || 0) })),
+    teacherAttendance: teacherAttendanceRows,
+    discipline: disciplineRows.map((row) => ({ ...row, total: Number(row.total || 0) })),
+    marks: marksRows.map((row) => ({
+      ...row,
+      averagePercent: Number(row.averagePercent || 0),
+      passRate: Number(row.passRate || 0),
+      failRate: Number(row.failRate || 0),
+      total: Number(row.total || 0),
+    })),
+    reading: readingRows.map((row) => ({ ...row, total: Number(row.total || 0) })),
+    month: today.slice(0, 7),
+  });
+});
+
 app.get('/api/tests/:id/questions', requireAuth, async (req, res) => {
   const testId = Number(req.params.id); if (!Number.isInteger(testId)) return res.status(400).json({ error: 'Valid test id is required.' });
   let allowed = ['admin', 'dos', 'teacher'].includes(req.user.role);
   if (req.user.role === 'student') { const studentId = await getStudentForUser(req.user); const [rows] = await pool.query('SELECT 1 FROM tests t JOIN student_classes sc ON sc.class_id = t.class_id WHERE t.id = ? AND sc.student_id = ? AND t.is_published = TRUE', [testId, studentId]); allowed = rows.length > 0; }
   if (!allowed) return res.status(403).json({ error: 'You cannot access this test.' });
   const order = req.user.role === 'student' ? 'RAND()' : 'question_order';
-  const [rows] = await pool.query(`SELECT id, question_order AS questionOrder, question_type AS questionType, prompt, options_json AS options, points FROM test_questions WHERE test_id = ? ORDER BY ${order}`, [testId]);
+  const [rows] = await pool.query(`SELECT id, question_order AS questionOrder, question_type AS questionType, prompt, options_json AS options, points, image_url AS imageUrl FROM test_questions WHERE test_id = ? ORDER BY ${order}`, [testId]);
   res.json({ questions: rows.map((question) => ({ ...question, options: typeof question.options === 'string' ? JSON.parse(question.options) : question.options })) });
 });
 
@@ -2137,7 +5615,7 @@ app.get('/api/teacher/attendance', requireAuth, authorize('teacher'), async (req
 
 app.post('/api/teacher/reports', requireAuth, authorize('teacher'), async (req, res) => {
   const studentId = Number(req.body?.studentId); const error = bodyErrors(req.body, [['message', 'Report message', 3000]]); if (error || !Number.isInteger(studentId)) return res.status(400).json({ error: error || 'Student and report message are required.' }); if (!(await teacherCanAccessStudent(req.user.sub, studentId))) return res.status(403).json({ error: 'This student is outside your assignment.' });
-  const [[dos]] = await pool.query("SELECT id FROM users WHERE role = 'dos' AND is_active = TRUE ORDER BY id LIMIT 1"); if (!dos) return res.status(503).json({ error: 'No active DOS account is available.' }); await pool.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, NOW())", [dos.id, 'Teacher report submitted', req.body.message.trim()]); res.status(201).json({ message: 'Report sent to DOS.' });
+  const [[dos]] = await pool.query("SELECT id FROM users WHERE role = 'dos' AND is_active = TRUE ORDER BY id LIMIT 1"); if (!dos) return res.status(503).json({ error: 'No active DOS account is available.' }); const message = req.body.message.trim(); await pool.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, NOW())", [dos.id, 'Teacher report submitted', message]); await sendNotificationToUser({ recipientId: dos.id, title: 'Teacher report submitted', message, context: 'FKAMS teacher report notification' }); res.status(201).json({ message: 'Report sent to DOS.' });
 });
 
 app.post('/api/notices', requireAuth, authorize('admin', 'dos'), async (req, res) => {
@@ -2145,8 +5623,21 @@ app.post('/api/notices', requireAuth, authorize('admin', 'dos'), async (req, res
   if (error) return res.status(400).json({ error });
   const audience = ['all', 'teachers', 'parents', 'students'].includes(req.body.audience) ? req.body.audience : 'all';
   const category = String(req.body.category || 'announcement').trim().slice(0, 60) || 'announcement';
-  const [result] = await pool.query('INSERT INTO notices (title, body, category, audience, published_by) VALUES (?, ?, ?, ?, ?)', [req.body.title.trim(), req.body.body.trim(), category, audience, req.user.sub]);
-  res.status(201).json({ id: result.insertId, message: 'Notice published.' });
+  const title = req.body.title.trim();
+  const message = req.body.body.trim();
+  const [result] = await pool.query('INSERT INTO notices (title, body, category, audience, published_by) VALUES (?, ?, ?, ?, ?)', [title, message, category, audience, req.user.sub]);
+  const audienceRole = { teachers: 'teacher', parents: 'parent', students: 'student' }[audience];
+  const [recipients] = await pool.query(
+    `SELECT id FROM users WHERE is_active = TRUE${audienceRole ? ' AND role = ?' : ''}`,
+    audienceRole ? [audienceRole] : [],
+  );
+  await Promise.allSettled(recipients.map((recipient) => sendNotificationToUser({
+    recipientId: recipient.id,
+    title,
+    message,
+    context: 'FKAMS school notice',
+  })));
+  res.status(201).json({ id: result.insertId, recipients: recipients.length, message: 'Notice published.' });
 });
 
 app.post('/api/school-messages', requireAuth, authorize('admin', 'dos', 'doc'), upload.single('file'), async (req, res) => {
@@ -2165,7 +5656,7 @@ app.post('/api/school-messages', requireAuth, authorize('admin', 'dos', 'doc'), 
   try {
     await connection.beginTransaction();
     const [result] = await connection.query('INSERT INTO school_messages (title, message_type, audience_role, audience_scope, class_name, body, file_url, starts_at, ends_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [title, messageType, audienceRole, audienceScope, req.body.className || null, body, fileUrl, req.body.startsAt || null, req.body.endsAt || null, req.user.sub]);
-    let recipientQuery = 'SELECT DISTINCT u.id, u.email, u.full_name AS fullName FROM users u';
+    let recipientQuery = 'SELECT DISTINCT u.id, u.email, u.phone, u.full_name AS fullName FROM users u';
     const params = [];
     if (audienceScope === 'selected') {
       recipientQuery += ' WHERE u.is_active = TRUE AND u.id = ?';
@@ -2192,11 +5683,15 @@ app.post('/api/school-messages', requireAuth, authorize('admin', 'dos', 'doc'), 
     }
     const [recipients] = await connection.query(recipientQuery, params);
     for (const recipient of recipients) {
-      await connection.query('INSERT INTO school_message_recipients (message_id, user_id) VALUES (?, ?)', [result.insertId, recipient.id]);
+      await connection.query('INSERT INTO school_message_recipients (message_id, user_id) VALUES (?, ?) RETURNING user_id', [result.insertId, recipient.id]);
       await connection.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, NOW())", [recipient.id, title, body]);
-      if (recipient.email) sendPermissionEmail({ to: recipient.email, subject: title, text: body, html: `<div style="font-family:Arial,sans-serif"><h2>${escapeHtml(title)}</h2><p>${escapeHtml(body)}</p></div>` }).catch((error) => console.error(`[FKAMS communication email] ${error.message}`));
     }
-    await connection.commit(); res.status(201).json({ id: result.insertId, recipients: recipients.length, message: `${messageType} created and sent to ${recipients.length} recipient(s).` });
+    await connection.commit();
+    const notificationMessage = { title, messageType, body, startsAt: req.body.startsAt || null, endsAt: req.body.endsAt || null };
+    for (const recipient of recipients) {
+      sendSchoolCommunicationNotification({ recipient, message: notificationMessage }).catch((error) => console.error(`[FKAMS school communication] ${error.message}`));
+    }
+    res.status(201).json({ id: result.insertId, recipients: recipients.length, message: `${messageType} created for ${recipients.length} recipient(s). Email and WhatsApp notifications are being sent.` });
   } catch (error) { await connection.rollback(); if (req.file) fs.rmSync(req.file.path, { force: true }); throw error; } finally { connection.release(); }
 });
 
@@ -2212,8 +5707,16 @@ app.patch('/api/school-messages/:id/view', requireAuth, async (req, res) => {
 });
 
 app.patch('/api/school-messages/:id/present', requireAuth, async (req, res) => {
-  const [result] = await pool.query('UPDATE school_message_recipients SET present_at = COALESCE(present_at, NOW()), viewed_at = COALESCE(viewed_at, NOW()) WHERE message_id = ? AND user_id = ?', [req.params.id, req.user.sub]);
-  if (!result.affectedRows) return res.status(404).json({ error: 'Meeting invitation not found.' }); res.json({ message: 'Meeting attendance recorded.' });
+  const [[recipient]] = await pool.query(`SELECT sm.id, sm.title, sm.message_type AS messageType, sm.body, sm.starts_at AS startsAt, sm.ends_at AS endsAt,
+    smr.present_at AS presentAt, u.full_name AS fullName, u.email, u.phone
+    FROM school_message_recipients smr JOIN school_messages sm ON sm.id = smr.message_id JOIN users u ON u.id = smr.user_id
+    WHERE sm.id = ? AND smr.user_id = ? LIMIT 1`, [req.params.id, req.user.sub]);
+  if (!recipient || recipient.messageType !== 'meeting') return res.status(404).json({ error: 'Meeting invitation not found.' });
+  if (recipient.presentAt) return res.json({ message: 'Meeting attendance was already recorded.' });
+  const [result] = await pool.query('UPDATE school_message_recipients SET present_at = NOW(), viewed_at = COALESCE(viewed_at, NOW()) WHERE message_id = ? AND user_id = ? AND present_at IS NULL', [req.params.id, req.user.sub]);
+  if (!result.affectedRows) return res.json({ message: 'Meeting attendance was already recorded.' });
+  await sendSchoolCommunicationNotification({ recipient, message: recipient, outcome: 'present' });
+  res.json({ message: 'Attendance recorded. A confirmation was sent by email and WhatsApp.' });
 });
 
 app.get('/api/school-messages/:id/recipients', requireAuth, authorize('admin', 'dos', 'doc'), async (req, res) => {
@@ -2227,9 +5730,16 @@ app.get('/api/school-messages/:id/recipients', requireAuth, authorize('admin', '
 });
 
 app.patch('/api/school-messages/:id/recipients/:userId/present', requireAuth, authorize('admin', 'dos'), async (req, res) => {
-  const [result] = await pool.query('UPDATE school_message_recipients SET present_at = COALESCE(present_at, NOW()), viewed_at = COALESCE(viewed_at, NOW()) WHERE message_id = ? AND user_id = ?', [req.params.id, req.params.userId]);
-  if (!result.affectedRows) return res.status(404).json({ error: 'Invited person not found.' });
-  res.json({ message: 'Presence marked.' });
+  const [[recipient]] = await pool.query(`SELECT sm.id, sm.title, sm.message_type AS messageType, sm.body, sm.starts_at AS startsAt, sm.ends_at AS endsAt,
+    smr.present_at AS presentAt, u.full_name AS fullName, u.email, u.phone
+    FROM school_message_recipients smr JOIN school_messages sm ON sm.id = smr.message_id JOIN users u ON u.id = smr.user_id
+    WHERE sm.id = ? AND smr.user_id = ? LIMIT 1`, [req.params.id, req.params.userId]);
+  if (!recipient || recipient.messageType !== 'meeting') return res.status(404).json({ error: 'Invited meeting attendee not found.' });
+  if (recipient.presentAt) return res.json({ message: 'Presence was already recorded.' });
+  const [result] = await pool.query('UPDATE school_message_recipients SET present_at = NOW(), viewed_at = COALESCE(viewed_at, NOW()) WHERE message_id = ? AND user_id = ? AND present_at IS NULL', [req.params.id, req.params.userId]);
+  if (!result.affectedRows) return res.json({ message: 'Presence was already recorded.' });
+  await sendSchoolCommunicationNotification({ recipient, message: recipient, outcome: 'present' });
+  res.json({ message: 'Presence marked. A confirmation was sent by email and WhatsApp.' });
 });
 
 app.patch('/api/school-messages/:id/notes', requireAuth, authorize('admin', 'dos'), upload.single('file'), async (req, res) => {
@@ -2241,18 +5751,32 @@ app.patch('/api/school-messages/:id/notes', requireAuth, authorize('admin', 'dos
 });
 
 app.patch('/api/school-messages/:id/end', requireAuth, authorize('admin', 'dos'), async (req, res) => {
-  const [result] = await pool.query('UPDATE school_messages SET ended_at = NOW() WHERE id = ? AND message_type = \'meeting\'', [req.params.id]);
-  if (!result.affectedRows) return res.status(404).json({ error: 'Meeting not found.' });
-  const [[meeting]] = await pool.query('SELECT title FROM school_messages WHERE id = ?', [req.params.id]);
-  const [absent] = await pool.query('SELECT smr.user_id AS userId, u.email FROM school_message_recipients smr JOIN users u ON u.id = smr.user_id WHERE smr.message_id = ? AND smr.present_at IS NULL', [req.params.id]);
-  for (const person of absent) { await pool.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, NOW())", [person.userId, 'Meeting absence notice', `You were invited to ${meeting.title} but did not attend. Please review the meeting decisions.`]); }
-  res.json({ message: 'Meeting closed.', absent: absent.length });
+  const [[meeting]] = await pool.query('SELECT id, title, body, message_type AS messageType, starts_at AS startsAt, ends_at AS endsAt, ended_at AS endedAt FROM school_messages WHERE id = ? LIMIT 1', [req.params.id]);
+  if (!meeting || meeting.messageType !== 'meeting') return res.status(404).json({ error: 'Meeting not found.' });
+  if (meeting.endedAt) return res.json({ message: 'Meeting was already closed.' });
+  const [result] = await pool.query('UPDATE school_messages SET ended_at = NOW() WHERE id = ? AND message_type = \'meeting\' AND ended_at IS NULL', [req.params.id]);
+  if (!result.affectedRows) return res.json({ message: 'Meeting was already closed.' });
+  const [absent] = await pool.query(`SELECT smr.user_id AS userId, u.full_name AS fullName, u.email, u.phone
+    FROM school_message_recipients smr JOIN users u ON u.id = smr.user_id
+    WHERE smr.message_id = ? AND smr.present_at IS NULL`, [req.params.id]);
+  for (const person of absent) {
+    await pool.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, NOW())", [person.userId, 'Meeting absence notice', `You were invited to ${meeting.title} but did not attend.`]);
+    sendSchoolCommunicationNotification({ recipient: person, message: meeting, outcome: 'absent' }).catch((error) => console.error(`[FKAMS meeting follow-up] ${error.message}`));
+  }
+  res.json({ message: 'Meeting closed. Absence notices are being sent by email and WhatsApp.', absent: absent.length });
 });
 
 app.post('/api/school-messages/:id/resend-unviewed', requireAuth, authorize('admin', 'dos'), async (req, res) => {
   const [[message]] = await pool.query('SELECT title, body FROM school_messages WHERE id = ?', [req.params.id]); if (!message) return res.status(404).json({ error: 'Message not found.' });
-  const [unviewed] = await pool.query('SELECT smr.user_id AS userId, u.email FROM school_message_recipients smr JOIN users u ON u.id = smr.user_id WHERE smr.message_id = ? AND smr.viewed_at IS NULL', [req.params.id]);
-  for (const person of unviewed) { await pool.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, NOW())", [person.userId, message.title, message.body]); if (person.email) sendPermissionEmail({ to: person.email, subject: message.title, text: message.body, html: `<p>${escapeHtml(message.body)}</p>` }).catch(() => { }); }
+  const [unviewed] = await pool.query('SELECT smr.user_id AS userId, u.full_name AS fullName, u.email, u.phone FROM school_message_recipients smr JOIN users u ON u.id = smr.user_id WHERE smr.message_id = ? AND smr.viewed_at IS NULL', [req.params.id]);
+  for (const person of unviewed) {
+    await pool.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, NOW())", [person.userId, message.title, message.body]);
+    const results = await Promise.allSettled([
+      person.email ? sendPermissionEmail({ to: person.email, subject: message.title, text: message.body, html: `<p>${escapeHtml(message.body)}</p>` }) : Promise.resolve(null),
+      person.phone ? sendWhatsAppNotification({ to: person.phone, name: person.fullName, message: `${message.title}\n\n${message.body}` }) : Promise.resolve(null),
+    ]);
+    results.filter((result) => result.status === 'rejected').forEach((result) => console.error(`[FKAMS school message resend] ${result.reason?.message || 'Message delivery failed.'}`));
+  }
   res.json({ message: `Resent to ${unviewed.length} unviewed recipient(s).` });
 });
 
@@ -2264,7 +5788,7 @@ app.get('/api/notices', requireAuth, async (req, res) => {
 
 app.get('/api/publications', async (_req, res) => {
   const [notices] = await pool.query("SELECT id, title, body, category, 'notice' AS kind, published_at AS publishedAt, NULL AS storageKey, NULL AS mimeType FROM notices WHERE audience = 'all' ORDER BY published_at DESC");
-  const [documents] = await pool.query("SELECT id, title, category, document_type AS documentType, 'document' AS kind, created_at AS publishedAt, storage_key AS storageKey, mime_type AS mimeType FROM documents WHERE visibility = 'public' ORDER BY created_at DESC");
+  const [documents] = await pool.query("SELECT id, title, category, document_type AS documentType, 'document' AS kind, created_at AS publishedAt, storage_key AS storageKey, mime_type AS mimeType, file_size AS fileSize FROM documents WHERE visibility = 'public' ORDER BY created_at DESC");
   res.json({ publications: [...notices, ...documents].sort((left, right) => new Date(right.publishedAt) - new Date(left.publishedAt)) });
 });
 
@@ -2294,10 +5818,13 @@ app.post('/api/news', requireAuth, authorize('admin', 'dos'), async (req, res) =
 });
 
 app.post('/api/news/upload', requireAuth, authorize('admin', 'dos'), upload.fields([{ name: 'photo', maxCount: 1 }, { name: 'video', maxCount: 1 }]), async (req, res) => {
-  const error = bodyErrors(req.body, [['title', 'Title', 220], ['description', 'Description', 10000]]);
-  if (error) return res.status(400).json({ error });
   const files = req.files || {};
-  const fileUrl = (file) => file ? `${process.env.PUBLIC_API_URL || `http://localhost:${port}`} / uploads / ${file.filename}` : null;
+  const error = bodyErrors(req.body, [['title', 'Title', 220], ['description', 'Description', 10000]]);
+  if (error) {
+    Object.values(files).flat().forEach((file) => fs.rmSync(file.path, { force: true }));
+    return res.status(400).json({ error });
+  }
+  const fileUrl = (file) => file ? `${process.env.PUBLIC_API_URL || `http://localhost:${port}`}/uploads/${file.filename}` : null;
   const category = String(req.body.category || 'news').trim().slice(0, 60) || 'news';
   const photoUrl = fileUrl(files.photo?.[0]) || req.body.photoUrl?.trim() || null;
   const videoUrl = fileUrl(files.video?.[0]) || req.body.videoUrl?.trim() || null;
@@ -2334,6 +5861,86 @@ app.patch('/api/academic-years/:id', requireAuth, authorize('admin', 'dos'), asy
 app.post('/api/academic-years/:id/set-current', requireAuth, authorize('admin', 'dos'), async (req, res) => { const id = Number(req.params.id); const [result] = await pool.query('UPDATE academic_years SET is_current = (id = ?), status = CASE WHEN id = ? AND status = \'planning\' THEN \'active\' ELSE status END', [id, id]); if (!result.affectedRows) return res.status(404).json({ error: 'Academic year not found.' }); res.json({ message: 'Current academic year updated.' }); });
 app.post('/api/academic-years/:id/reopen', requireAuth, authorize('admin', 'dos'), async (req, res) => { const [result] = await pool.query("UPDATE academic_years SET status = 'planning' WHERE id = ?", [Number(req.params.id)]); if (!result.affectedRows) return res.status(404).json({ error: 'Academic year not found.' }); res.json({ message: 'Academic year reopened.' }); });
 app.delete('/api/academic-years/:id', requireAuth, authorize('admin', 'dos'), async (req, res) => { const [result] = await pool.query('DELETE FROM academic_years WHERE id = ? AND is_current = FALSE', [Number(req.params.id)]); if (!result.affectedRows) return res.status(409).json({ error: 'Current or missing academic year cannot be deleted.' }); res.json({ message: 'Academic year deleted.' }); });
+
+function normalizeSchoolTimetable(body) {
+  const title = typeof body?.title === 'string' ? body.title.trim() : '';
+  const level = typeof body?.level === 'string' ? body.level.trim() : '';
+  const columns = body?.columns;
+  const rows = body?.rows;
+  if (!title || title.length > 120) return { error: 'Timetable name is required and must be at most 120 characters.' };
+  if (level.length > 80) return { error: 'Class or level must be at most 80 characters.' };
+  if (!Array.isArray(columns) || columns.length < 2 || columns.length > 20) return { error: 'A timetable must have between 2 and 20 columns.' };
+  const seenKeys = new Set();
+  const normalizedColumns = [];
+  for (const column of columns) {
+    const key = typeof column?.key === 'string' ? column.key.trim() : '';
+    const label = typeof column?.label === 'string' ? column.label.trim() : '';
+    if (!/^[a-z][a-z0-9_]{0,39}$/.test(key) || !label || label.length > 80 || seenKeys.has(key)) {
+      return { error: 'Each timetable column needs a unique valid key and a label of at most 80 characters.' };
+    }
+    seenKeys.add(key);
+    normalizedColumns.push({ key, label });
+  }
+  if (!Array.isArray(rows) || rows.length < 1 || rows.length > 100) return { error: 'A timetable must have between 1 and 100 rows.' };
+  const normalizedRows = [];
+  for (const row of rows) {
+    if (!row?.cells || typeof row.cells !== 'object' || Array.isArray(row.cells)) return { error: 'Each timetable row must contain cell values.' };
+    const cells = {};
+    for (const column of normalizedColumns) {
+      const value = row.cells[column.key] ?? '';
+      if (typeof value !== 'string' || value.length > 500) return { error: `Each timetable cell must be text of at most 500 characters (${column.label}).` };
+      cells[column.key] = value;
+    }
+    normalizedRows.push({ cells });
+  }
+  return { timetable: { title, level: level || 'General', columns: normalizedColumns, rows: normalizedRows } };
+}
+
+function timetableSchoolId(user) {
+  const schoolId = Number(user?.schoolId ?? user?.school_id);
+  return Number.isSafeInteger(schoolId) && schoolId > 0 ? schoolId : null;
+}
+
+app.get('/api/school-timetables', requireAuth, authorize('admin', 'dos', 'teacher', 'student', 'parent', 'doc'), async (req, res) => {
+  const schoolId = timetableSchoolId(req.user);
+  if (!schoolId) return res.status(403).json({ error: 'This account is not linked to a school timetable.' });
+  const [rows] = await pool.query(`SELECT id, title, level, columns_json AS columns, rows_json AS rows, created_at AS createdAt, updated_at AS updatedAt
+    FROM school_timetables WHERE school_id = ? ORDER BY updated_at DESC, id DESC`, [schoolId]);
+  res.json({ timetables: rows });
+});
+
+app.post('/api/school-timetables', requireAuth, authorize('admin', 'dos'), async (req, res) => {
+  const schoolId = timetableSchoolId(req.user);
+  if (!schoolId) return res.status(403).json({ error: 'This account is not linked to a school timetable.' });
+  const { timetable, error } = normalizeSchoolTimetable(req.body);
+  if (error) return res.status(400).json({ error });
+  const [result] = await pool.query(`INSERT INTO school_timetables (school_id, title, level, columns_json, rows_json, created_by)
+    VALUES (?, ?, ?, CAST(? AS JSON), CAST(? AS JSON), ?)`, [schoolId, timetable.title, timetable.level, JSON.stringify(timetable.columns), JSON.stringify(timetable.rows), req.user.sub]);
+  res.status(201).json({ id: result.insertId, message: 'Timetable created.' });
+});
+
+app.put('/api/school-timetables/:id', requireAuth, authorize('admin', 'dos'), async (req, res) => {
+  const schoolId = timetableSchoolId(req.user);
+  const id = Number(req.params.id);
+  if (!schoolId) return res.status(403).json({ error: 'This account is not linked to a school timetable.' });
+  if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'A valid timetable id is required.' });
+  const { timetable, error } = normalizeSchoolTimetable(req.body);
+  if (error) return res.status(400).json({ error });
+  const [result] = await pool.query(`UPDATE school_timetables SET title = ?, level = ?, columns_json = CAST(? AS JSON), rows_json = CAST(? AS JSON), updated_at = CURRENT_TIMESTAMP
+    WHERE id = ? AND school_id = ?`, [timetable.title, timetable.level, JSON.stringify(timetable.columns), JSON.stringify(timetable.rows), id, schoolId]);
+  if (!result.affectedRows) return res.status(404).json({ error: 'Timetable not found.' });
+  res.json({ message: 'Timetable updated.' });
+});
+
+app.delete('/api/school-timetables/:id', requireAuth, authorize('admin', 'dos'), async (req, res) => {
+  const schoolId = timetableSchoolId(req.user);
+  const id = Number(req.params.id);
+  if (!schoolId) return res.status(403).json({ error: 'This account is not linked to a school timetable.' });
+  if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'A valid timetable id is required.' });
+  const [result] = await pool.query('DELETE FROM school_timetables WHERE id = ? AND school_id = ?', [id, schoolId]);
+  if (!result.affectedRows) return res.status(404).json({ error: 'Timetable not found.' });
+  res.json({ message: 'Timetable deleted.' });
+});
 
 app.get('/api/timetable', requireAuth, async (req, res) => {
   let query = `SELECT t.id, t.class_id AS classId, c.name AS className, t.subject_id AS subjectId, s.name AS subjectName, t.teacher_id AS teacherId, u.full_name AS teacherName, t.day_of_week AS dayOfWeek, t.starts_at AS startsAt, t.ends_at AS endsAt, t.room FROM timetable_entries t JOIN classes c ON c.id = t.class_id JOIN subjects s ON s.id = t.subject_id JOIN users u ON u.id = t.teacher_id`;
@@ -2386,7 +5993,7 @@ function departmentAttendanceScore(morningStatus, afternoonStatus) {
 }
 
 async function applyDepartmentScore(connection, userId, difference) {
-  await connection.query('INSERT INTO department_attendance_scores (user_id, score) VALUES (?, GREATEST(100.00 - ?::numeric, 0)) ON CONFLICT (user_id) DO UPDATE SET score = GREATEST(department_attendance_scores.score - $3, 0)', [userId, Math.max(0, difference), Math.max(0, difference)]);
+  await connection.query('INSERT INTO department_attendance_scores (user_id, score) VALUES (?, GREATEST(100.00 - ?::numeric, 0)) ON CONFLICT (user_id) DO UPDATE SET score = GREATEST(department_attendance_scores.score - $3, 0) RETURNING user_id', [userId, Math.max(0, difference), Math.max(0, difference)]);
 }
 
 app.get('/api/department-attendance/settings', requireAuth, authorize('admin', 'dos', ...departmentAttendanceRoles), async (req, res) => {
@@ -2402,9 +6009,14 @@ app.get('/api/department-attendance/settings', requireAuth, authorize('admin', '
       const [[record]] = await pool.query(`SELECT id, ${warningSession.key} AS warningSentDate FROM department_attendance WHERE user_id = ? AND attendance_date = ? LIMIT 1`, [req.user.sub, date]);
       if (record?.warningSentDate !== date) {
         await pool.query(`INSERT INTO department_attendance (user_id, attendance_date, ${warningSession.key}) VALUES (?, ?, ?) ON CONFLICT (user_id, attendance_date) DO UPDATE SET ${warningSession.key} = EXCLUDED.${warningSession.key}`, [req.user.sub, date, date]);
-        const [[staffUser]] = await pool.query('SELECT email, full_name AS fullName FROM users WHERE id = ? LIMIT 1', [req.user.sub]);
+        const [[staffUser]] = await pool.query('SELECT email, phone, full_name AS fullName FROM users WHERE id = ? LIMIT 1', [req.user.sub]);
         await pool.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, NOW())", [req.user.sub, warningSession.title, warningSession.message]);
-        await sendPermissionEmail({ to: staffUser?.email, subject: 'FKAMS attendance reminder', text: `Dear ${staffUser?.fullName || req.user.role}, ${warningSession.message}`, html: `<p>Dear ${escapeHtml(staffUser?.fullName || req.user.role)},</p><p>${escapeHtml(warningSession.message)}</p>` });
+        const message = `Dear ${staffUser?.fullName || req.user.role}, ${warningSession.message}`;
+        const deliveries = await Promise.allSettled([
+          staffUser?.email ? sendPermissionEmail({ to: staffUser.email, subject: 'FKAMS attendance reminder', text: message, html: `<p>Dear ${escapeHtml(staffUser.fullName || req.user.role)},</p><p>${escapeHtml(warningSession.message)}</p>` }) : Promise.resolve(null),
+          staffUser?.phone ? sendWhatsAppNotification({ to: staffUser.phone, name: staffUser.fullName, message: warningSession.message }) : Promise.resolve(null),
+        ]);
+        deliveries.filter((delivery) => delivery.status === 'rejected').forEach((delivery) => console.error(`[FKAMS attendance reminder] ${delivery.reason?.message || 'Message delivery failed.'}`));
       }
     }
   }
@@ -2465,7 +6077,10 @@ app.get('/api/department-attendance', requireAuth, authorize('admin', 'dos', ...
   query += ' ORDER BY da.attendance_date DESC, u.full_name';
   const [rows] = await pool.query(query, params);
   const memberRoles = req.user.role === 'admin' ? departmentAttendanceRoles : req.user.role === 'dos' ? ['teacher'] : [req.user.role];
-  const [members] = await pool.query('SELECT u.id AS userId, u.full_name AS fullName, u.role, COALESCE(das.score, 100) AS scoreRemaining FROM users u LEFT JOIN department_attendance_scores das ON das.user_id = u.id WHERE u.is_active = TRUE AND u.role IN (?) ORDER BY u.full_name', [memberRoles]);
+  const isIndividualAttendanceRole = departmentAttendanceRoles.includes(req.user.role) && !['admin', 'dos'].includes(req.user.role);
+  const memberScope = isIndividualAttendanceRole ? ' AND u.id = ?' : '';
+  const memberParams = isIndividualAttendanceRole ? [memberRoles, req.user.sub] : [memberRoles];
+  const [members] = await pool.query(`SELECT u.id AS userId, u.full_name AS fullName, u.role, COALESCE(das.score, 100) AS scoreRemaining FROM users u LEFT JOIN department_attendance_scores das ON das.user_id = u.id WHERE u.is_active = TRUE AND u.role IN (?)${memberScope} ORDER BY u.full_name`, memberParams);
   res.json({ month, records: rows.filter((row) => !isWeekend(row.attendanceDate)), members });
 });
 
@@ -2511,7 +6126,7 @@ app.post('/api/department-attendance/check-in', requireAuth, (req, res, next) =>
   if (isWeekend(now)) return res.status(400).json({ error: 'Department attendance is not recorded on Saturday or Sunday.' });
   const [[settings]] = await pool.query('SELECT *, updated_at AS settingsUpdatedAt FROM department_attendance_settings WHERE id = 1 LIMIT 1');
   if (!settings) return res.status(409).json({ error: 'Admin has not configured the department attendance location and times.' });
-  const [[staffUser]] = await pool.query('SELECT email, full_name AS fullName FROM users WHERE id = ? LIMIT 1', [req.user.sub]);
+  const [[staffUser]] = await pool.query('SELECT email, phone, full_name AS fullName FROM users WHERE id = ? LIMIT 1', [req.user.sub]);
   const distanceMeters = distanceInMeters(latitude, longitude, settings.latitude, settings.longitude);
   const allowedDistance = Number(settings.radius_meters) + gpsAccuracy;
   if (distanceMeters > allowedDistance) {
@@ -2519,7 +6134,12 @@ app.post('/api/department-attendance/check-in', requireAuth, (req, res, next) =>
     const [[attempt]] = await pool.query('SELECT outside_location_attempts AS attempts FROM department_attendance WHERE user_id = ? AND attendance_date = ?', [req.user.sub, todayDate()]);
     if (Number(attempt?.attempts) >= 2) {
       const [admins] = await pool.query("SELECT id FROM users WHERE role IN ('admin', 'dos') AND is_active = TRUE");
-      for (const admin of admins) await pool.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, NOW())", [admin.id, 'Outside-location attendance attempt', `${req.user.full_name || 'A staff member'} attempted department attendance outside ${settings.location_name}.`]);
+      const title = 'Outside-location attendance attempt';
+      const message = `${req.user.full_name || 'A staff member'} attempted department attendance outside ${settings.location_name}.`;
+      for (const admin of admins) {
+        await pool.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, NOW())", [admin.id, title, message]);
+        await sendNotificationToUser({ recipientId: admin.id, title, message, context: 'FKAMS department attendance notification' });
+      }
     }
     if (req.file) fs.rmSync(req.file.path, { force: true });
     return res.status(403).json({ code: 'OUTSIDE_ATTENDANCE_LOCATION', distanceMeters: Math.round(distanceMeters), allowedRadiusMeters: Number(settings.radius_meters), gpsAccuracyMeters: Math.round(gpsAccuracy), locationName: settings.location_name, error: `You are ${Math.round(distanceMeters)}m from ${settings.location_name}; the allowed radius is ${Number(settings.radius_meters)}m plus GPS accuracy of about ${Math.round(gpsAccuracy)}m. Move inside the configured attendance location and try again.` });
@@ -2529,6 +6149,12 @@ app.post('/api/department-attendance/check-in', requireAuth, (req, res, next) =>
   const time = currentTime();
   const connection = await pool.getConnection();
   let existing;
+  let morningStatus;
+  let afternoonStatus;
+  let scoreDeduction;
+  let scoreDifference;
+  let photoPath = null;
+  let scoreRemaining = 100;
   try {
     await connection.beginTransaction();
     const [[lockedAttendance]] = await connection.query('SELECT * FROM department_attendance WHERE user_id = ? AND attendance_date = ? FOR UPDATE', [req.user.sub, date]);
@@ -2539,14 +6165,13 @@ app.post('/api/department-attendance/check-in', requireAuth, (req, res, next) =>
       await connection.rollback();
       return res.status(409).json({ code: 'ATTENDANCE_ALREADY_RECORDED', error: `${session} attendance has already been recorded. Ask admin to change the attendance time setting before recording again.` });
     }
-    const morningStatus = session === 'morning' ? (time <= String(settings.morning_cutoff) ? 'present' : 'late') : (existing?.morning_status || (time > String(settings.morning_cutoff) ? 'inactive' : null));
-    const afternoonStatus = session === 'afternoon'
+    morningStatus = session === 'morning' ? (time <= String(settings.morning_cutoff) ? 'present' : 'late') : (existing?.morning_status || (time > String(settings.morning_cutoff) ? 'inactive' : null));
+    afternoonStatus = session === 'afternoon'
       ? (timeToMinutes(time) > timeToMinutes(settings.afternoon_time) + 10 ? 'inactive' : time >= String(settings.afternoon_time) ? 'on_time' : 'before_time')
       : (existing?.afternoon_status || null);
     const previousDeduction = Number(existing?.score_deduction || 0);
-    const scoreDeduction = departmentAttendanceScore(morningStatus, afternoonStatus);
-    const scoreDifference = scoreDeduction - previousDeduction;
-    let photoPath = null;
+    scoreDeduction = departmentAttendanceScore(morningStatus, afternoonStatus);
+    scoreDifference = scoreDeduction - previousDeduction;
     if (req.file) {
       const photoName = `${req.file.filename}.jpg`;
       fs.renameSync(req.file.path, path.join(uploadDirectory, photoName));
@@ -2554,17 +6179,21 @@ app.post('/api/department-attendance/check-in', requireAuth, (req, res, next) =>
     }
     await connection.query('INSERT INTO department_attendance (user_id, attendance_date, morning_status, afternoon_status, morning_at, afternoon_at, latitude, longitude, distance_meters, morning_photo_path, afternoon_photo_path, score_deduction, outside_location_attempts, attendance_settings_updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?) ON CONFLICT (user_id, attendance_date) DO UPDATE SET morning_status = EXCLUDED.morning_status, afternoon_status = EXCLUDED.afternoon_status, morning_at = COALESCE(EXCLUDED.morning_at, department_attendance.morning_at), afternoon_at = COALESCE(EXCLUDED.afternoon_at, department_attendance.afternoon_at), latitude = EXCLUDED.latitude, longitude = EXCLUDED.longitude, distance_meters = EXCLUDED.distance_meters, morning_photo_path = COALESCE(EXCLUDED.morning_photo_path, department_attendance.morning_photo_path), afternoon_photo_path = COALESCE(EXCLUDED.afternoon_photo_path, department_attendance.afternoon_photo_path), score_deduction = EXCLUDED.score_deduction, attendance_settings_updated_at = EXCLUDED.attendance_settings_updated_at', [req.user.sub, date, morningStatus, afternoonStatus, session === 'morning' ? now : null, session === 'afternoon' ? now : null, latitude, longitude, distanceMeters, session === 'morning' ? photoPath : null, session === 'afternoon' ? photoPath : null, scoreDeduction, settings.settingsUpdatedAt]);
     if (scoreDifference > 0) await applyDepartmentScore(connection, req.user.sub, scoreDifference);
-    if (scoreDifference < 0) await connection.query('INSERT INTO department_attendance_scores (user_id, score) VALUES (?, 100) ON CONFLICT (user_id) DO UPDATE SET score = LEAST(department_attendance_scores.score + $2, 100)', [req.user.sub, Math.abs(scoreDifference)]);
+    if (scoreDifference < 0) await connection.query('INSERT INTO department_attendance_scores (user_id, score) VALUES (?, 100) ON CONFLICT (user_id) DO UPDATE SET score = LEAST(department_attendance_scores.score + $2, 100) RETURNING user_id', [req.user.sub, Math.abs(scoreDifference)]);
+    const [[scoreRecord]] = await connection.query('SELECT COALESCE(score, 100) AS scoreRemaining FROM department_attendance_scores WHERE user_id = ? LIMIT 1', [req.user.sub]);
+    scoreRemaining = Number(scoreRecord?.scoreRemaining ?? 100);
     await connection.commit();
   } catch (error) { await connection.rollback(); throw error; } finally { connection.release(); }
-  const [[scoreRecord]] = await pool.query('SELECT COALESCE(score, 100) AS scoreRemaining FROM department_attendance_scores WHERE user_id = ? LIMIT 1', [req.user.sub]);
-  const scoreRemaining = Number(scoreRecord?.scoreRemaining ?? 100);
   if (scoreDifference > 0) {
     const subject = morningStatus === 'late' ? 'late morning attendance' : afternoonStatus === 'before_time' ? 'before afternoon time' : 'inactive attendance';
     const scoreMessage = `${scoreDifference} mark(s) were removed because of ${subject}. Remaining score: ${scoreRemaining}/100.`;
-    await sendPermissionEmail({ to: staffUser?.email, subject: 'FKAMS department attendance score notice', text: `Dear ${staffUser?.fullName || req.user.role}, ${scoreMessage}`, html: `<p>Dear ${escapeHtml(staffUser?.fullName || req.user.role)},</p><p>${escapeHtml(scoreMessage)}</p>` });
-    await pool.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, NOW())", [req.user.sub, 'Department attendance score notice', scoreMessage]);
-    console.log(`[FKAMS WhatsApp] ${staffUser?.fullName || req.user.role}: ${scoreMessage}`);
+    const title = 'Department attendance score notice';
+    try {
+      await pool.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, NOW())", [req.user.sub, title, scoreMessage]);
+      await sendNotificationToUser({ recipientId: req.user.sub, title, message: scoreMessage, context: 'FKAMS department attendance score notification' });
+    } catch (error) {
+      console.error(`[FKAMS department attendance] Score notification failed: ${error.message}`);
+    }
   }
   res.status(201).json({ message: `${session} attendance recorded.`, status: session === 'morning' ? morningStatus : afternoonStatus, scoreDeduction, scoreRemaining, distanceMeters, photoPath });
 });
@@ -2573,7 +6202,7 @@ app.get('/api/hr/leave', requireAuth, authorize('admin', 'dos'), async (_req, re
 app.patch('/api/hr/leave/:id', requireAuth, authorize('admin', 'dos'), async (req, res) => { if (!['approved', 'rejected'].includes(req.body?.status)) return res.status(400).json({ error: 'Status must be approved or rejected.' }); const [result] = await pool.query('UPDATE leave_requests SET status = ?, reviewed_by = ? WHERE id = ?', [req.body.status, req.user.sub, req.params.id]); if (!result.affectedRows) return res.status(404).json({ error: 'Leave request not found.' }); res.json({ message: 'Leave request updated.' }); });
 
 app.post('/api/permission-requests', requireAuth, upload.single('attachment'), async (req, res) => {
-  const allowedRoles = ['teacher', 'accountant', 'librarian', 'admin', 'dos', 'parent', 'student'];
+  const allowedRoles = ['teacher', 'doctor', 'accountant', 'librarian', 'admin', 'dos', 'parent', 'student'];
   if (!allowedRoles.includes(req.user.role)) return res.status(403).json({ error: 'This role cannot create a permission request.' });
   const title = String(req.body?.title || '').trim();
   const reason = String(req.body?.reason || '').trim();
@@ -2581,19 +6210,30 @@ app.post('/api/permission-requests', requireAuth, upload.single('attachment'), a
   const permissionStart = req.body?.permissionStart || null;
   const permissionEnd = req.body?.permissionEnd || null;
   const studentId = Number(req.body?.studentId || req.body?.student_id || 0);
+  let requestSchoolId = null;
 
   if (!title || !reason) return res.status(400).json({ error: 'Title and reason are required.' });
-  if (req.user.role === 'parent' && !Number.isInteger(studentId)) return res.status(400).json({ error: 'Select a child before submitting the permission request.' });
-  if (req.user.role === 'student') {
+  let requestStudentId = null;
+  if (req.user.role === 'parent') {
+    if (!Number.isInteger(studentId) || studentId <= 0) return res.status(400).json({ error: 'Select a child before submitting the permission request.' });
+    const [[linkedStudent]] = await pool.query('SELECT student_id FROM parent_students WHERE parent_id = ? AND student_id = ? LIMIT 1', [req.user.sub, studentId]);
+    if (!linkedStudent) return res.status(403).json({ error: 'You can only request permission for one of your linked children.' });
+    requestStudentId = studentId;
+  } else if (req.user.role === 'student') {
     const [[student]] = await pool.query('SELECT id FROM students WHERE user_id = ? LIMIT 1', [req.user.sub]);
     if (!student) return res.status(400).json({ error: 'Student profile is not available for permission requests.' });
+    requestStudentId = student.id;
+  } else if (req.user.role === 'doctor') {
+    const schoolId = getEffectiveSchoolId(req.user);
+    if (!schoolId) return res.status(403).json({ error: 'This account is not assigned to a school.' });
+    requestSchoolId = schoolId;
+    if (!Number.isInteger(studentId) || studentId <= 0) return res.status(400).json({ error: 'Select a student before submitting the permission request.' });
+    const [[student]] = await pool.query('SELECT id FROM students WHERE id = ? AND school_id = ? AND status = \'active\' LIMIT 1', [studentId, schoolId]);
+    if (!student) return res.status(404).json({ error: 'The selected student was not found in your school.' });
+    requestStudentId = student.id;
+  } else {
+    requestStudentId = Number(req.body?.studentId) || null;
   }
-
-  const requestStudentId = req.user.role === 'student'
-    ? (await pool.query('SELECT id FROM students WHERE user_id = ? LIMIT 1', [req.user.sub]))[0][0]?.id || null
-    : req.user.role === 'parent'
-      ? studentId
-      : Number(req.body?.studentId) || null;
 
   const attachmentPath = req.file ? `/uploads/${req.file.filename}` : null;
   const qrToken = crypto.randomUUID();
@@ -2602,9 +6242,13 @@ app.post('/api/permission-requests', requireAuth, upload.single('attachment'), a
     [req.user.sub, req.user.role, requestStudentId, title, reason, description || null, attachmentPath, permissionStart || null, permissionEnd || null, qrToken],
   );
 
-  const [admins] = await pool.query("SELECT id FROM users WHERE role IN ('admin', 'dos') AND is_active = TRUE");
+  const [admins] = requestSchoolId
+    ? await pool.query("SELECT id FROM users WHERE role IN ('admin', 'dos') AND is_active = TRUE AND school_id = ?", [requestSchoolId])
+    : await pool.query("SELECT id FROM users WHERE role IN ('admin', 'dos') AND is_active = TRUE");
   for (const admin of admins) {
-    await pool.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, NOW())", [admin.id, 'Permission request submitted', `${req.user.full_name || 'A user'} requested permission: ${title}`]);
+    const message = `${req.user.full_name || 'A user'} requested permission: ${title}`;
+    await pool.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, NOW())", [admin.id, 'Permission request submitted', message]);
+    await sendNotificationToUser({ recipientId: admin.id, title: 'Permission request submitted', message, context: 'FKAMS permission request notification' });
   }
 
   const request = { id: result.insertId, title, reason, description, permissionStart, permissionEnd, status: 'pending', requesterRole: req.user.role, studentId: requestStudentId, qrToken };
@@ -2619,10 +6263,19 @@ app.get('/api/permission-requests', requireAuth, async (req, res) => {
            pr.status, pr.permission_start AS permissionStart, pr.permission_end AS permissionEnd,
            pr.decision_note AS decisionNote, pr.created_at AS createdAt, pr.updated_at AS updatedAt,
            requester.full_name AS requesterName, requester.email AS requesterEmail,
-           student.full_name AS studentName, student.admission_number AS admissionNumber
+           pr.requester_phone AS requesterPhone,
+           student.full_name AS studentName, student.admission_number AS admissionNumber,
+           COALESCE(NULLIF(student.photo_key, ''), student_user.photo_key) AS studentPhoto,
+           school.school_name AS schoolName, school.school_code AS schoolCode,
+           school.logo_url AS schoolLogo,
+           approver.full_name AS approvedByName, approver.role AS approvedByRole,
+           CASE WHEN pr.status = 'approved' THEN pr.qr_token ELSE NULL END AS qrToken
     FROM permission_requests pr
     LEFT JOIN users requester ON requester.id = pr.requester_id
-    LEFT JOIN students student ON student.id = pr.student_id`;
+    LEFT JOIN students student ON student.id = pr.student_id
+    LEFT JOIN users student_user ON student_user.id = student.user_id
+    LEFT JOIN schools school ON school.id = student.school_id
+    LEFT JOIN users approver ON approver.id = pr.approved_by`;
   const params = [];
 
   if (!canViewAll) {
@@ -2641,6 +6294,32 @@ app.get('/api/permission-requests', requireAuth, async (req, res) => {
   query += ' ORDER BY pr.created_at DESC';
   const [rows] = await pool.query(query, params);
   res.json({ requests: rows });
+});
+
+app.get('/api/public/permission-slips/:token', async (req, res) => {
+  const token = String(req.params.token || '').trim();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(token)) {
+    return res.status(404).json({ error: 'This permission slip is not available.' });
+  }
+  const [rows] = await pool.query(
+    `SELECT pr.id, pr.title, pr.reason, pr.permission_start AS "permissionStart",
+       pr.permission_end AS "permissionEnd", pr.created_at AS "createdAt",
+       student.full_name AS "studentName", student.admission_number AS "admissionNumber",
+       COALESCE(NULLIF(student.photo_key, ''), student_user.photo_key) AS "studentPhoto",
+       school.school_name AS "schoolName", school.school_code AS "schoolCode",
+       school.logo_url AS "schoolLogo", approver.full_name AS "approvedByName",
+       approver.role AS "approvedByRole"
+     FROM permission_requests pr
+     JOIN students student ON student.id = pr.student_id
+     LEFT JOIN users student_user ON student_user.id = student.user_id
+     JOIN schools school ON school.id = student.school_id
+     LEFT JOIN users approver ON approver.id = pr.approved_by
+     WHERE pr.qr_token = ? AND pr.status = 'approved'
+     LIMIT 1`,
+    [token],
+  );
+  if (!rows[0]) return res.status(404).json({ error: 'This permission slip is not available or is no longer approved.' });
+  return res.json({ permission: rows[0] });
 });
 
 app.patch('/api/permission-requests/:id/decision', requireAuth, authorize('admin', 'dos'), async (req, res) => {
@@ -2665,15 +6344,24 @@ app.patch('/api/permission-requests/:id/decision', requireAuth, authorize('admin
 
   if (!result.affectedRows) return res.status(404).json({ error: 'Permission request could not be updated.' });
 
-  const detailedRequest = { ...request, status: decision, permission_start: approvedDateStart, permission_end: approvedDateEnd, decision_note: decisionNote || null };
-
-  await notifyPermissionDecision({ request: detailedRequest, recipientId: request.requester_id, status: decision });
-
+  const detailedRequest = {
+    ...request,
+    status: decision,
+    permission_start: approvedDateStart,
+    permission_end: approvedDateEnd,
+    decision_note: decisionNote || null,
+    approved_by_name: req.user.full_name,
+    approved_by_role: req.user.role,
+  };
+  const recipientIds = new Set([request.requester_id]);
   if (request.student_id) {
     const [[student]] = await pool.query('SELECT user_id FROM students WHERE id = ? LIMIT 1', [request.student_id]);
-    if (student?.user_id && student.user_id !== request.requester_id) {
-      await notifyPermissionDecision({ request: detailedRequest, recipientId: student.user_id, status: decision });
-    }
+    if (student?.user_id) recipientIds.add(student.user_id);
+    const [parents] = await pool.query('SELECT parent_id FROM parent_students WHERE student_id = ?', [request.student_id]);
+    parents.forEach((parent) => recipientIds.add(parent.parent_id));
+  }
+  for (const recipientId of recipientIds) {
+    await notifyPermissionDecision({ request: detailedRequest, recipientId, status: decision });
   }
 
   res.json({ message: 'Permission request updated.', request: detailedRequest });
@@ -2803,6 +6491,84 @@ app.delete('/api/academic-years/:id', requireAuth, authorize('admin'), async (re
   res.json({ message: 'Academic year deleted.' });
 });
 
+function financeAcademicYear(date = new Date()) {
+  const year = date.getFullYear() - (date.getMonth() < 6 ? 1 : 0);
+  return `${year}/${year + 1}`;
+}
+
+app.get('/api/finance/fee-settings', requireAuth, async (req, res) => {
+  if (!['admin', 'dos', 'accountant', 'parent'].includes(req.user.role)) {
+    return res.status(403).json({ error: 'You do not have permission to view school fee settings.' });
+  }
+  const schoolId = Number(req.user.schoolId ?? req.user.school_id);
+  if (!Number.isSafeInteger(schoolId) || schoolId <= 0) {
+    return res.status(403).json({ error: 'Your account must be assigned to a school.' });
+  }
+  const academicYear = String(req.query.academicYear || financeAcademicYear()).trim();
+  if (!/^\d{4}\/\d{4}$/.test(academicYear)) {
+    return res.status(400).json({ error: 'Academic year must use the YYYY/YYYY format.' });
+  }
+
+  if (req.user.role === 'parent') {
+    const [settings] = await pool.query(`
+      SELECT DISTINCT ON (setting.class_name) setting.class_name AS "className",
+        setting.amount, setting.academic_year AS "academicYear"
+      FROM school_fee_class_settings setting
+      WHERE setting.school_id = ?
+        AND EXISTS (
+          SELECT 1 FROM students student
+          JOIN parent_students link ON link.student_id = student.id
+          WHERE student.school_id = setting.school_id
+            AND student.class_name = setting.class_name
+            AND link.parent_id = ?
+        )
+      ORDER BY setting.class_name,
+        (setting.academic_year = ?) DESC, setting.academic_year DESC`,
+    [schoolId, req.user.sub, academicYear]);
+    return res.json({ settings });
+  }
+
+  const [settings] = await pool.query(`
+    SELECT class_name AS "className", amount, academic_year AS "academicYear"
+    FROM school_fee_class_settings
+    WHERE school_id = ? AND academic_year = ?
+    ORDER BY class_name`,
+  [schoolId, academicYear]);
+  return res.json({ settings });
+});
+
+app.put('/api/finance/fee-settings', requireAuth, authorize('admin', 'dos', 'accountant'), async (req, res) => {
+  const schoolId = Number(req.user.schoolId ?? req.user.school_id);
+  if (!Number.isSafeInteger(schoolId) || schoolId <= 0) {
+    return res.status(403).json({ error: 'Your account must be assigned to a school.' });
+  }
+  const className = String(req.body?.className || '').trim();
+  const academicYear = String(req.body?.academicYear || '').trim();
+  const amount = Number(req.body?.amount);
+  if (!className || className.length > 120 || !/^\d{4}\/\d{4}$/.test(academicYear)
+    || !Number.isFinite(amount) || amount <= 0) {
+    return res.status(400).json({ error: 'Choose a class and academic year, and enter a positive fee amount.' });
+  }
+  const [[activeClass]] = await pool.query(`
+    SELECT id FROM students
+    WHERE school_id = ? AND status = 'active' AND class_name = ?
+    LIMIT 1`,
+  [schoolId, className]);
+  if (!activeClass) {
+    return res.status(400).json({ error: 'Choose a class with active students in your school.' });
+  }
+  await pool.query(`
+    INSERT INTO school_fee_class_settings
+      (school_id, class_name, academic_year, amount, updated_by)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (school_id, class_name, academic_year)
+    DO UPDATE SET amount = EXCLUDED.amount, updated_by = EXCLUDED.updated_by,
+      updated_at = CURRENT_TIMESTAMP
+    RETURNING school_id`,
+  [schoolId, className, academicYear, amount, req.user.sub]);
+  return res.json({ message: 'School fee amount saved.' });
+});
+
 app.get('/api/finance/invoices', requireAuth, async (req, res) => {
   const params = []; let query = 'SELECT i.id, i.student_id AS studentId, st.full_name AS studentName, i.invoice_number AS invoiceNumber, i.description, i.amount, i.due_date AS dueDate, i.status FROM invoices i JOIN students st ON st.id = i.student_id';
   if (req.user.role === 'parent') { query += ' JOIN parent_students ps ON ps.student_id = i.student_id WHERE ps.parent_id = ?'; params.push(req.user.sub); }
@@ -2858,14 +6624,149 @@ app.get('/api/finance/budgets', requireAuth, authorize('admin', 'dos', 'accounta
 app.post('/api/finance/budgets', requireAuth, authorize('admin', 'dos', 'accountant'), async (req, res) => { const error = bodyErrors(req.body, [['name', 'Budget name', 120], ['fiscalYear', 'Fiscal year', 20]]); const amount = Number(req.body?.amount); if (error || !Number.isFinite(amount) || amount <= 0) return res.status(400).json({ error: error || 'Budget amount must be positive.' }); const [result] = await pool.query('INSERT INTO budgets (name, fiscal_year, amount, status, created_by) VALUES (?, ?, ?, ?, ?)', [req.body.name.trim(), req.body.fiscalYear.trim(), amount, req.body.status === 'approved' ? 'approved' : 'draft', req.user.sub]); res.status(201).json({ id: result.insertId, message: 'Budget saved.' }); });
 app.post('/api/finance/budgets/upload', requireAuth, authorize('admin', 'dos', 'accountant'), upload.fields([{ name: 'photo', maxCount: 1 }, { name: 'document', maxCount: 1 }]), async (req, res) => { const error = bodyErrors(req.body, [['name', 'Budget name', 120], ['fiscalYear', 'Fiscal year', 20], ['description', 'Description', 10000]]); const amount = Number(req.body?.amount); const files = req.files || {}; if (error || !Number.isFinite(amount) || amount <= 0) { Object.values(files).flat().forEach((file) => fs.rmSync(file.path, { force: true })); return res.status(400).json({ error: error || 'Budget name, description and a positive amount are required.' }); } const fileUrl = (file) => file ? `${process.env.PUBLIC_API_URL || `http://localhost:${port}`}/uploads/${file.filename}` : null; try { const [result] = await pool.query('INSERT INTO budgets (name, fiscal_year, amount, status, created_by, description, photo_url, document_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [req.body.name.trim(), req.body.fiscalYear.trim(), amount, req.body.status === 'approved' ? 'approved' : 'draft', req.user.sub, req.body.description.trim(), fileUrl(files.photo?.[0]), fileUrl(files.document?.[0])]); res.status(201).json({ id: result.insertId, message: 'Budget evidence saved.' }); } catch (uploadError) { Object.values(files).flat().forEach((file) => fs.rmSync(file.path, { force: true })); throw uploadError; } });
 
-app.get('/api/transport/routes', requireAuth, async (_req, res) => { const [rows] = await pool.query('SELECT r.id, r.name, r.bus_number AS busNumber, r.driver_name AS driverName, r.driver_phone AS driverPhone, r.capacity, r.is_active AS isActive, COUNT(st.student_id) AS assignedCount, GREATEST(r.capacity - COUNT(st.student_id), 0) AS availableCapacity FROM transport_routes r LEFT JOIN student_transport st ON st.route_id = r.id GROUP BY r.id, r.name, r.bus_number, r.driver_name, r.driver_phone, r.capacity, r.is_active ORDER BY r.name'); res.json({ routes: rows }); });
-app.post('/api/transport/routes', requireAuth, authorize('admin', 'dos', 'accountant'), async (req, res) => {
-  const error = bodyErrors(req.body, [['name', 'Route name', 100], ['busNumber', 'Bus number', 40], ['driverName', 'Driver name', 120], ['driverPhone', 'Driver phone', 30]]); const capacity = Number(req.body?.capacity);
-  if (error || !Number.isInteger(capacity) || capacity < 1) return res.status(400).json({ error: error || 'Capacity must be a positive whole number.' });
-  const [result] = await pool.query('INSERT INTO transport_routes (name, bus_number, driver_name, driver_phone, capacity) VALUES (?, ?, ?, ?, ?)', [req.body.name.trim(), req.body.busNumber.trim(), req.body.driverName.trim(), req.body.driverPhone.trim(), capacity]); res.status(201).json({ id: result.insertId, message: 'Transport route created.' });
+app.use('/api/transport', createTransportRouter({
+  pool,
+  requireAuth,
+  authorize,
+  jwt,
+  jwtSecret,
+  runWithSchoolContext,
+  sendPermissionEmail,
+  sendWhatsAppNotification,
+  whatsappDelayMs,
+  publicApiUrl: process.env.PUBLIC_API_URL,
+  port,
+}));
+app.use('/api/library', createLibraryRouter({ pool, requireAuth, authorize, uploadDirectory }));
+app.use('/api/exam-allocation', createExamAllocationRouter({ pool, requireAuth, authorize }));
+app.use('/api/students-health', createStudentsHealthRouter({
+  pool,
+  requireAuth,
+  uploadDirectory,
+  getEffectiveSchoolId,
+  sendHealthEmail,
+  sendWhatsAppNotification,
+  emailConfigured,
+  whatsappConfigured: whatsappEnabled,
+}));
+
+const mobilePaymentRouter = createMobilePaymentRouter({
+  pool,
+  requireAuth,
+  authorize,
+  runWithSchoolContext,
+  sendNotificationToUser,
 });
-app.post('/api/transport/assign', requireAuth, authorize('admin', 'dos', 'accountant'), async (req, res) => { const studentId = Number(req.body?.studentId); const routeId = Number(req.body?.routeId); if (!Number.isInteger(studentId) || !Number.isInteger(routeId) || !req.body.pickupPoint?.trim()) return res.status(400).json({ error: 'Student, route and pickup point are required.' }); const [[route]] = await pool.query('SELECT capacity FROM transport_routes WHERE id = ?', [routeId]); if (!route) return res.status(404).json({ error: 'Transport route not found.' }); const [[existing]] = await pool.query('SELECT route_id AS routeId FROM student_transport WHERE student_id = ?', [studentId]); if (!existing || Number(existing.routeId) !== routeId) { const [[usage]] = await pool.query('SELECT COUNT(*) AS total FROM student_transport WHERE route_id = ?', [routeId]); if (Number(usage.total) >= Number(route.capacity)) return res.status(409).json({ error: 'This route has reached its capacity.' }); } await pool.query('INSERT INTO student_transport (student_id, route_id, pickup_point) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE route_id = VALUES(route_id), pickup_point = VALUES(pickup_point)', [studentId, routeId, req.body.pickupPoint.trim()]); res.status(201).json({ message: 'Student transport assigned.' }); });
-app.get('/api/transport/assignments', requireAuth, async (req, res) => { const params = []; let query = 'SELECT st.student_id AS studentId, s.full_name AS studentName, s.class_name AS className, st.route_id AS routeId, r.name AS routeName, r.bus_number AS busNumber, r.driver_name AS driverName, st.pickup_point AS pickupPoint FROM student_transport st JOIN students s ON s.id = st.student_id JOIN transport_routes r ON r.id = st.route_id'; if (req.user.role === 'student') { query += ' WHERE s.user_id = ?'; params.push(req.user.sub); } else if (req.user.role === 'parent') { query += ' JOIN parent_students ps ON ps.student_id = s.id WHERE ps.parent_id = ?'; params.push(req.user.sub); } else if (!['admin', 'dos', 'teacher', 'accountant', 'librarian'].includes(req.user.role)) return res.status(403).json({ error: 'You do not have permission to view transport assignments.' }); query += ' ORDER BY r.name, s.full_name'; const [rows] = await pool.query(query, params); res.json({ assignments: rows }); });
+app.use('/api/mobile-payments', mobilePaymentRouter);
+app.use('/api/money-tracking', createMoneyTrackingRouter({
+  pool,
+  requireAuth,
+  authorize,
+  runWithSchoolContext,
+  sendNotificationToUser,
+}));
+app.use('/api/pocket-money', createPocketMoneyRouter({
+  pool,
+  requireAuth,
+  authorize,
+  runWithSchoolContext,
+  sendNotificationToUser,
+}));
+
+const ussdHandler = createUssdHandler({
+  pool,
+  runWithSchoolContext,
+  payments: mobilePaymentRouter,
+  sendNotificationToUser,
+});
+app.post('/', ussdHandler);
+app.post('/api/ussd', ussdHandler);
+
+const budgetRouter = createBudgetRouter({
+  pool,
+  requireAuth,
+  authorize,
+  sendNotificationToUser,
+  runWithSchoolContext,
+  publicApiUrl: process.env.PUBLIC_API_URL || process.env.RENDER_EXTERNAL_URL || `http://localhost:${port}`,
+});
+app.use('/api/budget-management', budgetRouter);
+
+app.use('/api/uniform-finance', createSchoolSupplyFinanceRouter({
+  pool,
+  requireAuth,
+  authorize,
+  tablePrefix: 'uniform',
+  label: 'uniform',
+}));
+
+app.use('/api/finance/payment-summary', createFinancePaymentSummaryRouter({
+  pool,
+  requireAuth,
+  authorize,
+  getEffectiveSchoolId,
+  isPlatformAdminRole,
+}));
+
+app.use('/api/finance/payment-history', createFinancePaymentHistoryRouter({
+  pool,
+  requireAuth,
+  authorize,
+  getEffectiveSchoolId,
+  isPlatformAdminRole,
+  sendPermissionEmail,
+  publicAppUrl: allowedOrigin,
+  schoolLogoDirectory: schoolUploadDirectory,
+}));
+
+app.use('/api/finance/payment-category-changes', createFinancePaymentCategoryChangeRouter({
+  pool,
+  requireAuth,
+  authorize,
+  getEffectiveSchoolId,
+  isPlatformAdminRole,
+  sendPermissionEmail,
+  sendWhatsAppNotification,
+  publicAppUrl: allowedOrigin,
+  schoolLogoDirectory: schoolUploadDirectory,
+}));
+
+app.use('/api/material-finance', createSchoolSupplyFinanceRouter({
+  pool,
+  requireAuth,
+  authorize,
+  tablePrefix: 'material',
+  label: 'school material',
+}));
+
+app.use('/api/study-trips', createStudyTripRouter({
+  pool,
+  requireAuth,
+  authorize,
+  upload: studyTripUpload,
+  runWithSchoolContext,
+}));
+
+app.use('/api/feeding', createFeedingRouter({
+  pool,
+  requireAuth,
+  authorize,
+  runWithSchoolContext,
+}));
+
+app.use('/api/recruitment', createRecruitmentRouter({
+  pool,
+  requireAuth,
+  authorize,
+  allowAuthenticationLookup,
+  runWithSchoolContext,
+  getEffectiveSchoolId,
+  uploadDirectory,
+  sendEmail: sendPermissionEmail,
+  sendWhatsAppNotification,
+  frontendOrigin: allowedOrigin,
+  jwtSecret,
+}));
 
 app.get('/api/inventory', requireAuth, authorize('admin', 'dos', 'accountant'), async (_req, res) => { const [rows] = await pool.query("SELECT i.id, i.name, i.category, i.quantity, i.reorder_level AS reorderLevel, i.unit_cost AS unitCost, i.location, COALESCE((SELECT SUM(t.quantity) FROM inventory_transactions t WHERE t.item_id = i.id AND t.type = 'in' AND t.created_at >= date_trunc('month', CURRENT_DATE)::date), 0) AS monthlyAdded FROM inventory_items i ORDER BY i.name"); res.json({ items: rows }); });
 app.post('/api/inventory', requireAuth, authorize('admin', 'dos', 'accountant'), async (req, res) => { const error = bodyErrors(req.body, [['name', 'Item name', 140], ['category', 'Category', 80]]); const quantity = Number(req.body?.quantity); if (error || !Number.isFinite(quantity) || quantity < 0) return res.status(400).json({ error: error || 'A non-negative quantity is required.' }); const connection = await pool.getConnection(); try { await connection.beginTransaction(); const [result] = await connection.query('INSERT INTO inventory_items (name, category, quantity, reorder_level, unit_cost, location, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?)', [req.body.name.trim(), req.body.category.trim(), quantity, Number(req.body.reorderLevel || 0), Number(req.body.unitCost || 0), req.body.location?.trim() || null, req.user.sub]); if (quantity > 0) await connection.query('INSERT INTO inventory_transactions (item_id, type, quantity, note, moved_by) VALUES (?, \'in\', ?, ?, ?)', [result.insertId, quantity, 'Initial stock', req.user.sub]); await connection.commit(); res.status(201).json({ id: result.insertId, message: 'Inventory item created.' }); } catch (error) { await connection.rollback(); throw error; } finally { connection.release(); } });
@@ -2876,17 +6777,30 @@ app.get('/api/inventory/transactions', requireAuth, authorize('admin', 'dos', 'a
 app.get('/api/assets', requireAuth, authorize('admin', 'dos', 'accountant'), async (_req, res) => { const [rows] = await pool.query('SELECT id, name, asset_tag AS assetTag, category, condition_status AS conditionStatus, location, assigned_to AS assignedTo, acquired_on AS acquiredOn FROM assets ORDER BY name'); res.json({ assets: rows }); });
 app.post('/api/assets', requireAuth, authorize('admin', 'dos', 'accountant'), async (req, res) => { const error = bodyErrors(req.body, [['name', 'Asset name', 140], ['assetTag', 'Asset tag', 60], ['category', 'Category', 80]]); if (error) return res.status(400).json({ error }); const [result] = await pool.query('INSERT INTO assets (name, asset_tag, category, condition_status, location, assigned_to, acquired_on) VALUES (?, ?, ?, ?, ?, ?, ?)', [req.body.name.trim(), req.body.assetTag.trim(), req.body.category.trim(), ['new', 'good', 'repair', 'retired'].includes(req.body.conditionStatus) ? req.body.conditionStatus : 'good', req.body.location?.trim() || null, req.body.assignedTo || null, req.body.acquiredOn || null]); res.status(201).json({ id: result.insertId, message: 'Asset recorded.' }); });
 
-app.get('/api/library/books', requireAuth, async (_req, res) => { const [rows] = await pool.query('SELECT id, isbn, title, author, subject, quantity, available_quantity AS availableQuantity, shelf FROM library_books ORDER BY title'); res.json({ books: rows }); });
-app.post('/api/library/books', requireAuth, authorize('admin', 'dos', 'librarian'), async (req, res) => { const error = bodyErrors(req.body, [['title', 'Book title', 180], ['author', 'Author', 140]]); const quantity = Number(req.body?.quantity); if (error || !Number.isInteger(quantity) || quantity < 1) return res.status(400).json({ error: error || 'Quantity must be a positive whole number.' }); const [result] = await pool.query('INSERT INTO library_books (isbn, title, author, subject, quantity, available_quantity, shelf, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [req.body.isbn?.trim() || null, req.body.title.trim(), req.body.author.trim(), req.body.subject?.trim() || null, quantity, quantity, req.body.shelf?.trim() || null, req.user.sub]); res.status(201).json({ id: result.insertId, message: 'Book added.' }); });
-app.get('/api/library/loans', requireAuth, async (req, res) => { let query = 'SELECT l.id, l.book_id AS bookId, b.title, l.student_id AS studentId, s.full_name AS studentName, l.issued_at AS issuedAt, l.due_at AS dueAt, l.returned_at AS returnedAt FROM library_loans l JOIN library_books b ON b.id = l.book_id JOIN students s ON s.id = l.student_id'; const params = []; if (req.user.role === 'student') { query += ' WHERE s.user_id = ?'; params.push(req.user.sub); } else if (req.user.role === 'parent') { query += ' JOIN parent_students ps ON ps.student_id = s.id WHERE ps.parent_id = ?'; params.push(req.user.sub); } else if (!['admin', 'dos', 'librarian'].includes(req.user.role)) return res.status(403).json({ error: 'You do not have permission to view library loans.' }); query += ' ORDER BY l.due_at DESC'; const [rows] = await pool.query(query, params); res.json({ loans: rows }); });
-app.post('/api/library/loans', requireAuth, authorize('admin', 'dos', 'librarian'), async (req, res) => { const bookId = Number(req.body?.bookId); const studentId = Number(req.body?.studentId); if (!Number.isInteger(bookId) || !Number.isInteger(studentId) || !req.body.dueAt) return res.status(400).json({ error: 'Book, student and due date are required.' }); const connection = await pool.getConnection(); try { await connection.beginTransaction(); const [books] = await connection.query('SELECT available_quantity AS availableQuantity FROM library_books WHERE id = ? FOR UPDATE', [bookId]); if (!books[0] || books[0].availableQuantity < 1) { await connection.rollback(); return res.status(409).json({ error: 'This book is not available.' }); } const [result] = await connection.query('INSERT INTO library_loans (book_id, student_id, issued_at, due_at, issued_by) VALUES (?, ?, CURRENT_DATE, ?, ?)', [bookId, studentId, req.body.dueAt, req.user.sub]); await connection.query('UPDATE library_books SET available_quantity = available_quantity - 1 WHERE id = ?', [bookId]); await connection.commit(); res.status(201).json({ id: result.insertId, message: 'Book loan recorded.' }); } catch (error) { await connection.rollback(); throw error; } finally { connection.release(); } });
-app.patch('/api/library/loans/:id/return', requireAuth, authorize('admin', 'dos', 'librarian'), async (req, res) => { const [result] = await pool.query('UPDATE library_loans l JOIN library_books b ON b.id = l.book_id SET l.returned_at = CURRENT_DATE, b.available_quantity = b.available_quantity + 1 WHERE l.id = ? AND l.returned_at IS NULL', [req.params.id]); if (!result.affectedRows) return res.status(404).json({ error: 'Active loan not found.' }); res.json({ message: 'Book returned.' }); });
-
-app.get('/api/feeding/stock', requireAuth, authorize('admin', 'dos', 'accountant'), async (_req, res) => { const [rows] = await pool.query('SELECT id, item_name AS itemName, quantity, unit, reorder_level AS reorderLevel FROM feeding_stock ORDER BY item_name'); res.json({ stock: rows }); });
-app.post('/api/feeding/stock', requireAuth, authorize('admin', 'dos', 'accountant'), async (req, res) => { const error = bodyErrors(req.body, [['itemName', 'Item name', 120], ['unit', 'Unit', 30]]); const quantity = Number(req.body?.quantity); if (error || !Number.isFinite(quantity) || quantity < 0) return res.status(400).json({ error: error || 'A non-negative quantity is required.' }); const [result] = await pool.query('INSERT INTO feeding_stock (item_name, quantity, unit, reorder_level, updated_by) VALUES (?, ?, ?, ?, ?)', [req.body.itemName.trim(), quantity, req.body.unit.trim(), Number(req.body.reorderLevel || 0), req.user.sub]); res.status(201).json({ id: result.insertId, message: 'Feeding stock saved.' }); });
-app.post('/api/feeding/records', requireAuth, authorize('admin', 'dos', 'teacher'), async (req, res) => { const studentId = Number(req.body?.studentId); if (!Number.isInteger(studentId) || !req.body.mealType?.trim()) return res.status(400).json({ error: 'Student and meal type are required.' }); await pool.query('INSERT INTO feeding_records (student_id, feeding_date, served, meal_type, recorded_by) VALUES (?, COALESCE(?, CURRENT_DATE), ?, ?, ?) ON DUPLICATE KEY UPDATE served = VALUES(served), recorded_by = VALUES(recorded_by)', [studentId, req.body.date || null, req.body.served !== false, req.body.mealType.trim(), req.user.sub]); res.status(201).json({ message: 'Feeding record saved.' }); });
-
-app.get('/api/documents', requireAuth, async (req, res) => { const allowed = { admin: ['public', 'admin', 'dos', 'staff', 'parent', 'student'], dos: ['public', 'dos', 'staff', 'parent', 'student'], teacher: ['staff'], accountant: ['staff'], librarian: ['staff'], parent: ['parent'], student: ['student'] }; const visibility = allowed[req.user.role] || []; const placeholders = visibility.map(() => '?').join(','); const [rows] = await pool.query(`SELECT id, title, category, document_type AS documentType, storage_key AS storageKey, mime_type AS mimeType, file_size AS fileSize, visibility, created_at AS createdAt FROM documents WHERE visibility IN(${placeholders}) OR uploaded_by = ? ORDER BY created_at DESC`, [...visibility, req.user.sub]); res.json({ documents: rows }); });
+app.get('/api/documents', requireAuth, async (req, res) => {
+  const allowed = {
+    admin: ['public', 'admin', 'dos', 'staff', 'parent', 'student'],
+    super_admin: ['public', 'admin', 'dos', 'staff', 'parent', 'student'],
+    school_director: ['public', 'admin', 'dos', 'staff', 'parent', 'student'],
+    school_admin: ['public', 'admin', 'dos', 'staff', 'parent', 'student'],
+    dos: ['public', 'dos', 'staff', 'parent', 'student'],
+    teacher: ['staff'],
+    accountant: ['staff'],
+    librarian: ['staff'],
+    parent: ['parent'],
+    student: ['student'],
+  };
+  const visibility = allowed[req.user.role] || [];
+  const visibilityFilter = visibility.length ? `visibility IN (${visibility.map(() => '?').join(', ')}) OR ` : '';
+  const [rows] = await pool.query(
+    `SELECT id, title, category, document_type AS documentType, storage_key AS storageKey, mime_type AS mimeType, file_size AS fileSize, visibility, created_at AS createdAt
+      FROM documents
+      WHERE ${visibilityFilter}uploaded_by = ?
+      ORDER BY created_at DESC`,
+    [...visibility, req.user.sub]
+  );
+  res.json({ documents: rows });
+});
 app.post('/api/documents', requireAuth, authorize('admin', 'dos'), async (req, res) => {
   const error = bodyErrors(req.body, [['title', 'Title', 180], ['storageKey', 'File URL', 255]]);
   const fileSize = Number(req.body?.fileSize || 0);
@@ -2922,11 +6836,134 @@ app.post('/api/documents/upload', requireAuth, authorize('admin', 'dos'), upload
 app.get('/api/homework', requireAuth, async (req, res) => { let query = 'SELECT h.id, h.title, h.description, h.class_id AS classId, h.subject_id AS subjectId, h.teacher_id AS teacherId, h.due_date AS dueDate FROM homework h'; const params = []; if (req.user.role === 'teacher') { query += ' WHERE h.teacher_id = ?'; params.push(req.user.sub); } else if (req.user.role === 'student') { query += ' JOIN student_classes sc ON sc.class_id = h.class_id JOIN students s ON s.id = sc.student_id WHERE s.user_id = ?'; params.push(req.user.sub); } else if (req.user.role === 'parent') { query += ' JOIN student_classes sc ON sc.class_id = h.class_id JOIN parent_students ps ON ps.student_id = sc.student_id WHERE ps.parent_id = ?'; params.push(req.user.sub); } query += ' ORDER BY h.due_date'; const [rows] = await pool.query(query, params); res.json({ homework: rows }); });
 app.post('/api/homework', requireAuth, authorize('admin', 'dos', 'teacher'), async (req, res) => { const ids = [Number(req.body?.classId), Number(req.body?.subjectId)]; const error = bodyErrors(req.body, [['title', 'Title', 180], ['description', 'Description', 5000]]); if (error || !ids.every(Number.isInteger) || !req.body.dueDate) return res.status(400).json({ error: error || 'Class, subject and due date are required.' }); if (req.user.role === 'teacher') { const [assignment] = await pool.query('SELECT 1 FROM teacher_assignments WHERE teacher_id = ? AND class_id = ? AND subject_id = ?', [req.user.sub, ...ids]); if (!assignment.length) return res.status(403).json({ error: 'You can only create homework for your assignments.' }); } const [result] = await pool.query('INSERT INTO homework (title, description, class_id, subject_id, teacher_id, due_date) VALUES (?, ?, ?, ?, ?, ?)', [req.body.title.trim(), req.body.description.trim(), ...ids, req.user.sub, req.body.dueDate]); res.status(201).json({ id: result.insertId, message: 'Homework created.' }); });
 
+app.get('/api/chat/contacts', requireAuth, async (req, res) => {
+  const search = String(req.query.q || '').trim().toLowerCase().slice(0, 80);
+  const pattern = `%${search}%`;
+  const [rows] = await pool.query(`SELECT id, full_name AS fullName, role
+    FROM users WHERE is_active = TRUE AND id <> ?
+      AND (? = '' OR LOWER(full_name) LIKE ? OR LOWER(username) LIKE ?)
+    ORDER BY full_name LIMIT 50`, [req.user.sub, search, pattern, pattern]);
+  res.json({ contacts: rows });
+});
+
+app.get('/api/chat/conversations', requireAuth, async (req, res) => {
+  const [rows] = await pool.query(`SELECT c.id, other.id AS recipientId, other.full_name AS recipientName, other.role AS recipientRole,
+      (SELECT m.body FROM chat_messages m WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastMessage,
+      (SELECT m.attachment_name FROM chat_messages m WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastAttachmentName,
+      (SELECT m.created_at FROM chat_messages m WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastMessageAt,
+      (SELECT COUNT(*) FROM chat_messages m WHERE m.conversation_id = c.id AND m.sender_id <> ?
+        AND m.created_at > COALESCE(mine.last_read_at, TIMESTAMP 'epoch')) AS unreadCount
+    FROM chat_conversations c
+    JOIN chat_conversation_members mine ON mine.conversation_id = c.id AND mine.user_id = ?
+    JOIN users other ON other.id = CASE WHEN c.user_one_id = ? THEN c.user_two_id ELSE c.user_one_id END
+    ORDER BY COALESCE((SELECT MAX(m.created_at) FROM chat_messages m WHERE m.conversation_id = c.id), c.updated_at) DESC`, [req.user.sub, req.user.sub, req.user.sub]);
+  res.json({ conversations: rows });
+});
+
+app.post('/api/chat/conversations', requireAuth, async (req, res) => {
+  const recipientId = Number(req.body?.recipientId);
+  if (!Number.isInteger(recipientId) || recipientId <= 0 || recipientId === Number(req.user.sub)) return res.status(400).json({ error: 'Choose another active user to start a chat.' });
+  const [[recipient]] = await pool.query('SELECT id FROM users WHERE id = ? AND is_active = TRUE LIMIT 1', [recipientId]);
+  if (!recipient) return res.status(404).json({ error: 'Chat recipient not found.' });
+
+  const userOneId = Math.min(Number(req.user.sub), recipientId);
+  const userTwoId = Math.max(Number(req.user.sub), recipientId);
+  const [conversation] = await pool.query(`INSERT INTO chat_conversations (user_one_id, user_two_id, created_by)
+    VALUES (?, ?, ?) ON CONFLICT (user_one_id, user_two_id) DO UPDATE SET updated_at = chat_conversations.updated_at RETURNING id`, [userOneId, userTwoId, req.user.sub]);
+  await pool.query('INSERT INTO chat_conversation_members (conversation_id, user_id) VALUES (?, ?) ON CONFLICT (conversation_id, user_id) DO NOTHING RETURNING user_id', [conversation.insertId, userOneId]);
+  await pool.query('INSERT INTO chat_conversation_members (conversation_id, user_id) VALUES (?, ?) ON CONFLICT (conversation_id, user_id) DO NOTHING RETURNING user_id', [conversation.insertId, userTwoId]);
+  res.status(201).json({ conversationId: conversation.insertId, recipient: { id: recipient.id } });
+});
+
+app.get('/api/chat/conversations/:id/messages', requireAuth, async (req, res) => {
+  const [[membership]] = await pool.query('SELECT last_read_at AS lastReadAt FROM chat_conversation_members WHERE conversation_id = ? AND user_id = ? LIMIT 1', [req.params.id, req.user.sub]);
+  if (!membership) return res.status(404).json({ error: 'Conversation not found.' });
+  const [rows] = await pool.query(`SELECT m.id, m.conversation_id AS conversationId, m.sender_id AS senderId,
+      sender.full_name AS senderName, m.body, m.attachment_name AS attachmentName,
+      m.attachment_mime_type AS attachmentMimeType, m.reply_to_message_id AS replyToId, m.created_at AS createdAt,
+      reply.body AS replyBody, reply.attachment_name AS replyAttachmentName, reply.sender_id AS replySenderId,
+      replySender.full_name AS replySenderName
+    FROM chat_messages m JOIN users sender ON sender.id = m.sender_id
+    LEFT JOIN chat_messages reply ON reply.id = m.reply_to_message_id AND reply.conversation_id = m.conversation_id
+    LEFT JOIN users replySender ON replySender.id = reply.sender_id
+    WHERE m.conversation_id = ? ORDER BY m.id ASC`, [req.params.id]);
+  await pool.query('UPDATE chat_conversation_members SET last_read_at = NOW() WHERE conversation_id = ? AND user_id = ?', [req.params.id, req.user.sub]);
+  res.json({ messages: rows });
+});
+
+app.post('/api/chat/conversations/:id/messages', requireAuth, chatUpload.single('attachment'), async (req, res) => {
+  const body = String(req.body?.body || '').trim();
+  const replyToId = req.body?.replyToId ? Number(req.body.replyToId) : null;
+  const cleanupUpload = () => { if (req.file) fs.rmSync(req.file.path, { force: true }); };
+  if (body.length > 10000 || (!body && !req.file)) { cleanupUpload(); return res.status(400).json({ error: 'Write a message or attach a file (message limit is 10,000 characters).' }); }
+
+  try {
+    const [[membership]] = await pool.query('SELECT 1 FROM chat_conversation_members WHERE conversation_id = ? AND user_id = ? LIMIT 1', [req.params.id, req.user.sub]);
+    if (!membership) { cleanupUpload(); return res.status(404).json({ error: 'Conversation not found.' }); }
+    if (replyToId) {
+      const [[reply]] = await pool.query('SELECT id FROM chat_messages WHERE id = ? AND conversation_id = ? LIMIT 1', [replyToId, req.params.id]);
+      if (!reply) { cleanupUpload(); return res.status(400).json({ error: 'The referenced message is not in this conversation.' }); }
+    }
+    const attachmentName = req.file ? path.basename(req.file.originalname).replace(/[\r\n"]/g, '_').slice(0, 255) : null;
+    const [result] = await pool.query(`INSERT INTO chat_messages
+      (conversation_id, sender_id, body, attachment_path, attachment_name, attachment_mime_type, reply_to_message_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`, [req.params.id, req.user.sub, body || null, req.file?.filename || null, attachmentName, req.file?.mimetype || null, replyToId]);
+    await pool.query('UPDATE chat_conversations SET updated_at = NOW() WHERE id = ?', [req.params.id]);
+    res.status(201).json({ message: { id: result.insertId, conversationId: req.params.id, senderId: req.user.sub, body: body || null, attachmentName, attachmentMimeType: req.file?.mimetype || null, replyToId, createdAt: new Date().toISOString() } });
+  } catch (error) {
+    cleanupUpload();
+    throw error;
+  }
+});
+
+app.get('/api/chat/messages/:id/attachment', requireAuth, async (req, res) => {
+  const [[attachment]] = await pool.query(`SELECT m.attachment_path AS attachmentPath, m.attachment_name AS attachmentName,
+      m.attachment_mime_type AS attachmentMimeType
+    FROM chat_messages m JOIN chat_conversation_members cm ON cm.conversation_id = m.conversation_id
+    WHERE m.id = ? AND cm.user_id = ? LIMIT 1`, [req.params.id, req.user.sub]);
+  if (!attachment?.attachmentPath) return res.status(404).json({ error: 'Attachment not found.' });
+  const filePath = path.join(chatUploadDirectory, path.basename(attachment.attachmentPath));
+  if (!fs.existsSync(filePath)) return res.status(404).json({ error: 'Attachment file is unavailable.' });
+  const safeName = String(attachment.attachmentName || 'attachment').replace(/[\r\n"]/g, '_');
+  const isMedia = /^(image|video|audio)\//i.test(attachment.attachmentMimeType || '');
+  res.type(attachment.attachmentMimeType || 'application/octet-stream');
+  res.setHeader('Content-Disposition', `${isMedia ? 'inline' : 'attachment'}; filename="${safeName}"`);
+  res.sendFile(filePath);
+});
+
 app.get('/api/notifications', requireAuth, async (req, res) => { const [rows] = await pool.query('SELECT id, channel, title, message, sent_at AS sentAt, read_at AS readAt, created_at AS createdAt FROM notifications WHERE recipient_id = ? ORDER BY created_at DESC LIMIT 100', [req.user.sub]); res.json({ notifications: rows }); });
 app.patch('/api/notifications/:id/read', requireAuth, async (req, res) => { const [result] = await pool.query('UPDATE notifications SET read_at = NOW() WHERE id = ? AND recipient_id = ?', [req.params.id, req.user.sub]); if (!result.affectedRows) return res.status(404).json({ error: 'Notification not found.' }); res.json({ message: 'Notification marked as read.' }); });
-app.post('/api/notifications', requireAuth, authorize('admin', 'dos'), async (req, res) => { const recipientId = Number(req.body?.recipientId); const error = bodyErrors(req.body, [['title', 'Title', 180], ['message', 'Message', 5000]]); const channels = ['in_app', 'email', 'sms', 'whatsapp']; if (error || !Number.isInteger(recipientId) || !channels.includes(req.body.channel)) return res.status(400).json({ error: error || 'Recipient, channel, title and message are required.' }); const [result] = await pool.query('INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, ?, ?, ?, NOW())', [recipientId, req.body.channel, req.body.title.trim(), req.body.message.trim()]); if (req.body.channel === 'whatsapp') { const [userRows] = await pool.query('SELECT full_name AS fullName, phone FROM users WHERE id = ? LIMIT 1', [recipientId]); const user = userRows[0]; if (user?.phone) { await sendWhatsAppNotification({ to: user.phone, name: user.fullName || 'Customer', message: req.body.message.trim() }).catch(() => { }); } } res.status(201).json({ id: result.insertId, message: 'Notification queued.' }); });
+app.post('/api/notifications', requireAuth, authorize('admin', 'dos'), async (req, res) => {
+  const recipientId = Number(req.body?.recipientId);
+  const error = bodyErrors(req.body, [['title', 'Title', 180], ['message', 'Message', 5000]]);
+  const channels = ['in_app', 'email', 'sms', 'whatsapp'];
+  if (error || !Number.isInteger(recipientId) || !channels.includes(req.body.channel)) {
+    return res.status(400).json({ error: error || 'Recipient, channel, title and message are required.' });
+  }
+  const [[user]] = await pool.query('SELECT full_name AS fullName, email, phone FROM users WHERE id = ? LIMIT 1', [recipientId]);
+  if (!user) return res.status(404).json({ error: 'Notification recipient was not found.' });
+  const title = req.body.title.trim();
+  const message = req.body.message.trim();
+  const [result] = await pool.query(
+    'INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, ?, ?, ?, NOW())',
+    [recipientId, req.body.channel, title, message],
+  );
+  const delivery = await sendNotificationToUser({
+    recipientId,
+    title,
+    message,
+    context: 'FKAMS manual notification',
+  });
+  const emailStatus = delivery?.email || (!user.email ? 'missing_contact' : 'not_sent');
+  const whatsappStatus = delivery?.whatsapp || (!user.phone ? 'missing_contact' : 'not_sent');
+  return res.status(201).json({
+    id: result.insertId,
+    deliveries: { email: emailStatus, whatsapp: whatsappStatus },
+    message: `Notification recorded. Email: ${emailStatus}; WhatsApp: ${whatsappStatus}.`,
+  });
+});
 
-require('./test-builder-endpoints')({ app, pool, requireAuth, authorize, bodyErrors, positiveNumber });
+require('./test-builder-endpoints')({ app, pool, requireAuth, authorize, bodyErrors, positiveNumber, sendNotificationToUser });
 require('./announcements-endpoints')({ app, pool, requireAuth });
 
 /* ─── Graduates Endpoints ──────────────────────────────────────── */
@@ -3151,9 +7188,107 @@ app.post('/api/academic-years/:id/close', requireAuth, authorize('admin', 'dos')
   }
 });
 
-app.post('/api/behavior', requireAuth, authorize('admin', 'dos', 'teacher'), async (req, res) => { const studentId = Number(req.body?.studentId); const categories = ['excellent', 'good', 'needs_improvement', 'discipline']; const error = bodyErrors(req.body, [['note', 'Behavior note', 3000]]); if (error || !Number.isInteger(studentId) || !categories.includes(req.body.category)) return res.status(400).json({ error: error || 'Student, category and note are required.' }); if (req.user.role === 'teacher' && !(await teacherCanAccessStudent(req.user.sub, studentId))) return res.status(403).json({ error: 'This student is outside your assignment.' }); const connection = await pool.getConnection(); try { await connection.beginTransaction(); const [[student]] = await connection.query('SELECT id, full_name AS fullName, user_id AS userId, conduct_score AS conductScore FROM students WHERE id = ? FOR UPDATE', [studentId]); if (!student) { await connection.rollback(); return res.status(404).json({ error: 'Student not found.' }); } const [[countRow]] = await connection.query("SELECT COUNT(*) AS total FROM behavior_records WHERE student_id = ? AND category = 'needs_improvement'", [studentId]); const deduction = req.body.category === 'discipline' || (req.body.category === 'needs_improvement' && Number(countRow.total) >= 1) ? 2 : 0; const nextScore = Math.max(0, Number(student.conductScore ?? 100) - deduction); const [result] = await connection.query('INSERT INTO behavior_records (student_id, category, note, recorded_by, score_deduction, score_after) VALUES (?, ?, ?, ?, ?, ?)', [studentId, req.body.category, req.body.note.trim(), req.user.sub, deduction, nextScore]); await connection.query('UPDATE students SET conduct_score = ?, conduct_updated_at = IF(? > 0, CURRENT_TIMESTAMP, conduct_updated_at) WHERE id = ?', [nextScore, deduction, studentId]); if (deduction > 0) { const message = `Your conduct score changed by - ${deduction}. Current score: ${nextScore}/100.`; if (student.userId) await connection.query('INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, \'in_app\', ?, ?, NOW())', [student.userId, 'Conduct score updated', message]); await connection.query('INSERT INTO notifications (recipient_id, channel, title, message, sent_at) SELECT ps.parent_id, \'in_app\', ?, ?, NOW() FROM parent_students ps WHERE ps.student_id = ?', ['Student conduct score updated', `${student.fullName}: ${message}`, studentId]); } await connection.commit(); res.status(201).json({ id: result.insertId, deduction, score: nextScore, message: deduction ? `Behavior record saved. ${deduction} points deducted.` : 'Behavior record saved.' }); } catch (behaviorError) { await connection.rollback(); throw behaviorError; } finally { connection.release(); } });
+app.post('/api/behavior', requireAuth, authorize('admin', 'dos', 'teacher'), async (req, res) => {
+  const studentId = Number(req.body?.studentId);
+  const categories = ['excellent', 'good', 'needs_improvement', 'discipline'];
+  const error = bodyErrors(req.body, [['note', 'Behavior note', 3000]]);
+  if (error || !Number.isInteger(studentId) || !categories.includes(req.body.category)) return res.status(400).json({ error: error || 'Student, category and note are required.' });
+  if (req.user.role === 'teacher' && !(await teacherCanAccessStudent(req.user.sub, studentId))) return res.status(403).json({ error: 'This student is outside your assignment.' });
+  const connection = await pool.getConnection();
+  let student;
+  let result;
+  let deduction;
+  let nextScore;
+  try {
+    await connection.beginTransaction();
+    [[student]] = await connection.query('SELECT id, full_name AS fullName, user_id AS userId, conduct_score AS conductScore FROM students WHERE id = ? FOR UPDATE', [studentId]);
+    if (!student) {
+      await connection.rollback();
+      return res.status(404).json({ error: 'Student not found.' });
+    }
+    const [[countRow]] = await connection.query("SELECT COUNT(*) AS total FROM behavior_records WHERE student_id = ? AND category = 'needs_improvement'", [studentId]);
+    deduction = req.body.category === 'discipline' || (req.body.category === 'needs_improvement' && Number(countRow.total) >= 1) ? 2 : 0;
+    nextScore = Math.max(0, Number(student.conductScore ?? 100) - deduction);
+    [result] = await connection.query('INSERT INTO behavior_records (student_id, category, note, recorded_by, score_deduction, score_after) VALUES (?, ?, ?, ?, ?, ?)', [studentId, req.body.category, req.body.note.trim(), req.user.sub, deduction, nextScore]);
+    await connection.query('UPDATE students SET conduct_score = ?, conduct_updated_at = IF(? > 0, CURRENT_TIMESTAMP, conduct_updated_at) WHERE id = ?', [nextScore, deduction, studentId]);
+    if (deduction > 0) {
+      const message = `Your conduct score changed by - ${deduction}. Current score: ${nextScore}/100.`;
+      if (student.userId) await connection.query('INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, \'in_app\', ?, ?, NOW())', [student.userId, 'Conduct score updated', message]);
+      await connection.query('INSERT INTO notifications (recipient_id, channel, title, message, sent_at) SELECT ps.parent_id, \'in_app\', ?, ?, NOW() FROM parent_students ps WHERE ps.student_id = ?', ['Student conduct score updated', `${student.fullName}: ${message}`, studentId]);
+    }
+    await connection.commit();
+  } catch (behaviorError) {
+    await connection.rollback();
+    throw behaviorError;
+  } finally {
+    connection.release();
+  }
+  if (deduction > 0) {
+    const recipients = [];
+    if (student.userId) recipients.push(sendNotificationToUser({
+      recipientId: student.userId,
+      title: 'Conduct score updated',
+      message: `Your conduct score changed by - ${deduction}. Current score: ${nextScore}/100.`,
+      context: 'FKAMS student conduct notification',
+    }));
+    const [parents] = await pool.query('SELECT parent_id AS id FROM parent_students WHERE student_id = ?', [studentId]);
+    recipients.push(...parents.map((parent) => sendNotificationToUser({
+      recipientId: parent.id,
+      title: 'Student conduct score updated',
+      message: `${student.fullName}: Your conduct score changed by - ${deduction}. Current score: ${nextScore}/100.`,
+      context: 'FKAMS student conduct notification',
+    })));
+    await Promise.allSettled(recipients);
+  }
+  res.status(201).json({ id: result.insertId, deduction, score: nextScore, message: deduction ? `Behavior record saved. ${deduction} points deducted.` : 'Behavior record saved.' });
+});
 app.delete('/api/behavior/:id', requireAuth, authorize('admin', 'dos', 'teacher'), async (req, res) => { const recordId = Number(req.params.id); if (!Number.isInteger(recordId)) return res.status(400).json({ error: 'A valid behavior record id is required.' }); const [records] = await pool.query('SELECT student_id AS studentId FROM behavior_records WHERE id = ?', [recordId]); if (!records[0]) return res.status(404).json({ error: 'Behavior record not found.' }); if (req.user.role === 'teacher' && !(await teacherCanAccessStudent(req.user.sub, records[0].studentId))) return res.status(403).json({ error: 'This student is outside your assignment.' }); const studentId = records[0].studentId; const [result] = await pool.query('DELETE FROM behavior_records WHERE id = ?', [recordId]); if (!result.affectedRows) return res.status(404).json({ error: 'Behavior record not found.' }); const [[counts]] = await pool.query("SELECT SUM(category = 'discipline') AS disciplineCount, SUM(category = 'needs_improvement') AS needsCount FROM behavior_records WHERE student_id = ?", [studentId]); const restoredScore = Math.max(0, 100 - (Number(counts.disciplineCount || 0) * 2) - (Math.max(0, Number(counts.needsCount || 0) - 1) * 2)); await pool.query('UPDATE students SET conduct_score = ?, conduct_updated_at = CURRENT_TIMESTAMP WHERE id = ?', [restoredScore, studentId]); res.json({ score: restoredScore, message: 'Behavior record deleted.' }); });
 app.get('/api/behavior', requireAuth, async (req, res) => { const studentId = Number(req.query.studentId); if (!Number.isInteger(studentId)) return res.status(400).json({ error: 'studentId is required.' }); if (req.user.role === 'teacher' && !(await teacherCanAccessStudent(req.user.sub, studentId))) return res.status(403).json({ error: 'This student is outside your assignment.' }); if (req.user.role === 'student' && (await getStudentForUser(req.user)) !== studentId) return res.status(403).json({ error: 'You can only view your own behavior records.' }); if (req.user.role === 'parent') { const [linked] = await pool.query('SELECT 1 FROM parent_students WHERE parent_id = ? AND student_id = ?', [req.user.sub, studentId]); if (!linked.length) return res.status(403).json({ error: 'This student is not linked to your account.' }); } const [[student]] = await pool.query('SELECT conduct_score AS conductScore FROM students WHERE id = ?', [studentId]); const [rows] = await pool.query('SELECT id, category, note, score_deduction AS deduction, score_after AS scoreAfter, created_at AS createdAt FROM behavior_records WHERE student_id = ? ORDER BY created_at DESC', [studentId]); res.json({ score: Number(student?.conductScore ?? 100), records: rows }); });
+app.get('/api/dos/overview/discipline', requireAuth, authorize('admin', 'dos'), async (req, res) => {
+  const schoolId = getEffectiveSchoolId(req.user);
+  if (!isPlatformAdminRole(req.user.role) && !schoolId) return res.status(403).json({ error: 'This account is not assigned to a school.' });
+
+  const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(req.query.month || '') ? req.query.month : todayDate().slice(0, 7);
+  const [year, monthNumber] = month.split('-').map(Number);
+  const nextMonth = new Date(Date.UTC(year, monthNumber, 1)).toISOString().slice(0, 10);
+  const monthStart = `${month}-01`;
+  const schoolFilter = isPlatformAdminRole(req.user.role) ? '' : ' AND s.school_id = ?';
+  const baseParams = [monthStart, nextMonth, ...(schoolFilter ? [schoolId] : [])];
+  const [dailyCounts] = await pool.query(`
+    SELECT CAST(b.created_at AS DATE) AS date, COUNT(*) AS total,
+      COUNT(*) FILTER (WHERE b.category IN ('excellent', 'good')) AS positive,
+      COUNT(*) FILTER (WHERE b.category = 'needs_improvement') AS warning,
+      COUNT(*) FILTER (WHERE b.category = 'discipline') AS serious
+    FROM behavior_records b
+    JOIN students s ON s.id = b.student_id
+    WHERE b.category IN ('excellent', 'good', 'needs_improvement', 'discipline')
+      AND b.created_at >= ? AND b.created_at < ?${schoolFilter}
+    GROUP BY CAST(b.created_at AS DATE)
+    ORDER BY date
+  `, baseParams);
+  const [records] = await pool.query(`
+    SELECT b.id, b.student_id AS studentId, s.full_name AS studentName,
+      s.class_name AS className, b.category, b.note, b.created_at AS createdAt
+    FROM behavior_records b
+    JOIN students s ON s.id = b.student_id
+    WHERE b.category IN ('excellent', 'good', 'needs_improvement', 'discipline')
+      AND b.created_at >= ? AND b.created_at < ?${schoolFilter}
+    ORDER BY b.created_at DESC
+    LIMIT 100
+  `, baseParams);
+
+  res.json({
+    month,
+    dailyCounts: dailyCounts.map((item) => ({
+      date: item.date,
+      total: Number(item.total || 0),
+      positive: Number(item.positive || 0),
+      warning: Number(item.warning || 0),
+      serious: Number(item.serious || 0),
+    })),
+    records,
+  });
+});
 app.get('/api/students/:id/report', requireAuth, async (req, res) => {
   const studentId = Number(req.params.id);
   if (!Number.isInteger(studentId)) return res.status(400).json({ error: 'A valid student id is required.' });
@@ -3231,14 +7366,35 @@ app.get('/api/dos/report-subjects', requireAuth, authorize('dos', 'admin'), asyn
 app.put('/api/dos/reports/:studentId/settings', requireAuth, authorize('dos', 'admin'), async (req, res) => { const studentId = Number(req.params.studentId); const term = String(req.body?.term || '').trim(); const academicYear = String(req.body?.academicYear || '').trim(); if (!Number.isInteger(studentId) || !term || !academicYear) return res.status(400).json({ error: 'Student, term and academic year are required.' }); await pool.query('INSERT INTO student_report_settings (student_id, academic_year, term, updated_by) VALUES (?, ?, ?, ?) ON CONFLICT (student_id) DO UPDATE SET academic_year = EXCLUDED.academic_year, term = EXCLUDED.term, updated_by = EXCLUDED.updated_by, updated_at = CURRENT_TIMESTAMP', [studentId, academicYear, term, req.user.sub]); res.json({ academicYear, term }); });
 app.delete('/api/dos/reports/:studentId/subjects/:subjectId', requireAuth, authorize('dos', 'admin'), async (req, res) => { const studentId = Number(req.params.studentId); const subjectId = Number(req.params.subjectId); if (!Number.isInteger(studentId) || !Number.isInteger(subjectId)) return res.status(400).json({ error: 'Valid student and subject are required.' }); await pool.query('DELETE FROM grades WHERE student_id = ? AND subject_id = ?', [studentId, subjectId]); res.json({ message: 'Subject removed from report.' }); });
 
-app.use((error, _req, res, _next) => { console.error(error); res.status(500).json({ error: 'An unexpected server error occurred.' }); });
+app.use((error, _req, res, _next) => {
+  console.error(error);
+  const databaseUnavailable = ['ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT'].includes(error.code);
+  const status = error.statusCode || (error.code === 'LIMIT_FILE_SIZE' ? 413 : databaseUnavailable ? 503 : 500);
+  const message = status < 500
+    ? error.message
+    : databaseUnavailable
+      ? 'Database connection is unavailable. Check the backend database settings and network access.'
+      : 'An unexpected server error occurred.';
+  res.status(status).json({ error: message });
+});
 
 
 async function startServer() {
   try {
-    await runPendingMigrations(pool);
+    await runWithSchoolContext({ platformAdmin: true }, async () => {
+      await runPendingMigrations(pool);
+      await ensurePermissionRequestsTable();
+      await ensureSecurityGuardTables();
+    });
+    pool.enableTenantIsolation();
+    const [[isolation]] = await pool.query("SELECT current_user = 'fkams_school_isolation_runtime' AS enabled");
+    if (!isolation?.enabled) throw new Error('The FKAMS tenant-restricted database role could not be enabled.');
+    budgetRouter.startNotificationWorker();
     app.listen(port, () => {
       console.log(`FKAMS API listening on http://localhost:${port}`);
+      if (whatsappEnabled) {
+        ensureWhatsAppClient().catch((error) => console.error(`[FKAMS WhatsApp] unable to start client: ${error.message}`));
+      }
       processEnrollmentQueue().catch((error) => console.error(`[FKAMS enrollment queue] ${error.message}`));
       setInterval(() => processEnrollmentQueue().catch((error) => console.error(`[FKAMS enrollment queue] ${error.message}`)), 60 * 1000).unref();
     });

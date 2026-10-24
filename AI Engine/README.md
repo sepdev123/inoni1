@@ -30,25 +30,61 @@ Use these commands in Command Prompt or PowerShell:
 ```cmd
 cd /d "C:\Users\SCOVIA\Desktop\FKAMS\AI Engine"
 python -m venv .venv
-.venv\Scripts\activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8001
+.venv\Scripts\python.exe -m pip install --upgrade pip
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8001
 ```
 
-When the log shows `Application startup complete` followed by `KeyboardInterrupt` and `asyncio.exceptions.CancelledError`, the server did start successfully and was then stopped (usually with `CTRL+C` or by closing the terminal). This is a normal Uvicorn shutdown trace. Start it again and leave that terminal open while using the frontend or running book uploads.
+Before starting Uvicorn, check `http://127.0.0.1:8001/health`. If it responds, the AI Engine is already running; do not start a second copy. Keep the existing server terminal open while using the frontend or uploading books.
 
 If you are using PowerShell, the activation line can also be:
 
 ```powershell
 cd "C:\Users\SCOVIA\Desktop\FKAMS\AI Engine"
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8001
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8001
 ```
 
-> Important: on Windows, use `.venv\Scripts\activate` or `Activate.ps1`, not `source .venv/bin/activate`.
+Calling the virtual environment's `python.exe` directly ensures Uvicorn and dependencies such as `pypdf` are loaded from `.venv`, even when PowerShell activation is disabled or another Python installation is first on `PATH`.
+
+### Fix: `ModuleNotFoundError: No module named 'pypdf'`
+
+This error usually means Uvicorn was launched by a different Python installation than the one containing the AI Engine dependencies. From the `AI Engine` folder, install the dependencies into `.venv` and run Uvicorn with that same interpreter:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8001
+```
+
+### Fix: `WinError 10013` when starting Uvicorn
+
+This usually means another process already owns port `8001`, or Windows has reserved that port. First check whether the AI Engine is already working:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8001/health -TimeoutSec 5
+```
+
+If this returns the health status, leave the current server running and do not start another copy. If it does not respond, identify the listener before stopping anything:
+
+```powershell
+Get-NetTCPConnection -LocalPort 8001 -State Listen |
+  Select-Object LocalAddress, LocalPort, OwningProcess
+```
+
+Stop only a confirmed stale AI Engine process, using its actual PID (or press `CTRL+C` in the terminal where it is running):
+
+```powershell
+Stop-Process -Id <PID>
+```
+
+Then start one development server from the `AI Engine` directory:
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8001
+```
+
+Use `--host 0.0.0.0` only when other devices need to access the service over the network; changing the host does not allow a second server to reuse an occupied port.
 
 ## Fix: old virtual environment points to Python 3.14
 
@@ -72,7 +108,7 @@ py -3.12 -m venv .venv
 python --version
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8001
+python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8001
 ```
 
 The `python --version` command must show `Python 3.12.x` before installing packages.
@@ -91,6 +127,55 @@ Then create the environment using its full path, for example:
 ```
 
 After installing Python, reopen Command Prompt so the updated PATH is loaded.
+
+## Generative AI and predictive analytics
+
+Generative features can use Hugging Face Inference Providers or fall back to a model served by local Ollama. Hugging Face is optional; without `HF_TOKEN`, the engine uses Ollama when available and otherwise reports `local_templates`. Install Ollama on the same server as FKAMS and download the configured model if you want local inference:
+
+```powershell
+winget install --id Ollama.Ollama --exact
+ollama pull qwen2.5:1.5b
+```
+
+Ollama serves the model locally at `http://127.0.0.1:11434`. Set `LOCAL_MODEL_URL`, `LOCAL_MODEL_NAME`, and `LOCAL_MODEL_TIMEOUT_SECONDS` in `.env` only if you need to override the defaults.
+
+### Optional Hugging Face generation and image questions
+
+Create a Hugging Face access token with permission to make calls to Inference Providers. Store it only in `AI Engine/.env` (never in frontend variables or source control):
+
+```dotenv
+HF_TOKEN=hf_your_new_token_here
+HF_TEXT_MODEL=Qwen/Qwen3-4B-Instruct-2507
+HF_VISION_MODEL=Qwen/Qwen2.5-VL-72B-Instruct
+HF_TIMEOUT_SECONDS=90
+```
+
+Restart the AI Engine after changing `.env`. When `HF_TOKEN` is configured, the engine uses Hugging Face for generative assessments and Teacher Q&A. Transient Hugging Face text inference failures (server errors, timeouts, or network errors) are retried up to twice; for text Q&A only, an available local Ollama model is then used as a clearly identified fallback. If no local model is available, the request reports the Hugging Face error. Authentication, quota, and other client errors are not retried. Image questions continue to use Hugging Face only. Attach a JPEG, PNG, or WebP image in Teacher Q&A and ask it to read, explain, or solve the exercise. Uploaded images are validated, resized, and sent to the configured vision model; they are not saved by this endpoint. Hugging Face model access and provider availability depend on the account and model.
+
+Prompts, approved excerpts from uploaded books, and images submitted to Teacher Q&A or image-based assessment generation are sent to Hugging Face when this provider is enabled. Teacher-uploaded assessment images are kept in the AI Engine's local book-image store so the question image remains available when a test is created. Do not include sensitive student details in prompts or images. Attendance, cashflow, student analytics, and their underlying records remain on this server. The frontend displays which provider is active. Hugging Face answers and generated questions require teacher review and are not automatically considered verified.
+
+The AI Learning Assistant is available to students and parents as a Q&A-only experience; its assessment builder, teacher training bank, and staff analytics are not shown to those roles. The caller's role selects a response style: learner-friendly step-by-step tutoring for students, supportive learning guidance for parents, and structured curriculum/assessment assistance for school staff. Role is used for wording, not authorization to view records. The assistant cannot see an individual child's marks, attendance, or fees unless approved context is explicitly provided; do not send those details in a prompt. This role-aware prompt design is not model fine-tuning and cannot guarantee correctness for every possible prompt. New approved books, checked teacher-reviewed questions, and focused evaluations improve grounding; generated answers still need review.
+
+### Teacher review for new answers
+
+Text Q&A uses approved curriculum and teacher-approved school answers first. When no approved source matches, the configured AI answers from general knowledge instead of returning a “no content” response. Safe, non-personal question/answer pairs are stored automatically as **learned** items scoped to that school, without waiting for teacher review. Similar later questions may receive the earlier AI answer as an explicitly unverified hint; approved curriculum always takes priority. Automatically learned answers are never marked approved, are not promoted into curriculum, are not shared across schools, and are capped at the latest 500 per school. Personal/sensitive prompts are excluded from this shared school learning store but remain subject to the private account-memory behavior below. Teachers can still review older pending items using **Review AI answers**. This is school-scoped retrieval, not model-weight fine-tuning; automatically learned AI answers can be wrong.
+
+The Q&A assistant also keeps a private account memory of prompts and answers, including generated assessments and image-question text answers. Explicit statements such as “my name is Pacifique” and volunteered school, grade/class, or location details can be stored as account facts so the same signed-in user can receive personalized examples and ask “what is my name?” later. Relevant conversation context is sent only with that account's subsequent Q&A request; it is kept separate from approved curriculum evidence and is never shared with another account. If Hugging Face is the active provider, relevant memory is sent to Hugging Face together with the new question. The **Forget my AI memory** control deletes that account's saved Q&A history, remembered facts, and current tutoring step. The backend retains at most the latest 500 interactions per account.
+
+For a personalized study request, the assistant asks which subject to start with if none is specified. After the learner selects a subject, it suggests two level-appropriate subtopics and waits for a choice. The tutoring step is retained per account so a short answer such as “1” or “go ahead” continues the right lesson. Lessons use a worked example; practice requests provide questions and invite the learner to answer; “more questions” and “explain more deeply” continue from the current topic. After a lesson, it offers two related next topics. This is conversation-state and retrieval support, not autonomous model training; AI-generated teaching content can still be wrong and should be checked.
+
+Check `http://localhost:8001/health`: `generative_ai.provider` reports the selected provider, `generative_ai.available` reports whether it is configured, `training_data.approved_questions` reports the locally indexed reviewed bank, and `predictive_analytics.available` reports the local analytics engine. If neither a configured Hugging Face token nor an available Ollama model exists, assessment creation explicitly reports `local_templates`; it does not claim those template questions were generated by AI.
+
+The authenticated FKAMS backend sends school-scoped AI requests to this AI Engine:
+
+- Assessment generation uses the selected provider with the requested class, subject, unit, difficulty, reviewed question examples, and verified uploaded sources. Without relevant sources, Hugging Face may use general curriculum knowledge; generated answers are not claimed to be textbook-verified. The engine validates question types and answer shapes. AI-generated questions are marked for teacher review and are not treated as trusted training data automatically.
+- “Add to training bank” stores teacher-reviewed questions for local retrieval and future generation examples. This improves the school's reviewed content bank; it does **not** fine-tune or change the Ollama model's weights. Do not add a question until its prompt and answer have been checked.
+- Curriculum Q&A uses approved locally indexed excerpts and teacher-approved school answers first. If neither matches, the selected model answers from general knowledge and may save a safe answer for similar questions at the same school. These saved answers remain unverified, are kept separate from curriculum sources, and are not a model fine-tune. Hugging Face prompts and relevant prior AI answers are sent to its provider when selected; Ollama stays local.
+- Attendance support uses recorded absences only: fewer than five observed days are skipped, 20% absence triggers a check-in, and 35% triggers prompt support. It does not use behavior records or estimate dropout probability. The thresholds are advisory rules, not a validated prediction.
+- Cashflow uses the average income and expenses of the last three months with recorded transactions. At least three such months are required. The flat forecast does not model seasonality, future events, or a bank balance.
+- Mathematics analysis sends answered questions from the authorized attempt to the local model. The model explains only evidence in the saved question, answer key, response, and any saved work; it must not invent unseen working steps.
+
+These predictive analytics use explicit statistical/rule-based methods and do not train themselves from student records. A real trained prediction model needs representative, accurately labelled historical examples and evaluation by the school; automatically learning from student records or unreviewed model output is intentionally disabled. All outputs are advisory and should be reviewed by school staff. Local model quality and speed depend on server hardware; generated guidance is not a validated diagnosis or prediction of a student's future.
 
 ## Test the API
 
@@ -197,6 +282,7 @@ powershell -Command "$body = @{ source_type = 'teacher'; documents = @(@{ id = '
 ### Upload a complete book
 
 The book uploader archives the original PDF/DOCX/TXT/MD file, extracts readable text page by page, and indexes each page with class, subject, topic, source book, and image metadata. This lets retrieval use the relevant pages instead of treating the whole book as one undifferentiated paragraph.
+Generated questions search verified pages across all uploaded books, matching the selected subject/class/topic instead of being tied to P1 English. Class names such as `P3`, `Primary 3`, and `Level 3` are treated equivalently for book retrieval. If a topic is outside the curriculum map, the teacher may still request questions; Hugging Face uses general knowledge when available sources do not cover it, and the questions remain unverified until reviewed. Relevant textbook illustrations are attached when available. Image references are stored relative to each book's local image directory so moving the project does not leave machine-specific paths behind. Books uploaded before this change may refer to images that were not copied with the project; re-upload those books to extract their images locally. Questions omit missing illustrations rather than showing broken-image icons, and the UI explains when a saved test references an unavailable image. Table-of-contents pages are excluded from assessment sources, and a source-page illustration is preferred over a loose keyword match. Teachers can also attach a JPEG, PNG, or WebP image to an assessment request: Hugging Face vision describes the visible content, generates the requested number of questions from it, and the uploaded image is kept with the questions so it appears in the generated assessment and saved test. The image is an uploaded source, not an AI-generated picture. When a question is added to a test, its local illustration link is saved with the question, and students see it during the test.
 
 From PowerShell 7:
 
@@ -246,7 +332,7 @@ powershell -Command "Invoke-RestMethod http://localhost:8001/api/books | Convert
 
 PowerShell users may run the commands directly. Command Prompt users must prefix them with `powershell -Command` as shown above.
 
-PDF text is indexed automatically. Pages containing images are marked with `has_images`; understanding diagrams and pictures requires a vision-capable provider and teacher review, so the engine does not invent descriptions for images it cannot read.
+PDF text is indexed automatically. Pages containing images are marked with `has_images`; the configured Qwen model is text-only and cannot interpret diagrams or pictures. Add image descriptions from a teacher-reviewed source; do not treat the text model as having read unseen images.
 
 PDF image extraction requires Pillow. Install all upload dependencies before starting the server:
 
@@ -260,38 +346,13 @@ Search imported sources before generating or reviewing a question:
 powershell -Command "Invoke-RestMethod 'http://localhost:8001/api/knowledge/search?q=quadratic%20equations&subject=Mathematics&topic=Algebra' | ConvertTo-Json -Depth 10"
 ```
 
-### Optional ChatGPT/Gemini reference
-
-The engine supports optional OpenAI and Gemini references. Copy `.env.example` to `.env`, add the key for the provider you are authorised to use, and restart the service. Never commit `.env` or expose API keys in frontend code.
-
-```cmd
-copy .env.example .env
-```
-
-For OpenAI or Gemini, first revoke any key that was accidentally shared and create a new key in the provider dashboard. Put replacement keys only in `.env`:
-
-```env
-OPENAI_API_KEY=put-your-new-key-here
-OPENAI_MODEL=gpt-4o-mini
-GEMINI_API_KEY=put-your-new-key-here
-GEMINI_MODEL=gemini-3.6-flash
-AI_PROVIDER_TIMEOUT_SECONDS=45
-AI_CONTEXT_MAX_CHARS=24000
-```
-
-External question generation stops waiting after 45 seconds by default, and uploaded-book context is capped at 24,000 characters. If a provider is still slow, generate fewer questions at once or use the approved local dataset, then restart Uvicorn after changing these settings.
-
-The engine retrieves matching approved local sources before calling Gemini. If no approved source matches, it will not claim a high-confidence answer. Gemini responses remain marked `requires_teacher_review`; external AI output must be reviewed before becoming curriculum training data.
-
-Ask a provider using retrieved local context:
+### Local AI reference
 
 ```cmd
 powershell -Command "$body = @{ provider = 'local'; prompt = 'Explain the discriminant in quadratic equations'; subject = 'Mathematics'; topic = 'Algebra' } | ConvertTo-Json; Invoke-RestMethod -Method Post -Uri http://localhost:8001/api/ai/reference -ContentType 'application/json' -Body $body | ConvertTo-Json -Depth 10"
 ```
 
-Use `provider = 'openai'` or `provider = 'gemini'` only after configuring the corresponding key. External responses are labelled unverified and must be reviewed by a teacher before entering the curriculum dataset.
-
-### Provider-backed question generation
+The reference endpoint uses only locally approved curriculum sources and the local Ollama model. Requests selecting an external provider are rejected.
 
 ### Train from a question-and-answer document
 
@@ -309,20 +370,20 @@ Answer: A group of words that expresses a complete idea.
 
 The parsed questions and answers are shown in the generated-question panel. DOCX paragraphs and Word table cells are both supported, including answer-key sections such as `Answers: 1. A, 2. C` and `Ibisubizo`. Only questions with a non-empty, valid answer are saved to `data/trained_question_bank.json`; question-only documents are reported as skipped instead of receiving invented answers. Legacy `.doc` files are supported on Windows when Microsoft Word and `pywin32` are installed; extraction failures now return a clear upload error; otherwise save the file as `.docx` first.
 
-The assessment generation endpoint accepts `provider`:
+The assessment generation endpoint accepts `provider` for compatibility, but only `local` is allowed:
 
 ```json
 {
 	"subject_name": "Mathematics",
 	"topic": "Algebra",
 	"difficulty": "strong",
-	"provider": "gemini",
+	"provider": "local",
 	"question_types": ["multiple_choice", "open_question"],
 	"counts": {"multiple_choice": 3, "open_question": 2}
 }
 ```
 
-Use `provider: "local"` for the approved deterministic dataset, or `openai`/`gemini` for varied questions generated from matching approved knowledge-base documents. External generation rejects requests with no approved context, removes duplicate prompts, and marks every result `requires_teacher_review`. This is retrieval-augmented generation, not automatic model training: teacher-approved questions must be reviewed before being added to the dataset.
+Requests selecting OpenAI or Gemini are rejected so school data cannot be sent off-server. Assessment questions are generated from the approved local curriculum/question bank and should be reviewed by a teacher before use.
 
 The larger type-specific bank is in `data/advanced_question_bank.json`. Add verified questions under this shape:
 
@@ -358,6 +419,7 @@ Do not copy the displayed response rows such as `status`, `ok`, or `assessment` 
 - `GET /health`
 - `GET /api/assessments/trained?subject=English&class_name=P1&unit=Unit%201`
 - `POST /api/assessments/generate`
+- `POST /api/assessments/answers` (teacher-reviewed suggested answer keys for saved questions)
 - `POST /api/assessments/grade`
 - `GET /api/analytics/student-performance`
 - `GET /api/analytics/students-needing-support`

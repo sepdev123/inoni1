@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import mimetypes
 import os
 import re
 import tempfile
@@ -64,6 +65,77 @@ class BookService:
     def list_books(self) -> List[Dict[str, Any]]:
         return self._load_index()
 
+    def ingest_image(
+        self,
+        filename: str,
+        content: bytes,
+        subject: str,
+        topic: str,
+        class_name: str,
+        description: str,
+    ) -> Dict[str, Any]:
+        book_id = uuid4().hex
+        image_dir = self.books_dir / book_id
+        image_dir.mkdir(parents=True, exist_ok=False)
+        image_name = "uploaded-image.jpg"
+        (image_dir / image_name).write_bytes(content)
+        document = {
+            "id": f"{book_id}-page-1",
+            "subject": subject,
+            "topic": topic,
+            "class_name": class_name,
+            "title": f"Teacher image: {Path(filename).name}",
+            "text": description[:2000],
+            "source_type": "teacher_image",
+            "source_book_id": book_id,
+            "source_file": Path(filename).name,
+            "page": 1,
+            "has_images": True,
+            "image_refs": [image_name],
+            "verified": False,
+        }
+        self.knowledge_service.ingest([document], "teacher_image")
+        index = self._load_index()
+        record = {
+            "id": book_id,
+            "filename": Path(filename).name,
+            "stored_file": str(image_dir / image_name),
+            "subject": subject,
+            "topic": topic,
+            "class_name": class_name,
+            "pages": 1,
+            "indexed_pages": 1,
+            "has_images": True,
+            "verified": False,
+        }
+        index.append(record)
+        self.index_path.write_text(json.dumps(index, indent=2, ensure_ascii=True), encoding="utf-8")
+        return document
+
+    def page_image(self, book_id: str, page_number: int, image_number: int) -> tuple[Path, str] | None:
+        if not re.fullmatch(r"[a-f0-9]{32}", book_id) or page_number < 1 or image_number < 0:
+            return None
+        document = next((
+            item for item in self.knowledge_service.documents
+            if item.get("source_book_id") == book_id
+            and item.get("page") == page_number
+            and (item.get("verified") is True or item.get("source_type") == "teacher_image")
+        ), None)
+        if not document:
+            return None
+        image_refs = document.get("image_refs")
+        if not isinstance(image_refs, list) or image_number >= len(image_refs):
+            return None
+        book_image_dir = (self.books_dir / book_id).resolve()
+        image_name = Path(str(image_refs[image_number])).name
+        image_path = (book_image_dir / image_name).resolve()
+        if not image_path.is_relative_to(book_image_dir) or not image_path.is_file():
+            return None
+        media_type = mimetypes.guess_type(image_path.name)[0]
+        if not media_type or not media_type.startswith("image/") or media_type == "image/svg+xml":
+            return None
+        return image_path, media_type
+
     def _load_index(self) -> List[Dict[str, Any]]:
         if not self.index_path.exists():
             return []
@@ -121,7 +193,7 @@ class BookService:
                         image_name = re.sub(r"[^A-Za-z0-9._-]+", "_", str(getattr(image, "name", f"image-{image_number}.bin")))
                         image_path = image_dir / f"page-{page_number}-image-{image_number}-{image_name}"
                         image_path.write_bytes(image.data)
-                        image_refs.append(str(image_path))
+                        image_refs.append(image_path.name)
                 except Exception:
                     image_refs = []
                 try:
@@ -150,7 +222,7 @@ class BookService:
                     if name.startswith("word/media/") and not name.endswith("/"):
                         image_path = image_dir / Path(name).name
                         image_path.write_bytes(archive.read(name))
-                        image_refs.append(str(image_path))
+                        image_refs.append(image_path.name)
             text = re.sub(r"</w:p>", "\n", xml)
             text = re.sub(r"<[^>]+>", "", text)
             return [{"text": text, "has_images": bool(image_refs), "image_refs": image_refs}]

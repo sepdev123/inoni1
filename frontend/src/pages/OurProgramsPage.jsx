@@ -1,6 +1,7 @@
 import { ArrowLeft, BookOpen, CalendarDays, GraduationCap, Users } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import api from '../lib/api';
+import DigitalLibraryPage from './DigitalLibraryPage';
 import SubjectDetailPage from './our-programs/SubjectDetailPage';
 
 const programs = [
@@ -30,13 +31,14 @@ export default function OurProgramsPage({ onBack, user, autoOpenSubjects = false
     const [subjects, setSubjects] = useState([]);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
-    const [showProgramSubjects, setShowProgramSubjects] = useState(autoOpenSubjects);
+    const shouldAutoOpenSubjects = autoOpenSubjects && user?.role !== 'student';
+    const [showProgramSubjects, setShowProgramSubjects] = useState(shouldAutoOpenSubjects);
 
     useEffect(() => {
-        if (autoOpenSubjects && selectedProgram === 'Blended Learning') {
+        if (shouldAutoOpenSubjects && selectedProgram === 'Blended Learning') {
             setShowProgramSubjects(true);
         }
-    }, [autoOpenSubjects, selectedProgram]);
+    }, [shouldAutoOpenSubjects, selectedProgram]);
 
     useEffect(() => {
         let active = true;
@@ -129,6 +131,16 @@ export default function OurProgramsPage({ onBack, user, autoOpenSubjects = false
         return <SubjectDetailPage subject={selectedSubject} user={user} onBack={() => setSelectedSubject(null)} />;
     }
 
+    if (selectedProgram === 'Digital Library') {
+        return <DigitalLibraryPage
+            user={user}
+            onBack={() => {
+                setSelectedProgram('Blended Learning');
+                setShowProgramSubjects(false);
+            }}
+        />;
+    }
+
     if (showProgramSubjects && selectedProgram === 'Blended Learning') {
         return (
             <div className="min-h-screen bg-[#f4f5f3] px-4 py-6 text-slate-800 sm:px-6 lg:px-8">
@@ -142,13 +154,13 @@ export default function OurProgramsPage({ onBack, user, autoOpenSubjects = false
                         Back to programs
                     </button>
 
-                    <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+                    <div className="teacher-subjects-panel rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
                         <div className="mb-5 flex items-center justify-between gap-3">
                             <div>
                                 <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-cyan-700">Blended Learning</p>
                                 <h3 className="mt-2 font-display text-2xl font-bold text-slate-800">{sectionTitle}</h3>
                             </div>
-                            <div className="flex items-center gap-2 rounded-full bg-cyan-50 px-3 py-2 text-xs font-bold text-cyan-700">
+                            <div className="teacher-subjects-count flex items-center gap-2 rounded-full bg-cyan-50 px-3 py-2 text-xs font-bold text-cyan-700">
                                 <CalendarDays size={14} />
                                 {subjects.length} units
                             </div>
@@ -160,14 +172,14 @@ export default function OurProgramsPage({ onBack, user, autoOpenSubjects = false
                             <div className="rounded-2xl border border-slate-200 bg-slate-50 p-6 text-sm text-slate-500">Loading subjects...</div>
                         ) : subjects.length ? (
                             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                                {subjects.map((item) => (
+                                {subjects.map((item, index) => (
                                     <button
                                         type="button"
                                         key={item.id}
                                         onClick={() => setSelectedSubject(item)}
-                                        className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 text-left transition hover:border-cyan-200 hover:shadow-sm"
+                                        className={`teacher-subject-card teacher-subject-card--${['blue', 'orange', 'purple'][index % 3]} text-left`}
                                     >
-                                        <div className="h-36 w-full overflow-hidden bg-slate-100">
+                                        <div className="teacher-subject-card__image h-36 w-full overflow-hidden bg-slate-100">
                                             <img src={item.image} alt={item.subjectName} className="h-full w-full object-cover" />
                                         </div>
                                         <div className="p-4">

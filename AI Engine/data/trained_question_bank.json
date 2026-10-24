@@ -6019,14 +6019,14 @@
       "source": "teacher_question_document",
       "subject": "Mathematics",
       "unit": "Unit 1",
-      "class_name": "Level 3",
+      "class_name": "P3",
       "training_status": "teacher_approved"
     },
     "options": null,
     "trained": true,
     "training_status": "teacher_approved",
     "subject": "Mathematics",
-    "class_name": "Level 3",
+    "class_name": "P3",
     "unit": "Unit 1"
   },
   {

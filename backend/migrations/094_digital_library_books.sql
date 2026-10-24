@@ -1,0 +1,3 @@
+ALTER TABLE library_books
+  ADD COLUMN IF NOT EXISTS digital_file_key VARCHAR(255) NULL,
+  ADD COLUMN IF NOT EXISTS digital_file_name VARCHAR(255) NULL;
