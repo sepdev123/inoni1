@@ -288,10 +288,6 @@ function createRecruitmentRouter({ pool, requireAuth, authorize, allowAuthentica
     if (error) return res.status(400).json({ error });
     try {
       let schoolId = getEffectiveSchoolId(req.user);
-      if (schoolId == null) {
-        const [schools] = await pool.query("SELECT id FROM schools WHERE school_code = 'DEFAULT' LIMIT 1");
-        schoolId = Number(schools[0]?.id);
-      }
       if (!Number.isInteger(schoolId) || schoolId < 1) return res.status(409).json({ error: 'Assign this account to a school before posting recruitment positions.' });
       const values = mapPositionValues(req.body);
       const [result] = await pool.query(`INSERT INTO recruitment_positions (

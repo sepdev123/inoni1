@@ -8,7 +8,7 @@ const fallback = [
     { id: 'sample-1', title: 'Learning with purpose', category: 'news', description: 'Building confident young learners through curiosity, discipline and care.', photoUrl: null, videoUrl: null, eventDate: '2026-08-01' },
 ];
 
-export default function NewsPage({ language, onLanguageChange, onLogin, onNavigate, t }) {
+export default function NewsPage({ language, onLanguageChange, onLogin, onNavigate, schoolCode = '', t }) {
     const [items, setItems] = useState([]);
     const [query, setQuery] = useState('');
     const [category, setCategory] = useState('all');
@@ -17,9 +17,9 @@ export default function NewsPage({ language, onLanguageChange, onLogin, onNaviga
 
     useEffect(() => {
         let active = true;
-        api.get('/news').then(({ data }) => active && setItems(data.news || [])).catch(() => active && setError('News is temporarily unavailable.'));
+        api.get('/news', { params: schoolCode ? { schoolCode } : undefined }).then(({ data }) => active && setItems(data.news || [])).catch(() => active && setError('News is temporarily unavailable.'));
         return () => { active = false; };
-    }, []);
+    }, [schoolCode]);
 
     const source = items.length ? items : fallback;
     const categories = ['all', ...new Set(source.map((item) => item.category).filter(Boolean))];
@@ -33,7 +33,7 @@ export default function NewsPage({ language, onLanguageChange, onLogin, onNaviga
     return <div className="min-h-screen bg-[#f7f9fc] text-slate-800">
         <ClientNavbar language={language} onLanguageChange={onLanguageChange} onLogin={onLogin} onNavigate={onNavigate} t={t} />
         <main className="pt-[72px]">
-            <section className="relative overflow-hidden bg-[linear-gradient(115deg,#1d2d36_0%,#0e2748_54%,#09285c_100%)] px-5 pb-36 pt-20 text-white sm:px-8 lg:pb-40 lg:pt-24">
+            <section className="relative overflow-hidden bg-[linear-gradient(115deg,#0d4f98_0%,#0b478a_54%,#0d4f98_100%)] px-5 pb-36 pt-20 text-white sm:px-8 lg:pb-40 lg:pt-24">
                 <div className="absolute inset-0 opacity-20" style={{ backgroundImage: 'radial-gradient(#8aa1bb 1px, transparent 1px)', backgroundSize: '38px 38px' }} />
                 <div className="relative mx-auto max-w-7xl">
                     <span className="inline-flex items-center gap-3 rounded-full border border-white/15 bg-white/10 px-5 py-2.5 text-xs font-extrabold uppercase tracking-wider text-slate-100"><span className="text-yellow-300">▣</span> News &amp; updates</span>

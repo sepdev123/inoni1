@@ -1,11 +1,15 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, ArrowRight, ArrowRightLeft, Banknote, Bell, Building2, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, CreditCard, FileBarChart2, History, LayoutDashboard, LogOut, Mail, MapPin, Menu, Phone, Plus, RefreshCw, RotateCcw, Search, Settings2, Shield, SlidersHorizontal, UserRound, Users, X } from 'lucide-react';
+import { Activity, ArrowRight, ArrowRightLeft, Banknote, Bell, BookOpen, Building2, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, CircleDollarSign, ClipboardCheck, CreditCard, Eye, FileBarChart2, FileText, GraduationCap, HardDrive, History, LayoutDashboard, Layers3, LogOut, Mail, MapPin, Menu, Newspaper, Pencil, PieChart, Phone, Plus, RefreshCw, RotateCcw, Search, Settings2, Shield, SlidersHorizontal, UserRound, Users, X } from 'lucide-react';
 import BrandLogo from '../../components/BrandLogo';
 import api from '../../lib/api';
+import { SDMS_CATEGORIES } from '../../data/sdmsStructure';
 
 const FinancePaymentSummaryPage = lazy(() => import('../FinancePaymentSummaryPage'));
 const FinancePaymentHistoryPage = lazy(() => import('../FinancePaymentHistoryPage'));
 const FinancePaymentCategoryChangePage = lazy(() => import('../FinancePaymentCategoryChangePage'));
+const StorageMonitoringPage = lazy(() => import('./StorageMonitoringPage'));
+const SchoolSettlementManagementPage = lazy(() => import('./SchoolSettlementManagementPage'));
+const PrivateFilesWorkspace = lazy(() => import('../PrivateFilesWorkspace'));
 
 const sections = [
   ['dashboard', 'Dashboard', LayoutDashboard],
@@ -16,6 +20,8 @@ const sections = [
   ['notifications', 'Notifications', Bell],
   ['audit', 'Audit logs', Activity],
   ['settings', 'System settings', Settings2],
+  ['private-files', 'Private Files Workspace', FileText],
+  ['publications', 'Publications', Newspaper],
 ];
 const financeSections = [
   ['finance-overview', 'Overview', Banknote],
@@ -30,11 +36,54 @@ const paymentSections = [
   ['payment-history', 'Payment History', History],
   ['payment-category-change', 'Change Payment Category', ArrowRightLeft],
 ];
+const sdmsSections = [
+  ['sdms-dashboard', 'Dashboard', LayoutDashboard],
+  ['sdms-edit', 'View & Edit', Pencil],
+  ['sdms-schools', 'School SDMS', Building2],
+  ['sdms-add-remove', 'Add & Remove', Plus],
+];
+const storageSections = [
+  ['storage-dashboard', 'Dashboard', LayoutDashboard],
+  ['storage-limits', 'Storage Limit Settings', Settings2],
+  ['storage-income', 'Income Pay', Banknote],
+  ['storage-payments', 'Storage Payments', CreditCard],
+  ['storage-included', 'Info Include', CheckCircle2],
+  ['storage-optimization', 'Storage Optimization', HardDrive],
+  ['storage-history', 'Storage History', History],
+  ['storage-support', 'Storage Support', Phone],
+];
+const salarySections = [
+  ['salary-dashboard', 'Salary overview', Banknote],
+  ['salary-commission', 'Platform commission', CircleDollarSign],
+];
 const sectionLabels = Object.fromEntries([
   ...sections.map(([id, label]) => [id, label]),
   ...financeSections.map(([id, label]) => [id, label]),
   ...paymentSections.map(([id, label]) => [id, label]),
+  ...sdmsSections.map(([id, label]) => [id, label]),
+  ...storageSections.map(([id, label]) => [id, label]),
+  ...salarySections.map(([id, label]) => [id, label]),
 ]);
+const superAdminSections = new Set([
+  ...sections.map(([id]) => id),
+  ...financeSections.map(([id]) => id),
+  ...paymentSections.map(([id]) => id),
+  ...sdmsSections.map(([id]) => id),
+  ...storageSections.map(([id]) => id),
+  ...salarySections.map(([id]) => id),
+  'settlement-overview',
+  'settlement-schools',
+  'settlement-accounts',
+  'settlement-history',
+  'settlement-reports',
+]);
+
+function readSuperAdminSection() {
+  const requested = new URLSearchParams(window.location.search).get('superAdminSection')
+    || localStorage.getItem('fkams_super_admin_section');
+  return superAdminSections.has(requested) ? requested : 'dashboard';
+}
+
 const emptyDashboard = {
   schools: { total: 0, active: 0, inactive: 0, pending: 0, rejected: 0 },
   users: { total: 0, students: 0, teachers: 0, directors: 0, admins: 0, accountants: 0, parents: 0 },
@@ -79,9 +128,46 @@ const dateTime = (value) => value ? new Date(value).toLocaleString() : '—';
 const number = (value) => Number(value || 0).toLocaleString();
 
 export default function SuperAdminPlatform({ user, onLogout }) {
-  const [section, setSection] = useState('dashboard');
+  const [section, setSection] = useState(readSuperAdminSection);
   const [mobileMenu, setMobileMenu] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+
+  const navigateSection = useCallback((nextSection) => {
+    if (!superAdminSections.has(nextSection)) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set('superAdminSection', nextSection);
+    window.history.pushState({ ...window.history.state, superAdminSection: nextSection }, '', `${url.pathname}${url.search}${url.hash}`);
+    setSection(nextSection);
+  }, []);
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('superAdminSection') !== section) {
+      url.searchParams.set('superAdminSection', section);
+      window.history.replaceState({ ...window.history.state, superAdminSection: section }, '', `${url.pathname}${url.search}${url.hash}`);
+    }
+    localStorage.setItem('fkams_super_admin_section', section);
+  }, [section]);
+
+  useEffect(() => {
+    const restoreSection = () => {
+      const requested = new URLSearchParams(window.location.search).get('superAdminSection');
+      const nextSection = superAdminSections.has(requested) ? requested : 'dashboard';
+      setSection(nextSection);
+    };
+    window.addEventListener('popstate', restoreSection);
+    return () => window.removeEventListener('popstate', restoreSection);
+  }, []);
+
+  if (section.startsWith('settlement-')) {
+    return <Suspense fallback={<PaymentSectionLoading />}><SchoolSettlementManagementPage onExit={() => navigateSection('dashboard')} /></Suspense>;
+  }
+  if (section === 'private-files') {
+    return <div className="min-h-screen bg-slate-50 p-4 text-slate-800 sm:p-6">
+      <button type="button" onClick={() => navigateSection('dashboard')} className="mb-4 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100">Back to platform dashboard</button>
+      <Suspense fallback={<PaymentSectionLoading />}><PrivateFilesWorkspace user={user} superAdmin /></Suspense>
+    </div>;
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800">
@@ -101,24 +187,49 @@ export default function SuperAdminPlatform({ user, onLogout }) {
         {!collapsed && <p className="mb-2 mt-6 px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">Workspace</p>}
         <nav className="mt-2 flex-1 space-y-1 overflow-y-auto overscroll-contain pr-1">
           {sections.map(([id, label, Icon]) => (
-            <button key={id} type="button" title={collapsed ? label : undefined} onClick={() => { setSection(id); setMobileMenu(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-600 ${collapsed ? 'justify-center px-2' : ''} ${section === id ? 'bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
+            <button key={id} type="button" title={collapsed ? label : undefined} onClick={() => { navigateSection(id); setMobileMenu(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-600 ${collapsed ? 'justify-center px-2' : ''} ${section === id ? 'bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
               <Icon size={17} className={section === id ? 'text-white' : 'text-slate-500'} />{!collapsed && <span>{label}</span>}
               {id === 'applications' && !collapsed && <span className={`ml-auto rounded-full px-2 py-0.5 text-[9px] ${section === id ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'}`}>Review</span>}
             </button>
           ))}
-          <button type="button" title={collapsed ? 'Finance' : undefined} onClick={() => { setSection('finance-overview'); setMobileMenu(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-600 ${collapsed ? 'justify-center px-2' : ''} ${section.startsWith('finance-') ? 'bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
-            <Banknote size={17} className={section.startsWith('finance-') ? 'text-white' : 'text-slate-500'} />{!collapsed && <span>Finance</span>}
+          <button type="button" title={collapsed ? 'SDMS' : undefined} onClick={() => { navigateSection('sdms-dashboard'); setMobileMenu(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-600 ${collapsed ? 'justify-center px-2' : ''} ${section.startsWith('sdms-') ? 'bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
+            <Layers3 size={17} className={section.startsWith('sdms-') ? 'text-white' : 'text-slate-500'} />{!collapsed && <span>SDMS</span>}
           </button>
-          {section.startsWith('finance-') && !collapsed && <div className="ml-4 space-y-1 border-l border-cyan-200 pl-2">
-            {financeSections.map(([id, label, Icon]) => <button key={id} type="button" onClick={() => { setSection(id); setMobileMenu(false); }} className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[11px] font-semibold transition ${section === id ? 'bg-cyan-100 text-cyan-900' : 'text-slate-500 hover:bg-white/70 hover:text-slate-800'}`}>
+          {section.startsWith('sdms-') && !collapsed && <div className="ml-4 space-y-1 border-l border-cyan-200 pl-2">
+            {sdmsSections.map(([id, label, Icon]) => <button key={id} type="button" onClick={() => { navigateSection(id); setMobileMenu(false); }} className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[11px] font-semibold transition ${section === id ? 'bg-cyan-100 text-cyan-900' : 'text-slate-500 hover:bg-white/70 hover:text-slate-800'}`}>
               <Icon size={14} /><span>{label}</span>
             </button>)}
           </div>}
-          <button type="button" title={collapsed ? 'Payment' : undefined} onClick={() => { setSection('payment-summary'); setMobileMenu(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-600 ${collapsed ? 'justify-center px-2' : ''} ${section.startsWith('payment-') ? 'bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
+          <button type="button" title={collapsed ? 'Storage Monitoring' : undefined} onClick={() => { navigateSection('storage-dashboard'); setMobileMenu(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-600 ${collapsed ? 'justify-center px-2' : ''} ${section.startsWith('storage-') ? 'bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
+            <HardDrive size={17} className={section.startsWith('storage-') ? 'text-white' : 'text-slate-500'} />{!collapsed && <span>Storage Monitoring</span>}
+          </button>
+          {section.startsWith('storage-') && !collapsed && <div className="ml-4 space-y-1 border-l border-cyan-200 pl-2">
+            {storageSections.map(([id, label, Icon]) => <button key={id} type="button" onClick={() => { navigateSection(id); setMobileMenu(false); }} className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[11px] font-semibold transition ${section === id ? 'bg-cyan-100 text-cyan-900' : 'text-slate-500 hover:bg-white/70 hover:text-slate-800'}`}>
+              <Icon size={14} /><span>{label}</span>
+            </button>)}
+          </div>}
+          <button type="button" title={collapsed ? 'Finance' : undefined} onClick={() => { navigateSection('finance-overview'); setMobileMenu(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-600 ${collapsed ? 'justify-center px-2' : ''} ${section.startsWith('finance-') ? 'bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
+            <Banknote size={17} className={section.startsWith('finance-') ? 'text-white' : 'text-slate-500'} />{!collapsed && <span>Finance</span>}
+          </button>
+          {section.startsWith('finance-') && !collapsed && <div className="ml-4 space-y-1 border-l border-cyan-200 pl-2">
+            {financeSections.map(([id, label, Icon]) => <button key={id} type="button" onClick={() => { navigateSection(id); setMobileMenu(false); }} className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[11px] font-semibold transition ${section === id ? 'bg-cyan-100 text-cyan-900' : 'text-slate-500 hover:bg-white/70 hover:text-slate-800'}`}>
+              <Icon size={14} /><span>{label}</span>
+            </button>)}
+          </div>}
+          <button type="button" title={collapsed ? 'Salary' : undefined} onClick={() => { navigateSection('salary-dashboard'); setMobileMenu(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-600 ${collapsed ? 'justify-center px-2' : ''} ${section.startsWith('salary-') ? 'bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
+            <CircleDollarSign size={17} className={section.startsWith('salary-') ? 'text-white' : 'text-slate-500'} />{!collapsed && <span>Salary</span>}
+          </button>
+          {section.startsWith('salary-') && !collapsed && <div className="ml-4 space-y-1 border-l border-cyan-200 pl-2">
+            {salarySections.map(([id, label, Icon]) => <button key={id} type="button" onClick={() => { navigateSection(id); setMobileMenu(false); }} className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[11px] font-semibold transition ${section === id ? 'bg-cyan-100 text-cyan-900' : 'text-slate-500 hover:bg-white/70 hover:text-slate-800'}`}><Icon size={14} /><span>{label}</span></button>)}
+          </div>}
+          <button type="button" title={collapsed ? 'School Settlement Management' : undefined} onClick={() => { navigateSection('settlement-overview'); setMobileMenu(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-600 ${collapsed ? 'justify-center px-2' : ''} ${section.startsWith('settlement-') ? 'bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
+            <Banknote size={17} className={section.startsWith('settlement-') ? 'text-white' : 'text-slate-500'} />{!collapsed && <span>School Settlement Management</span>}
+          </button>
+          <button type="button" title={collapsed ? 'Payment' : undefined} onClick={() => { navigateSection('payment-summary'); setMobileMenu(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-600 ${collapsed ? 'justify-center px-2' : ''} ${section.startsWith('payment-') ? 'bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
             <CreditCard size={17} className={section.startsWith('payment-') ? 'text-white' : 'text-slate-500'} />{!collapsed && <span>Payment</span>}
           </button>
           {section.startsWith('payment-') && !collapsed && <div className="ml-4 space-y-1 border-l border-cyan-200 pl-2">
-            {paymentSections.map(([id, label, Icon]) => <button key={id} type="button" onClick={() => { setSection(id); setMobileMenu(false); }} className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[11px] font-semibold transition ${section === id ? 'bg-cyan-100 text-cyan-900' : 'text-slate-500 hover:bg-white/70 hover:text-slate-800'}`}>
+            {paymentSections.map(([id, label, Icon]) => <button key={id} type="button" onClick={() => { navigateSection(id); setMobileMenu(false); }} className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[11px] font-semibold transition ${section === id ? 'bg-cyan-100 text-cyan-900' : 'text-slate-500 hover:bg-white/70 hover:text-slate-800'}`}>
               <Icon size={14} /><span>{label}</span>
             </button>)}
           </div>}
@@ -135,26 +246,399 @@ export default function SuperAdminPlatform({ user, onLogout }) {
           <div className="hidden items-center gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-500 sm:flex"><Shield size={15} className="text-emerald-600" /> Super Admin</div>
         </header>
         <div className="mx-auto max-w-[1500px] p-4 sm:p-7">
-          {section === 'dashboard' && <DashboardSection user={user} onSection={setSection} />}
+          {section === 'dashboard' && <DashboardSection user={user} onSection={navigateSection} />}
           {section === 'schools' && <SchoolsSection />}
           {section === 'applications' && <SchoolsSection applicationsOnly />}
+          {section === 'sdms-dashboard' && <SdmsDashboardSection />}
+          {section === 'sdms-edit' && <SdmsManagementSection mode="edit" />}
+          {section === 'sdms-schools' && <SdmsManagementSection mode="schools" />}
+          {section === 'sdms-add-remove' && <SdmsAddRemoveSection />}
+          {section.startsWith('storage-') && <Suspense fallback={<PaymentSectionLoading />}><StorageMonitoringPage activePage={section} onNavigate={navigateSection} /></Suspense>}
           {section === 'users' && <UsersSection />}
           {section === 'reports' && <ReportsSection />}
           {section === 'notifications' && <NotificationsSection />}
           {section === 'audit' && <AuditSection />}
           {section === 'settings' && <SettingsSection />}
+          {section === 'publications' && <PublicationsSection />}
           {section.startsWith('finance-') && <FinanceSection key={section} category={section === 'finance-overview' ? '' : section.replace('finance-', '')} />}
           {section === 'payment-summary' && <Suspense fallback={<PaymentSectionLoading />}><FinancePaymentSummaryPage /></Suspense>}
           {section === 'payment-history' && <Suspense fallback={<PaymentSectionLoading />}><FinancePaymentHistoryPage user={user} /></Suspense>}
           {section === 'payment-category-change' && <Suspense fallback={<PaymentSectionLoading />}><FinancePaymentCategoryChangePage /></Suspense>}
+          {section.startsWith('salary-') && <PlatformSalarySection section={section} />}
         </div>
       </main>
     </div>
   );
 }
 
+function PublicationsSection() {
+  const [publications, setPublications] = useState([]);
+  const [query, setQuery] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    api.get('/publications')
+      .then(({ data }) => {
+        if (active) setPublications(data.publications || []);
+      })
+      .catch((requestError) => {
+        if (active) setError(requestError.response?.data?.error || 'Publications could not be loaded.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
+
+  const visiblePublications = publications.filter((item) => (
+    `${item.title || ''} ${item.category || ''} ${item.body || ''} ${item.description || ''}`
+      .toLocaleLowerCase()
+      .includes(query.trim().toLocaleLowerCase())
+  ));
+
+  return <section className="space-y-5">
+    <header className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-cyan-700">Published content</p>
+          <h2 className="mt-1 text-2xl font-black text-slate-900">Publications</h2>
+          <p className="mt-1 text-sm text-slate-500">Public notices and documents are listed here separately from private files.</p>
+        </div>
+        <label className="flex h-11 min-w-60 items-center gap-2 rounded-xl border border-slate-200 px-3 text-slate-500">
+          <Search size={16} />
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search publications" className="min-w-0 flex-1 text-sm text-slate-800 outline-none" />
+        </label>
+      </div>
+      <p className="mt-4 text-xs font-semibold text-slate-500">{visiblePublications.length} publication{visiblePublications.length === 1 ? '' : 's'}</p>
+    </header>
+    {error && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div>}
+    {loading
+      ? <PaymentSectionLoading />
+      : visiblePublications.length
+        ? <div className="grid gap-4 lg:grid-cols-2">
+          {visiblePublications.map((item) => <article key={`${item.kind}-${item.id}`} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="flex items-start justify-between gap-3">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-cyan-50 text-cyan-800"><Newspaper size={19} /></span>
+              <span className="rounded-full bg-slate-100 px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-slate-600">{item.kind === 'document' ? 'Document' : 'Notice'} · {item.category || 'General'}</span>
+            </div>
+            <h3 className="mt-4 text-base font-extrabold text-slate-900">{item.title}</h3>
+            {(item.body || item.description) && <p className="mt-2 line-clamp-4 whitespace-pre-line text-sm leading-6 text-slate-600">{item.body || item.description}</p>}
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 text-xs text-slate-500">
+              <time>{item.publishedAt ? new Date(item.publishedAt).toLocaleDateString() : 'Date unavailable'}</time>
+              {item.kind === 'document' && item.storageKey && <a href={item.storageKey} target="_blank" rel="noreferrer" className="font-bold text-cyan-800 hover:text-cyan-950">Open publication</a>}
+            </div>
+          </article>)}
+        </div>
+        : <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-14 text-center text-sm text-slate-500">{query ? 'No publications match your search.' : 'No public publications are available yet.'}</div>}
+  </section>;
+}
+
 function PaymentSectionLoading() {
   return <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm font-semibold text-slate-500">Loading payment tools…</div>;
+}
+
+function SdmsDashboardSection() {
+  const [data, setData] = useState({ categories: [], catalog: [], schoolsByCategoryCount: [], studentsByCategory: [], schoolsByClassCount: [] });
+  const [schoolCount, setSchoolCount] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  async function load() {
+    setLoading(true); setError('');
+    try {
+      const [{ data: overviewData }, { data: categoryData }] = await Promise.all([
+        api.get('/platform-admin/sdms/overview'),
+        api.get('/platform-admin/sdms/categories'),
+      ]);
+      setData({ ...overviewData, catalog: (categoryData.categories || []).filter((category) => category.isActive) });
+      setSchoolCount(Number(overviewData.totalSchools || 0));
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || 'Unable to load SDMS statistics.');
+    } finally { setLoading(false); }
+  }
+  useEffect(() => { void load(); }, []);
+
+  const categoryStats = new Map(data.categories.map((category) => [category.categoryCode, category]));
+  const charts = [
+    {
+      title: 'Schools by number of categories',
+      description: 'Schools with the widest range of education categories.',
+      rows: data.schoolsByCategoryCount.map((item) => ({ name: item.schoolName, value: Number(item.categoryCount), detail: `${number(item.categoryCount)} categories` })),
+    },
+    {
+      title: 'Students by education category',
+      description: 'Student totals compared across the categories in the system.',
+      rows: data.studentsByCategory.map((item) => ({ name: item.categoryName, value: Number(item.students), detail: `${number(item.students)} students` })),
+    },
+    {
+      title: 'Schools by active class count',
+      description: 'Schools ranked by the number of active SDMS classes.',
+      rows: data.schoolsByClassCount.map((item) => ({ name: item.schoolName, value: Number(item.classes), detail: `${number(item.classes)} classes` })),
+    },
+  ];
+  return <div className="space-y-6">
+    <section className="relative isolate overflow-hidden rounded-3xl bg-gradient-to-br from-[#17333d] via-[#175365] to-[#168594] px-6 py-7 text-white shadow-lg sm:px-8 sm:py-9">
+      <div className="relative flex flex-wrap items-end justify-between gap-4">
+        <div><p className="text-xs font-extrabold uppercase tracking-[0.2em] text-teal-200">School data management</p><h2 className="mt-2 font-display text-3xl font-bold">SDMS platform dashboard</h2><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-200">Compare school categories, student populations and class coverage using live school data.</p></div>
+        <button type="button" onClick={load} disabled={loading} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-2 text-xs font-bold text-white hover:bg-white/20 disabled:opacity-60"><RefreshCw size={15} className={loading ? 'animate-spin' : ''} />Refresh</button>
+      </div>
+    </section>
+    {error && <ErrorBox message={error} onRetry={load} />}
+    <section aria-label="SDMS summary" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      {[
+        ['Schools in SDMS', schoolCount, Building2, 'cyan'],
+        ['Education categories', data.catalog.length, Layers3, 'violet'],
+        ['Active configured classes', data.categories.reduce((sum, item) => sum + Number(item.classes || 0), 0), GraduationCap, 'emerald'],
+        ['Students represented', data.categories.reduce((sum, item) => sum + Number(item.students || 0), 0), Users, 'amber'],
+      ].map(([label, value, Icon, tone]) => <article key={label} className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><span className={`grid h-12 w-12 place-items-center rounded-2xl ${tone === 'cyan' ? 'bg-cyan-50 text-cyan-700' : tone === 'violet' ? 'bg-violet-50 text-violet-700' : tone === 'emerald' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}><Icon size={21} /></span><div><p className="text-xs font-semibold text-slate-500">{label}</p><strong className="mt-1 block text-2xl font-black">{loading ? '—' : number(value)}</strong></div></article>)}
+    </section>
+    <section>
+      <div className="mb-3"><h3 className="font-display text-lg font-bold">Category coverage</h3><p className="mt-1 text-xs text-slate-500">Each ring shows the share of schools represented in that education category.</p></div>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{data.catalog.map((category) => {
+        const stats = categoryStats.get(category.categoryCode) || {};
+        const count = Number(stats.schools || 0);
+        return <article key={category.categoryCode} className="flex min-h-32 items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <DonutMeter value={count} total={schoolCount} color="#0e7490" label={category.categoryName} />
+          <div className="min-w-0"><h4 className="truncate text-sm font-bold">{category.categoryName}</h4><p className="mt-1 text-xs text-slate-500">{number(count)} schools</p><p className="mt-1 text-[10px] text-slate-400">{number(stats.classes)} classes · {number(stats.students)} students</p></div>
+        </article>;
+      })}</div>
+    </section>
+    <section className="space-y-4">
+      {charts.map((chart, chartIndex) => <RankingChart key={chart.title} chart={chart} index={chartIndex} loading={loading} />)}
+    </section>
+  </div>;
+}
+
+function PlatformSalarySection({ section }) {
+  const [data, setData] = useState({ totals: {}, bySchool: [], commission: { amount: 500 }, history: [] });
+  const [amount, setAmount] = useState('500');
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const commissionView = section === 'salary-commission';
+
+  const load = useCallback(async () => {
+    setLoading(true); setError('');
+    try {
+      const { data: response } = await api.get('/payroll/platform/overview');
+      setData(response);
+      setAmount(String(response.commission?.amount ?? 500));
+    } catch (requestError) { setError(requestError.response?.data?.error || 'Unable to load salary platform data.'); }
+    finally { setLoading(false); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  async function saveCommission(event) {
+    event.preventDefault(); setBusy(true); setError(''); setNotice('');
+    try {
+      const { data: response } = await api.put('/payroll/platform/commission', { amount });
+      setNotice(`Platform commission is now ${number(response.amount)} RWF per employee paid.`);
+      await load();
+    } catch (requestError) { setError(requestError.response?.data?.error || 'Unable to save platform commission.'); }
+    finally { setBusy(false); }
+  }
+
+  const maxSchool = Math.max(1, ...(data.bySchool || []).map((item) => Number(item.total || 0)));
+  return <div className="space-y-5">
+    <header className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 pb-4"><div><p className="text-[10px] font-bold uppercase tracking-[0.18em] text-cyan-700">Platform Salary</p><h2 className="mt-1 font-display text-2xl font-bold">{commissionView ? 'Platform commission' : 'Salary overview'}</h2><p className="mt-1 text-xs text-slate-500">Payroll activity and FKAMS platform commission across schools.</p></div><button type="button" onClick={() => void load()} disabled={loading} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold"><RefreshCw size={14} className={loading ? 'animate-spin' : ''} />Refresh</button></header>
+    {error && <ErrorBox message={error} onRetry={() => void load()} />}
+    {notice && <Notice message={notice} />}
+    <section className="grid gap-3 sm:grid-cols-3">{[['Collected today', data.totals?.today], ['Collected this week', data.totals?.week], ['Collected this month', data.totals?.month]].map(([label, value], index) => <article key={label} className={`rounded-xl border p-4 ${index === 0 ? 'border-teal-200 bg-teal-50' : index === 1 ? 'border-sky-200 bg-sky-50' : 'border-amber-200 bg-amber-50'}`}><p className="text-xs font-semibold text-slate-600">{label}</p><p className="mt-2 text-xl font-black">{number(value || 0)} RWF</p></article>)}</section>
+    {commissionView && <SalaryPanel title="Commission rate"><form onSubmit={saveCommission} className="flex flex-wrap items-end gap-3"><label className="min-w-52 text-xs font-semibold text-slate-600">Fee per employee paid<input type="number" min="0" step="1" required value={amount} onChange={(event) => setAmount(event.target.value)} className="mt-1 block w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm" /></label><button disabled={busy} className="rounded-lg bg-teal-800 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50">{busy ? 'Saving…' : 'Save commission'}</button><span className="text-xs text-slate-500">Default: 500 RWF. Commission is stored separately from staff net pay.</span></form></SalaryPanel>}
+    <SalaryPanel title="Schools with highest collected commission"><div className="space-y-4">{(data.bySchool || []).map((school) => <div key={school.schoolId}><div className="mb-1 flex justify-between gap-3 text-xs"><span className="font-semibold text-slate-700">{school.schoolName}</span><span className="text-slate-500">{number(school.total)} RWF · {school.paidRuns} paid runs</span></div><div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-teal-600" style={{ width: `${Math.max(3, (Number(school.total || 0) / maxSchool) * 100)}%` }} /></div></div>)}{!data.bySchool?.length && <EmptyState title="No salary commission collected" body="Commission totals appear when paid payroll runs contain platform fees." />}</div></SalaryPanel>
+    {commissionView && <SalaryPanel title="Commission change history"><div className="overflow-x-auto"><table className="w-full min-w-[420px] text-left text-xs"><thead className="bg-slate-50 text-slate-500"><tr><th className="p-3">Changed</th><th className="p-3">Previous fee</th><th className="p-3">New fee</th><th className="p-3">Changed by</th></tr></thead><tbody>{(data.history || []).map((row) => <tr key={row.id} className="border-t border-slate-100"><td className="p-3">{dateTime(row.createdAt)}</td><td className="p-3">{number(row.previousAmount)} RWF</td><td className="p-3 font-bold">{number(row.nextAmount)} RWF</td><td className="p-3">{row.changedBy || '—'}</td></tr>)}</tbody></table>{!data.history?.length && <p className="py-5 text-center text-xs text-slate-500">No commission changes recorded.</p>}</div></SalaryPanel>}
+  </div>;
+}
+
+function SalaryPanel({ title, children }) {
+  return <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"><h3 className="mb-4 border-b border-slate-100 pb-3 font-display text-sm font-bold text-slate-900">{title}</h3>{children}</section>;
+}
+
+function DonutMeter({ value, total, color = '#0e7490', label }) {
+  const safeTotal = Math.max(1, Number(total) || 0);
+  const ratio = Math.min(1, Math.max(0, Number(value) || 0) / safeTotal);
+  const circumference = 2 * Math.PI * 19;
+  return <div className="relative h-14 w-14 shrink-0" role="img" aria-label={`${label}: ${number(value)} of ${number(total)}`}>
+    <svg viewBox="0 0 48 48" className="-rotate-90"><circle cx="24" cy="24" r="19" fill="none" stroke="#e2e8f0" strokeWidth="5" /><circle cx="24" cy="24" r="19" fill="none" stroke={color} strokeWidth="5" strokeLinecap="round" strokeDasharray={circumference} strokeDashoffset={circumference * (1 - ratio)} /></svg>
+    <span className="absolute inset-0 grid place-items-center text-[11px] font-black text-slate-700">{Math.round(ratio * 100)}%</span>
+  </div>;
+}
+
+function RankingChart({ chart, index, loading }) {
+  const max = Math.max(1, ...chart.rows.map((item) => item.value));
+  const palette = ['bg-cyan-600', 'bg-emerald-500', 'bg-violet-500'];
+  return <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+    <div className="mb-4 flex items-start gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-cyan-50 text-cyan-800">{index === 0 ? <PieChart size={18} /> : index === 1 ? <Users size={18} /> : <BookOpen size={18} />}</span><div><h3 className="font-display text-sm font-bold">{chart.title}</h3><p className="mt-1 text-xs text-slate-500">{chart.description}</p></div></div>
+    {loading ? <Loading /> : chart.rows.length ? <div className="space-y-4">{chart.rows.slice(0, 10).map((item) => <div key={item.name} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5">
+      <div className="flex min-w-0 items-center gap-2"><DonutMeter value={item.value} total={max} color={index === 1 ? '#10b981' : index === 2 ? '#8b5cf6' : '#0891b2'} label={item.name} /><span className="truncate text-xs font-semibold text-slate-700">{item.name}</span></div>
+      <span className="text-[11px] font-bold text-slate-500">{item.detail}</span>
+      <div className="col-span-2 h-2 overflow-hidden rounded-full bg-slate-100"><div className={`h-full rounded-full ${palette[index]}`} style={{ width: `${Math.max(2, item.value * 100 / max)}%` }} /></div>
+    </div>)}</div> : <EmptyState title="No SDMS data yet" body="Category and school comparisons will appear when schools configure their SDMS." />}
+  </article>;
+}
+
+function SdmsManagementSection({ mode }) {
+  const [schools, setSchools] = useState([]);
+  const [schoolTotal, setSchoolTotal] = useState(0);
+  const [schoolPage, setSchoolPage] = useState(1);
+  const [search, setSearch] = useState('');
+  const [selectedId, setSelectedId] = useState('');
+  const [detail, setDetail] = useState(null);
+  const [configuration, setConfiguration] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const editing = mode === 'edit';
+
+  const loadSchools = useCallback(async () => {
+    setLoading(true); setError('');
+    try {
+      const { data } = await api.get('/platform-admin/sdms/schools', { params: { search, page: schoolPage, pageSize: 20 } });
+      setSchools(data.schools || []);
+      setSchoolTotal(Number(data.total || 0));
+    } catch (requestError) { setError(requestError.response?.data?.error || 'Unable to load the school list.'); }
+    finally { setLoading(false); }
+  }, [search, schoolPage]);
+  useEffect(() => { void loadSchools(); }, [loadSchools]);
+
+  async function selectSchool(schoolId) {
+    setSelectedId(String(schoolId)); setDetail(null); setConfiguration(null); setError(''); setNotice('');
+    if (!schoolId) return;
+    try {
+      const { data } = await api.get(`/platform-admin/sdms/schools/${schoolId}`);
+      const classes = normalizeSdmsClasses(data.classes);
+      if (!classes) throw new Error('The school SDMS response has an invalid class list. Refresh the page and try again.');
+      setDetail({ ...data, classes });
+      setConfiguration(toEditableConfiguration(data.configuration, data.school.schoolType));
+    } catch (requestError) { setError(requestError.response?.data?.error || requestError.message || 'Unable to load this school SDMS data.'); }
+  }
+
+  function toggleCategory(category, enabled) {
+    setConfiguration((current) => ({
+      ...current,
+      enabledCategories: { ...current.enabledCategories, [category.id]: enabled },
+      categories: { ...current.categories, [category.id]: enabled ? current.categories[category.id] : [] },
+    }));
+  }
+  function toggleSelection(category, value, selected) {
+    setConfiguration((current) => {
+      const items = current.categories[category.id] || [];
+      return { ...current, categories: { ...current.categories, [category.id]: selected ? [...items, value] : items.filter((item) => item !== value) } };
+    });
+  }
+
+  async function saveStructure() {
+    if (!detail || !configuration) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await api.put(`/platform-admin/sdms/schools/${detail.school.id}`, { schoolType: configuration.schoolType, configuration });
+      await selectSchool(detail.school.id);
+      await loadSchools();
+      setNotice('School SDMS categories and classes have been updated.');
+    } catch (requestError) { setError(requestError.response?.data?.error || 'Unable to save school SDMS changes.'); }
+    finally { setBusy(false); }
+  }
+
+  async function approveSuffix(suffix) {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await api.post(`/sdms/pending-classes/${suffix.sdmsId}/approve`);
+      await selectSchool(detail.school.id);
+      await loadSchools();
+      setNotice(`${suffix.name} approved for ${detail.school.schoolName}.`);
+    } catch (requestError) { setError(requestError.response?.data?.error || 'Unable to approve this class suffix.'); }
+    finally { setBusy(false); }
+  }
+
+  return <div className="space-y-5">
+    <section className="rounded-3xl bg-gradient-to-br from-[#17333d] via-[#175365] to-[#168594] px-6 py-7 text-white shadow-lg sm:px-8">
+      <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-teal-200">Super Admin · SDMS control</p>
+      <h2 className="mt-2 font-display text-3xl font-bold">{editing ? 'View & Edit School Categories' : 'School SDMS'}</h2>
+      <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-200">{editing ? 'Choose a school to add or remove its education categories and synchronize its generated classes.' : 'Search all schools, inspect their categories, classes, subjects and suffixes, and approve pending class suffixes.'}</p>
+    </section>
+    {notice && <Notice message={notice} />}
+    {error && <ErrorBox message={error} onRetry={selectedId ? () => selectSchool(selectedId) : loadSchools} />}
+    <div className="grid gap-5 xl:grid-cols-[minmax(260px,.72fr)_minmax(0,1.8fr)]">
+      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="border-b border-slate-100 p-4"><h3 className="font-display text-sm font-bold">All schools</h3><p className="mt-1 text-[10px] text-slate-500">{number(schoolTotal)} schools · page {schoolPage}</p><label className="relative mt-3 block"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={search} onChange={(event) => { setSearch(event.target.value); setSchoolPage(1); }} placeholder="Search school or code" aria-label="Search schools in SDMS" className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs outline-none focus:border-cyan-600 focus:bg-white" /></label></div>
+        <div className="max-h-[70vh] overflow-y-auto p-2">
+          {loading ? <Loading /> : schools.length ? schools.map((school) => <button key={school.id} type="button" onClick={() => selectSchool(school.id)} className={`mb-1 w-full rounded-xl p-3 text-left transition ${String(selectedId) === String(school.id) ? 'bg-cyan-50 ring-1 ring-cyan-200' : 'hover:bg-slate-50'}`}>
+            <span className="flex items-start justify-between gap-2"><span className="min-w-0"><b className="block truncate text-xs text-slate-800">{school.schoolName}</b><small className="mt-1 block truncate text-[10px] text-slate-500">{school.schoolCode} · {school.district || 'District not specified'}</small></span><StatusBadge status={school.status} /></span>
+            <span className="mt-2 flex gap-3 text-[10px] text-slate-500"><span>{number(school.categories)} categories</span><span>{number(school.classes)} classes</span><span>{number(school.students)} students</span></span>
+          </button>) : <EmptyState title="No schools found" body="Try another school name or code." />}
+        </div>
+        {!loading && schoolTotal > 20 && <Paginator page={schoolPage} pageSize={20} total={schoolTotal} onChange={setSchoolPage} />}
+      </section>
+      <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+        {!detail ? <div className="grid min-h-64 place-items-center text-center"><div><span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-cyan-50 text-cyan-700"><Building2 size={24} /></span><h3 className="mt-4 font-display text-base font-bold">Select a school</h3><p className="mt-1 max-w-sm text-xs leading-5 text-slate-500">Choose a school from the list to review its configured categories, classes, subjects and pending suffixes.</p></div></div> : <>
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4"><div><p className="text-[10px] font-bold uppercase tracking-wider text-cyan-800">Selected school</p><h3 className="mt-1 font-display text-xl font-bold">{detail.school.schoolName}</h3><p className="mt-1 text-xs text-slate-500">{detail.school.schoolCode} · {detail.school.schoolType || 'School type not set'}</p></div><StatusBadge status={detail.school.status} /></div>
+          <div className="mt-4 grid gap-2 sm:grid-cols-3">{[['Categories', new Set((detail.classes || []).filter((item) => item.sdmsStatus === 'active' && item.isActive).map((item) => item.categoryCode)).size], ['Active classes', detail.classes.filter((item) => item.isActive && item.sdmsStatus === 'active').length], ['Pending suffixes', detail.classes.filter((item) => item.sdmsStatus === 'pending').length]].map(([label, value]) => <div key={label} className="rounded-xl bg-slate-50 p-3"><span className="text-[10px] font-semibold text-slate-500">{label}</span><b className="mt-1 block text-lg">{number(value)}</b></div>)}</div>
+
+          {editing && configuration && <section className="mt-5 rounded-2xl border border-cyan-100 bg-cyan-50/40 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3"><div><h4 className="font-display text-sm font-bold">Edit school categories</h4><p className="mt-1 text-[10px] text-slate-500">Add or remove selections; generated classes will be synchronized when saved.</p></div><label className="text-[10px] font-bold text-slate-600">School type<select value={configuration.schoolType} onChange={(event) => setConfiguration((current) => ({ ...current, schoolType: event.target.value }))} className="ml-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs"><option value="private">Private</option><option value="public">Public</option><option value="hybrid">Hybrid</option></select></label></div>
+            <div className="mt-4 space-y-3">{SDMS_CATEGORIES.map((category) => {
+              const choices = sdmsCategoryChoices(category);
+              const selected = configuration.categories[category.id] || [];
+              const enabled = Boolean(configuration.enabledCategories[category.id]);
+              return <fieldset key={category.id} className="rounded-xl border border-slate-200 bg-white p-3">
+                <label className="flex items-center gap-2 text-xs font-bold text-slate-700"><input type="checkbox" checked={enabled} onChange={(event) => toggleCategory(category, event.target.checked)} />{category.label}</label>
+                {enabled && <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{choices.map(([value, label]) => <label key={value} className="flex min-w-0 items-start gap-2 rounded-lg bg-slate-50 px-2.5 py-2 text-[10px] text-slate-600"><input type="checkbox" checked={selected.includes(value)} onChange={(event) => toggleSelection(category, value, event.target.checked)} /><span className="leading-4">{label}</span></label>)}</div>}
+              </fieldset>;
+            })}</div>
+            <div className="mt-4 flex justify-end"><button type="button" disabled={busy} onClick={saveStructure} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-cyan-800 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-900 disabled:opacity-50"><Pencil size={14} />{busy ? 'Saving…' : 'Save SDMS changes'}</button></div>
+          </section>}
+
+          <section className="mt-5"><div className="flex items-center justify-between gap-3"><h4 className="font-display text-sm font-bold">Categories, classes & subjects</h4><span className="text-[10px] text-slate-500">{detail.classes.length} class records</span></div>
+            {detail.classes.length ? <div className="mt-3 space-y-3">{groupSdmsClasses(detail.classes).map(([categoryName, items]) => <div key={categoryName} className="overflow-hidden rounded-xl border border-slate-200">
+              <div className="flex items-center justify-between gap-2 bg-slate-50 px-3 py-2.5"><b className="text-xs">{categoryName}</b><span className="text-[10px] text-slate-500">{items.length} classes</span></div>
+              <div className="divide-y divide-slate-100">{items.map((item) => <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-3">
+                <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><b className="text-xs text-slate-800">{item.name}</b><StatusBadge status={item.isActive ? item.sdmsStatus || 'active' : 'inactive'} />{item.suffix && <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[9px] font-bold text-violet-700">Suffix {item.suffix}</span>}</div><p className="mt-1 text-[10px] text-slate-500">{item.programName || item.levelCode || 'Other class'} · {number(item.students)} students</p><p className="mt-1 break-words text-[10px] text-slate-600">{item.subjects?.length ? item.subjects.join(' · ') : 'No subjects assigned'}</p></div>
+                {item.sdmsStatus === 'pending' && <button type="button" disabled={busy} onClick={() => approveSuffix(item)} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-3 py-2 text-[10px] font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"><CheckCircle2 size={13} />Approve suffix</button>}
+              </div>)}</div>
+            </div>)}</div> : <EmptyState title="No SDMS classes" body="This school has not configured any classes yet." />}
+          </section>
+        </>}
+      </section>
+    </div>
+  </div>;
+}
+
+function toEditableConfiguration(configuration, schoolType) {
+  const validType = ['private', 'public', 'hybrid'].includes(configuration?.schoolType || schoolType) ? configuration?.schoolType || schoolType : 'private';
+  return {
+    schoolType: validType,
+    enabledCategories: Object.fromEntries(SDMS_CATEGORIES.map((category) => [category.id, Boolean(configuration?.enabledCategories?.[category.id])])),
+    categories: Object.fromEntries(SDMS_CATEGORIES.map((category) => [category.id, Array.isArray(configuration?.categories?.[category.id]) ? [...configuration.categories[category.id]] : []])),
+  };
+}
+
+function sdmsCategoryChoices(category) {
+  if (category.sectors) return category.sectors.flatMap(([sectorCode, sectorName, trades]) => trades.map(([tradeCode, tradeName]) => [`${sectorCode}:${tradeCode}`, `${sectorName} · ${tradeName}`]));
+  return (category.programs || category.levels).map((item) => Array.isArray(item) ? item : [item, item]);
+}
+
+function groupSdmsClasses(classes) {
+  const groups = new Map();
+  classes.forEach((item) => {
+    const categoryName = item.categoryName || 'Other classes';
+    groups.set(categoryName, [...(groups.get(categoryName) || []), item]);
+  });
+  return [...groups.entries()];
+}
+
+function normalizeSdmsClasses(value) {
+  if (Array.isArray(value)) return value;
+  if (!value || typeof value !== 'object') return null;
+  for (const candidate of [value.rows, value.items, value.classes]) {
+    if (Array.isArray(candidate)) return candidate;
+  }
+  const entries = Object.values(value);
+  if (!entries.length) return [];
+  return entries.every((item) => item && typeof item === 'object' && 'id' in item && 'name' in item)
+    ? entries : null;
 }
 
 const financeCategoryLabels = {
@@ -427,8 +911,20 @@ function SchoolsSection({ applicationsOnly = false }) {
     try {
       await api.patch(`/platform-admin/schools/${school.id}/status`, { status: nextStatus, reason });
       setNotice(`School ${nextStatus}.`); await load();
+      return true;
     } catch (requestError) { setError(requestError.response?.data?.error || 'Unable to update school status.'); }
     finally { setBusyId(null); }
+    return false;
+  }
+  async function viewSchool(school) {
+    setProfile({ loading: true });
+    try {
+      const response = await api.get(`/platform-admin/schools/${school.id}`);
+      setProfile(response.data);
+    } catch (requestError) {
+      setProfile(null);
+      setError(requestError.response?.data?.error || 'Unable to load school profile.');
+    }
   }
   const title = applicationsOnly ? 'School applications' : 'All schools';
   const hasFilters = Boolean(search || status || province || district || sort !== 'newest');
@@ -441,6 +937,7 @@ function SchoolsSection({ applicationsOnly = false }) {
     setPage(1);
   };
   return <div className="space-y-5">
+    {applicationsOnly && <PendingSdmsApprovals />}
     <section className="relative isolate overflow-hidden rounded-3xl bg-gradient-to-br from-[#17333d] via-[#175365] to-[#168594] px-6 py-7 text-white shadow-lg sm:px-8 sm:py-9">
       <span aria-hidden="true" className="pointer-events-none absolute -right-20 -top-28 -z-10 h-72 w-72 rounded-full border-[36px] border-white/[0.04]" />
       <div className="relative flex flex-wrap items-end justify-between gap-5">
@@ -482,12 +979,8 @@ function SchoolsSection({ applicationsOnly = false }) {
                   <div className="flex items-center gap-3">
                     <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-cyan-100 bg-gradient-to-br from-white to-cyan-50 text-cyan-800 shadow-sm transition group-hover:scale-105"><Building2 size={18} /></span>
                     <span className="min-w-0">
-                  <button type="button" className="max-w-[230px] truncate text-left font-bold text-slate-800 transition hover:text-cyan-700 focus-visible:outline-none focus-visible:underline" onClick={async () => {
-                    setProfile({ loading: true });
-                    try { const response = await api.get(`/platform-admin/schools/${school.id}`); setProfile(response.data); }
-                    catch (requestError) { setProfile(null); setError(requestError.response?.data?.error || 'Unable to load school profile.'); }
-                  }}>{school.schoolName}</button>
-                  <span className="mt-1 block max-w-[230px] truncate text-[11px] text-slate-500">{school.email || 'No email provided'}</span>
+                      <button type="button" className="max-w-[230px] truncate text-left font-bold text-slate-800 transition hover:text-cyan-700 focus-visible:outline-none focus-visible:underline" onClick={() => viewSchool(school)}>{school.schoolName}</button>
+                      <span className="mt-1 block max-w-[230px] truncate text-[11px] text-slate-500">{school.email || 'No email provided'}</span>
                     </span>
                   </div>
                 </td>
@@ -497,14 +990,11 @@ function SchoolsSection({ applicationsOnly = false }) {
                 <td className="px-4 py-4"><span className="flex items-center gap-1.5 whitespace-nowrap text-slate-600"><CalendarDays size={13} className="text-slate-400" />{dateTime(school.createdAt)}</span></td>
                 <td className="px-4 py-3"><StatusBadge status={school.status} /></td>
                 <td className="px-4 py-4"><div className="flex flex-wrap gap-1.5">
-                  {school.status === 'pending' && <>
-                    <button type="button" disabled={busyId === school.id} onClick={() => changeStatus(school, 'active')} className="rounded-lg bg-emerald-50 px-2.5 py-1.5 font-bold text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-50">{busyId === school.id ? 'Saving…' : 'Approve'}</button>
-                    <button type="button" disabled={busyId === school.id} onClick={() => changeStatus(school, 'rejected')} className="rounded-lg bg-rose-50 px-2.5 py-1.5 font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50">Reject</button>
-                  </>}
+                  <button type="button" onClick={() => viewSchool(school)} aria-label={`View ${school.schoolName} application`} className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-50 px-2.5 py-1.5 font-bold text-cyan-800 transition hover:bg-cyan-100"><Eye size={14} />{school.status === 'pending' ? 'Review' : 'View'}</button>
                   {['suspended', 'inactive'].includes(school.status) && <button type="button" disabled={busyId === school.id} onClick={() => changeStatus(school, 'active')} className="rounded-lg bg-emerald-50 px-2.5 py-1.5 font-bold text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-50">Reactivate</button>}
                   {['active', 'approved'].includes(school.status) && <button type="button" disabled={busyId === school.id} onClick={() => changeStatus(school, 'suspended')} className="rounded-lg bg-amber-50 px-2.5 py-1.5 font-bold text-amber-800 transition hover:bg-amber-100 disabled:opacity-50">Suspend</button>}
                   {school.status !== 'archived' && <button type="button" disabled={busyId === school.id} onClick={() => changeStatus(school, 'archived')} className="rounded-lg bg-slate-100 px-2.5 py-1.5 font-bold text-slate-600 transition hover:bg-slate-200 disabled:opacity-50">Archive</button>}
-                  <button type="button" onClick={() => setEditor(school)} className="rounded-lg bg-slate-100 px-2.5 py-1.5 font-bold text-slate-600 transition hover:bg-cyan-100 hover:text-cyan-900">Edit</button>
+                  {school.status !== 'pending' && <button type="button" onClick={() => setEditor(school)} className="rounded-lg bg-slate-100 px-2.5 py-1.5 font-bold text-slate-600 transition hover:bg-cyan-100 hover:text-cyan-900">Edit</button>}
                 </div></td>
               </tr>)}
             </tbody>
@@ -514,8 +1004,315 @@ function SchoolsSection({ applicationsOnly = false }) {
       {!loading && data.total > data.pageSize && <Paginator page={page} pageSize={data.pageSize} total={data.total} onChange={setPage} />}
     </section>
     {editor && <SchoolEditor school={editor.id ? editor : null} onClose={() => setEditor(null)} onSaved={() => { setEditor(null); load(); }} />}
-    {profile && <SchoolProfileModal profile={profile} onClose={() => setProfile(null)} />}
+    {profile && <SchoolProfileModal profile={profile} onClose={() => setProfile(null)} onStatusChange={async (school, nextStatus) => {
+      const updated = await changeStatus(school, nextStatus);
+      if (updated) setProfile(null);
+    }} busyId={busyId} />}
   </div>;
+}
+
+function SdmsAddRemoveSection() {
+  const [schools, setSchools] = useState([]);
+  const [schoolSearch, setSchoolSearch] = useState('');
+  const [categories, setCategories] = useState([]);
+  const [selectedSchoolId, setSelectedSchoolId] = useState('');
+  const [schoolDetail, setSchoolDetail] = useState(null);
+  const [categoryName, setCategoryName] = useState('');
+  const [editingCategoryCode, setEditingCategoryCode] = useState('');
+  const [editedCategoryName, setEditedCategoryName] = useState('');
+  const [classForm, setClassForm] = useState({ className: '', categoryCode: '', programCode: '', programName: '', levelCode: '' });
+  const [editingClassId, setEditingClassId] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const loadCategories = useCallback(async () => {
+    const { data } = await api.get('/platform-admin/sdms/categories');
+    const items = data.categories || [];
+    setCategories(items);
+    setClassForm((current) => ({
+      ...current,
+      categoryCode: items.some((category) => category.isActive && category.categoryCode === current.categoryCode)
+        ? current.categoryCode : items.find((category) => category.isActive)?.categoryCode || '',
+    }));
+  }, []);
+
+  const loadSchools = useCallback(async () => {
+    const { data } = await api.get('/platform-admin/sdms/schools', { params: { search: schoolSearch, page: 1, pageSize: 50 } });
+    setSchools(data.schools || []);
+  }, [schoolSearch]);
+
+  const loadSchoolDetail = useCallback(async (schoolId) => {
+    if (!schoolId) return null;
+    const { data } = await api.get(`/platform-admin/sdms/schools/${schoolId}`);
+    const classes = normalizeSdmsClasses(data.classes);
+    if (!classes) throw new Error('The school classes response is invalid. Refresh and try again.');
+    return { ...data, classes };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    loadCategories()
+      .catch((requestError) => {
+        if (active) setError(requestError.response?.data?.error || requestError.message || 'Unable to load Add & Remove data.');
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [loadCategories]);
+
+  useEffect(() => {
+    let active = true;
+    loadSchools()
+      .catch((requestError) => {
+        if (active) setError(requestError.response?.data?.error || requestError.message || 'Unable to load the school list.');
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [loadSchools]);
+
+  useEffect(() => {
+    let active = true;
+    if (!selectedSchoolId) return undefined;
+    loadSchoolDetail(selectedSchoolId)
+      .then((data) => { if (active) setSchoolDetail(data); })
+      .catch((requestError) => {
+        if (active) setError(requestError.response?.data?.error || requestError.message || 'Unable to load classes for this school.');
+      });
+    return () => { active = false; };
+  }, [loadSchoolDetail, selectedSchoolId]);
+
+  async function refresh() {
+    setError(''); setLoading(true);
+    try {
+      const [, , detail] = await Promise.all([
+        loadCategories(),
+        loadSchools(),
+        selectedSchoolId ? loadSchoolDetail(selectedSchoolId) : Promise.resolve(null),
+      ]);
+      if (selectedSchoolId) setSchoolDetail(detail);
+    } finally { setLoading(false); }
+  }
+
+  async function addCategory(event) {
+    event.preventDefault();
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const { data } = await api.post('/platform-admin/sdms/categories', { categoryName });
+      setCategoryName('');
+      await loadCategories();
+      setClassForm((current) => ({ ...current, categoryCode: data.category.categoryCode }));
+      setNotice(`${data.category.categoryName} is now available for every school.`);
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || 'Unable to add this category.');
+    } finally { setBusy(false); }
+  }
+
+  async function saveCategoryEdit(event) {
+    event.preventDefault();
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const { data } = await api.put(`/platform-admin/sdms/categories/${editingCategoryCode}`, { categoryName: editedCategoryName });
+      setEditingCategoryCode('');
+      setEditedCategoryName('');
+      await Promise.all([loadCategories(), selectedSchoolId ? loadSchoolDetail(selectedSchoolId).then(setSchoolDetail) : Promise.resolve()]);
+      setNotice(`${data.category.categoryName} was updated across the platform.`);
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || 'Unable to rename this category.');
+    } finally { setBusy(false); }
+  }
+
+  async function setCategoryStatus(category, isActive) {
+    if (!isActive && !window.confirm(`Archive ${category.categoryName} across the platform? Its classes in every school will be archived too. Student and historical records will be preserved.`)) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const { data } = await api.patch(`/platform-admin/sdms/categories/${category.categoryCode}`, { isActive });
+      await loadCategories();
+      setNotice(isActive
+        ? `${category.categoryName} restored. Its archived classes can be restored separately.`
+        : `${category.categoryName} and ${number(data.archivedClasses)} classes were archived. Student and historical records were preserved.`);
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || 'Unable to update this category.');
+    } finally { setBusy(false); }
+  }
+
+  async function addClass(event) {
+    event.preventDefault();
+    if (!selectedSchoolId) {
+      setError('Choose a school before adding a class.');
+      return;
+    }
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const request = editingClassId
+        ? api.put(`/platform-admin/sdms/schools/${selectedSchoolId}/classes/${editingClassId}`, classForm)
+        : api.post(`/platform-admin/sdms/schools/${selectedSchoolId}/classes`, classForm);
+      const { data } = await request;
+      setSchoolDetail(await loadSchoolDetail(selectedSchoolId));
+      await loadSchools();
+      setEditingClassId(null);
+      setClassForm((current) => ({ ...current, className: '', programCode: '', programName: '', levelCode: '' }));
+      setNotice(data.message || (editingClassId ? 'Class changes saved.' : 'Class added.'));
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || (editingClassId ? 'Unable to save class changes.' : 'Unable to add this class.'));
+    } finally { setBusy(false); }
+  }
+
+  function editClass(classItem) {
+    setEditingClassId(classItem.id);
+    setClassForm({
+      className: classItem.name || '',
+      categoryCode: classItem.categoryCode || '',
+      programCode: classItem.programCode || '',
+      programName: classItem.programName || '',
+      levelCode: classItem.levelCode || '',
+    });
+    setError('');
+    setNotice('');
+  }
+
+  function cancelClassEdit() {
+    setEditingClassId(null);
+    setClassForm((current) => ({ ...current, className: '', programCode: '', programName: '', levelCode: '' }));
+  }
+
+  async function setClassStatus(classItem, isActive) {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const { data } = await api.patch(`/platform-admin/sdms/schools/${selectedSchoolId}/classes/${classItem.id}`, { isActive });
+      setSchoolDetail(await loadSchoolDetail(selectedSchoolId));
+      await loadSchools();
+      setNotice(data.message || (isActive ? 'Class restored.' : 'Class archived; student and historical records were preserved.'));
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || 'Unable to update this class.');
+    } finally { setBusy(false); }
+  }
+
+  const activeCategories = categories.filter((category) => category.isActive);
+  const activeClasses = schoolDetail?.classes.filter((item) => item.isActive && item.sdmsStatus === 'active') || [];
+  const archivedClasses = schoolDetail?.classes.filter((item) => !item.isActive || item.sdmsStatus !== 'active') || [];
+
+  return <div className="space-y-5">
+    <section className="rounded-3xl bg-gradient-to-br from-[#17333d] via-[#175365] to-[#168594] px-6 py-7 text-white shadow-lg sm:px-8">
+      <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-teal-200">Super Admin · SDMS control</p>
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-display text-3xl font-bold">Add &amp; Remove</h2><p className="mt-2 max-w-3xl text-sm leading-6 text-slate-200">Create and edit platform-wide categories or school classes. Archiving preserves student and historical records.</p></div><button type="button" onClick={() => refresh().catch((requestError) => setError(requestError.response?.data?.error || requestError.message))} disabled={busy || loading} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-2 text-xs font-bold text-white hover:bg-white/20 disabled:opacity-60"><RefreshCw size={15} />Refresh</button></div>
+    </section>
+    {error && <ErrorBox message={error} />}
+    {notice && <Notice message={notice} />}
+    <div className="grid gap-5 xl:grid-cols-2">
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <h3 className="font-display text-base font-bold">Global categories</h3>
+        <p className="mt-1 text-xs leading-5 text-slate-500">A category you add here is available when assigning classes to every school.</p>
+        <form onSubmit={addCategory} className="mt-4 flex flex-wrap gap-2">
+          <input required maxLength={100} value={categoryName} onChange={(event) => setCategoryName(event.target.value)} placeholder="New category name" aria-label="New category name" className="min-h-10 min-w-0 flex-1 rounded-xl border border-slate-200 px-3 text-xs outline-none focus:border-cyan-600" />
+          <button type="submit" disabled={busy || !categoryName.trim()} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-cyan-800 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-900 disabled:opacity-50"><Plus size={14} />Add category</button>
+        </form>
+        <div className="mt-4 divide-y divide-slate-100 border-t border-slate-100">
+          {loading ? <Loading /> : categories.map((category) => <div key={category.categoryCode} className="flex flex-wrap items-center justify-between gap-3 py-3">
+            {editingCategoryCode === category.categoryCode
+              ? <form onSubmit={saveCategoryEdit} className="flex min-w-0 flex-1 flex-wrap gap-2">
+                <input required maxLength={100} value={editedCategoryName} onChange={(event) => setEditedCategoryName(event.target.value)} aria-label={`Edit ${category.categoryName} category name`} className="min-h-9 min-w-0 flex-1 rounded-lg border border-slate-200 px-3 text-xs outline-none focus:border-cyan-600" />
+                <button type="submit" disabled={busy || !editedCategoryName.trim()} className="rounded-lg bg-cyan-800 px-3 py-2 text-[10px] font-bold text-white disabled:opacity-50">Save</button>
+                <button type="button" disabled={busy} onClick={() => setEditingCategoryCode('')} className="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-bold text-slate-600 disabled:opacity-50">Cancel</button>
+              </form>
+              : <div><b className="text-xs text-slate-800">{category.categoryName}</b><p className="mt-1 font-mono text-[10px] text-slate-400">{category.categoryCode} · {category.isActive ? 'Active' : 'Archived'}</p></div>}
+            <div className="flex items-center gap-2">
+              {editingCategoryCode !== category.categoryCode && <button type="button" disabled={busy} onClick={() => { setEditingCategoryCode(category.categoryCode); setEditedCategoryName(category.categoryName); }} className="inline-flex items-center gap-1 rounded-lg bg-cyan-50 px-3 py-2 text-[10px] font-bold text-cyan-800 hover:bg-cyan-100 disabled:opacity-50"><Pencil size={12} />Edit</button>}
+              <button type="button" disabled={busy || editingCategoryCode === category.categoryCode} onClick={() => setCategoryStatus(category, !category.isActive)} className={`rounded-lg px-3 py-2 text-[10px] font-bold disabled:opacity-50 ${category.isActive ? 'bg-rose-50 text-rose-700 hover:bg-rose-100' : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'}`}>{category.isActive ? 'Archive' : 'Restore'}</button>
+            </div>
+          </div>)}
+          {!loading && !categories.length && <p className="py-4 text-xs text-slate-500">No categories found.</p>}
+        </div>
+      </section>
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <h3 className="font-display text-base font-bold">{editingClassId ? 'Edit class details' : 'Add class to a school'}</h3>
+        <p className="mt-1 text-xs leading-5 text-slate-500">{editingClassId ? 'Update the class name, category, program or level.' : 'Choose a global category and enter the class, program and level details.'}</p>
+        <label className="mt-4 grid gap-1.5 text-[10px] font-bold text-slate-600">Find school
+          <input value={schoolSearch} onChange={(event) => setSchoolSearch(event.target.value)} placeholder="Search by school name or code" className="min-h-10 rounded-xl border border-slate-200 px-3 text-xs font-normal outline-none focus:border-cyan-600" />
+        </label>
+        <label className="mt-3 grid gap-1.5 text-[10px] font-bold text-slate-600">School
+          <select value={selectedSchoolId} onChange={(event) => { setSelectedSchoolId(event.target.value); setSchoolDetail(null); setError(''); cancelClassEdit(); }} className="min-h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-normal">
+            <option value="">Choose a school</option>
+            {schools.map((school) => <option key={school.id} value={school.id}>{school.schoolName} · {school.schoolCode}</option>)}
+          </select>
+        </label>
+        <form onSubmit={addClass} className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label className="grid gap-1.5 text-[10px] font-bold text-slate-600">Category
+            <select required value={classForm.categoryCode} onChange={(event) => setClassForm((current) => ({ ...current, categoryCode: event.target.value }))} className="min-h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-normal">
+              <option value="">Choose a category</option>
+              {activeCategories.map((category) => <option key={category.categoryCode} value={category.categoryCode}>{category.categoryName}</option>)}
+            </select>
+          </label>
+          <label className="grid gap-1.5 text-[10px] font-bold text-slate-600">Class name
+            <input required maxLength={80} value={classForm.className} onChange={(event) => setClassForm((current) => ({ ...current, className: event.target.value }))} placeholder="e.g. S1 or Year 1" className="min-h-10 rounded-xl border border-slate-200 px-3 text-xs font-normal outline-none focus:border-cyan-600" />
+          </label>
+          <label className="grid gap-1.5 text-[10px] font-bold text-slate-600">Program code (optional)
+            <input maxLength={40} value={classForm.programCode} onChange={(event) => setClassForm((current) => ({ ...current, programCode: event.target.value }))} className="min-h-10 rounded-xl border border-slate-200 px-3 text-xs font-normal outline-none focus:border-cyan-600" />
+          </label>
+          <label className="grid gap-1.5 text-[10px] font-bold text-slate-600">Program name (optional)
+            <input maxLength={180} value={classForm.programName} onChange={(event) => setClassForm((current) => ({ ...current, programName: event.target.value }))} className="min-h-10 rounded-xl border border-slate-200 px-3 text-xs font-normal outline-none focus:border-cyan-600" />
+          </label>
+          <label className="grid gap-1.5 text-[10px] font-bold text-slate-600">Level (optional)
+            <input maxLength={20} value={classForm.levelCode} onChange={(event) => setClassForm((current) => ({ ...current, levelCode: event.target.value }))} placeholder="e.g. S1, L3, Y1" className="min-h-10 rounded-xl border border-slate-200 px-3 text-xs font-normal outline-none focus:border-cyan-600" />
+          </label>
+          <div className="flex items-end gap-2"><button type="submit" disabled={busy || !selectedSchoolId || !activeCategories.length} className="inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50">{editingClassId ? <Pencil size={14} /> : <Plus size={14} />}{editingClassId ? 'Save changes' : 'Add class'}</button>{editingClassId && <button type="button" disabled={busy} onClick={cancelClassEdit} className="min-h-10 rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-600 disabled:opacity-50">Cancel</button>}</div>
+        </form>
+        {selectedSchoolId && <div className="mt-5 border-t border-slate-100 pt-4">
+          <h4 className="text-xs font-bold text-slate-800">{schoolDetail?.school.schoolName || 'School classes'}</h4>
+          {!schoolDetail ? <Loading /> : <>
+            <div className="mt-2 divide-y divide-slate-100">
+              {activeClasses.map((classItem) => <div key={classItem.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                <div><b className="text-xs">{classItem.name}</b><p className="mt-1 text-[10px] text-slate-500">{classItem.categoryName || 'Other classes'}{classItem.programName ? ` · ${classItem.programName}` : ''}{classItem.levelCode ? ` · ${classItem.levelCode}` : ''}</p></div>
+                <div className="flex items-center gap-2"><button type="button" disabled={busy} onClick={() => editClass(classItem)} className="inline-flex items-center gap-1 rounded-lg bg-cyan-50 px-3 py-2 text-[10px] font-bold text-cyan-800 hover:bg-cyan-100 disabled:opacity-50"><Pencil size={12} />Edit</button><button type="button" disabled={busy} onClick={() => setClassStatus(classItem, false)} className="rounded-lg bg-rose-50 px-3 py-2 text-[10px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50">Archive</button></div>
+              </div>)}
+              {!activeClasses.length && <p className="py-3 text-xs text-slate-500">No active classes in this school.</p>}
+            </div>
+            {!!archivedClasses.length && <details className="mt-3 rounded-xl bg-slate-50 p-3"><summary className="cursor-pointer text-[10px] font-bold text-slate-600">Archived classes ({archivedClasses.length})</summary><div className="mt-2 divide-y divide-slate-200">{archivedClasses.map((classItem) => <div key={classItem.id} className="flex flex-wrap items-center justify-between gap-2 py-2"><div><b className="text-xs">{classItem.name}</b><p className="mt-1 text-[10px] text-slate-500">{classItem.categoryName || 'Other classes'}</p></div><div className="flex items-center gap-2"><button type="button" disabled={busy} onClick={() => editClass(classItem)} className="inline-flex items-center gap-1 rounded-lg bg-cyan-50 px-3 py-2 text-[10px] font-bold text-cyan-800 hover:bg-cyan-100 disabled:opacity-50"><Pencil size={12} />Edit</button><button type="button" disabled={busy} onClick={() => setClassStatus(classItem, true)} className="rounded-lg bg-emerald-50 px-3 py-2 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50">Restore</button></div></div>)}</div></details>}
+          </>}
+        </div>}
+      </section>
+    </div>
+  </div>;
+}
+
+function PendingSdmsApprovals() {
+  const [classes, setClasses] = useState([]);
+  const [busyId, setBusyId] = useState(null);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  async function load() {
+    setError('');
+    try {
+      const { data } = await api.get('/sdms/pending-classes');
+      setClasses(data.classes || []);
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || 'Unable to load pending class suffixes.');
+    }
+  }
+
+  useEffect(() => { load(); }, []);
+
+  async function approve(item) {
+    setBusyId(item.id); setError(''); setNotice('');
+    try {
+      await api.post(`/sdms/pending-classes/${item.id}/approve`);
+      setNotice(`${item.className} approved for ${item.schoolName}.`);
+      await load();
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || 'Unable to approve this class.');
+    } finally { setBusyId(null); }
+  }
+
+  return <section className="rounded-2xl border border-amber-200 bg-white p-5 shadow-sm">
+    <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-display text-lg font-bold">Pending class suffix approvals</h2><p className="mt-1 text-xs text-slate-500">New room groups stay unavailable until a Super Admin approves them.</p></div><button type="button" onClick={load} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600">Refresh</button></div>
+    {error && <p role="alert" className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</p>}
+    {notice && <p role="status" className="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-700">{notice}</p>}
+    <div className="mt-4 divide-y divide-slate-100">{classes.map((item) => <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div><b className="text-sm">{item.className}</b><p className="mt-1 text-xs text-slate-500">{item.schoolName} · {item.categoryName}{item.programName ? ` · ${item.programName}` : ''}</p></div><button type="button" disabled={busyId === item.id} onClick={() => approve(item)} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{busyId === item.id ? 'Approving...' : 'Approve'}</button></div>)}
+      {!classes.length && <p className="py-5 text-center text-xs text-slate-500">No pending class suffixes.</p>}
+    </div>
+  </section>;
 }
 
 function SchoolEditor({ school, onClose, onSaved }) {
@@ -545,15 +1342,84 @@ function SchoolEditor({ school, onClose, onSaved }) {
   </Modal>;
 }
 
-function SchoolProfileModal({ profile, onClose }) {
+function SchoolProfileModal({ profile, onClose, onStatusChange, busyId }) {
   if (profile.loading) return <Modal title="School profile" onClose={onClose}><Loading /></Modal>;
-  const { school, users, statistics } = profile;
+  const { school, users, statistics, schoolStructure, configuredClasses = [] } = profile;
+  const isPending = school.status === 'pending';
+  const configuration = schoolStructure?.configuration;
+  const schoolFields = [
+    ['School name', school.schoolName],
+    ['School code', school.schoolCode],
+    ['Registration number', school.registrationNumber],
+    ['School type', school.schoolType],
+    ['Contact person / Director', school.contactPerson],
+    ['Contact email', school.email],
+    ['Phone number', school.phone],
+    ['Province', school.province],
+    ['District', school.district],
+    ['Sector', school.sector],
+    ['Cell', school.cell],
+    ['Village', school.village],
+    ['Address', school.address],
+    ['Education levels', Array.isArray(school.educationLevels) ? school.educationLevels.join(', ') : school.educationLevels],
+    ['Application submitted', dateTime(school.createdAt)],
+  ];
+  const socialLinks = [
+    ['YouTube', school.youtubeUrl],
+    ['Instagram', school.instagramUrl],
+    ['Facebook', school.facebookUrl],
+    ['TikTok', school.tiktokUrl],
+  ].filter(([, url]) => url);
   return <Modal title={school.schoolName} onClose={onClose} wide>
-    <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="font-mono text-xs text-slate-500">{school.schoolCode} · ID {school.id}</p><p className="mt-1 text-xs text-slate-500">{[school.sector, school.district, school.province].filter(Boolean).join(', ')}</p></div><StatusBadge status={school.status} /></div>
-    <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">{[['Users', statistics.users], ['Students', statistics.students], ['Teachers', statistics.teachers], ['Parents', statistics.parents], ['Classes', statistics.classes], ['Subjects', statistics.subjects], ['Attendance rate', `${statistics.attendancePercent}%`], ['Fees recorded', `${number(statistics.totalFeesRecorded)} RWF`]].map(([label, value]) => <div key={label} className="rounded-xl bg-slate-50 p-3"><span className="text-[10px] text-slate-500">{label}</span><b className="mt-1 block text-lg">{value}</b></div>)}</div>
-    <div className="mt-5 grid gap-2 text-xs sm:grid-cols-2">{[['Email', school.email], ['Phone', school.phone], ['Type', school.schoolType], ['Registered', dateTime(school.createdAt)], ['Approval date', dateTime(school.approvalDate)], ['Review note', school.reviewReason]].map(([label, value]) => <p key={label} className="rounded-lg bg-slate-50 p-3"><span className="font-bold text-slate-500">{label}: </span>{value || '—'}</p>)}</div>
-    <h3 className="mt-5 font-display text-sm font-bold">School users</h3><div className="mt-2 max-h-56 overflow-auto rounded-xl border border-slate-100">{users.length ? users.map((item) => <div key={item.id} className="flex items-center justify-between border-b border-slate-100 px-3 py-2.5 text-xs last:border-0"><span>{item.fullName}<small className="ml-2 text-slate-400">{item.email}</small></span><span className="text-slate-500">{item.role}</span></div>) : <EmptyState title="No school users" body="No associated users were found." />}</div>
-    <h3 className="mt-5 font-display text-sm font-bold">Approval and administrative activity</h3><div className="mt-2 max-h-44 overflow-auto rounded-xl border border-slate-100">{profile.activity.length ? profile.activity.map((entry) => <div key={entry.id} className="border-b border-slate-100 px-3 py-2.5 text-xs last:border-0"><b>{entry.action.replaceAll('_', ' ')}</b><span className="ml-2 text-slate-400">{dateTime(entry.createdAt)}</span>{entry.metadata?.reason && <p className="mt-1 text-slate-500">{entry.metadata.reason}</p>}</div>) : <EmptyState title="No school review history" body="School approvals and administrative reviews will be recorded here." />}</div>
+    <div className="space-y-5">
+      <section className="flex flex-wrap items-center gap-4 rounded-2xl bg-gradient-to-r from-[#eff8fb] to-white p-4">
+        {school.logoUrl ? <img src={school.logoUrl} alt={`${school.schoolName} logo`} className="h-20 w-20 rounded-xl border border-slate-200 bg-white object-contain p-1" /> : <span className="grid h-20 w-20 place-items-center rounded-xl bg-white text-cyan-800"><Building2 size={30} /></span>}
+        <div className="min-w-0 flex-1"><p className="font-mono text-xs text-slate-500">Application #{school.id} · {school.schoolCode}</p><p className="mt-1 text-sm text-slate-600">{[school.sector, school.district, school.province].filter(Boolean).join(', ') || 'Location not specified'}</p><p className="mt-1 text-xs text-slate-500">Submitted {dateTime(school.createdAt)}</p></div>
+        <StatusBadge status={school.status} />
+      </section>
+
+      <section className="rounded-2xl border border-slate-200 p-4">
+        <h3 className="font-display text-sm font-bold text-slate-800">Submitted school information</h3>
+        <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{schoolFields.map(([label, value]) => <div key={label} className="min-w-0 rounded-xl bg-slate-50 px-3 py-2.5"><span className="block text-[10px] font-bold uppercase tracking-wide text-slate-400">{label}</span><p className="mt-1 break-words text-xs text-slate-700">{value || '—'}</p></div>)}</div>
+        <div className="mt-2 rounded-xl bg-slate-50 px-3 py-2.5"><span className="block text-[10px] font-bold uppercase tracking-wide text-slate-400">About the school</span><p className="mt-1 whitespace-pre-wrap text-xs leading-5 text-slate-700">{school.aboutText || 'No description provided.'}</p></div>
+      </section>
+
+      <section className="rounded-2xl border border-slate-200 p-4">
+        <h3 className="font-display text-sm font-bold text-slate-800">School images</h3>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          {[['School photo 1', school.photoOneUrl], ['School photo 2', school.photoTwoUrl]].map(([label, url]) => <div key={label} className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+            {url ? <a href={url} target="_blank" rel="noreferrer" className="block"><img src={url} alt={label} className="h-48 w-full object-cover" /><span className="block px-3 py-2 text-[10px] font-semibold text-cyan-800">Open full image</span></a> : <p className="p-5 text-xs text-slate-500">{label}: not provided</p>}
+          </div>)}
+        </div>
+      </section>
+
+      <section className="rounded-2xl border border-slate-200 p-4">
+        <h3 className="font-display text-sm font-bold text-slate-800">Online presence</h3>
+        <div className="mt-3 flex flex-wrap gap-2">{socialLinks.length ? socialLinks.map(([label, url]) => <a key={label} href={url} target="_blank" rel="noreferrer" className="rounded-lg bg-cyan-50 px-3 py-2 text-xs font-semibold text-cyan-800 hover:bg-cyan-100">{label}: {url}</a>) : <p className="text-xs text-slate-500">No social media links provided.</p>}</div>
+      </section>
+
+      <section className="rounded-2xl border border-slate-200 p-4">
+        <h3 className="font-display text-sm font-bold text-slate-800">Selected school structure</h3>
+        {configuration?.categories ? <div className="mt-3 grid gap-2 sm:grid-cols-2">{Object.entries(configuration.categories).filter(([code]) => configuration.enabledCategories?.[code]).map(([code, selections]) => <div key={code} className="rounded-xl bg-slate-50 p-3"><p className="text-xs font-bold capitalize text-slate-700">{code.replaceAll('_', ' ')}</p><p className="mt-1 break-words text-xs text-slate-600">{selections.join(', ') || 'No selections'}</p></div>)}</div> : <p className="mt-2 text-xs text-slate-500">No SDMS structure was recorded for this school.</p>}
+        {!!configuredClasses.length && <div className="mt-3"><p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Generated classes ({configuredClasses.length})</p><div className="mt-2 flex max-h-36 flex-wrap gap-1.5 overflow-auto">{configuredClasses.map((item) => <span key={`${item.className}-${item.categoryName}`} title={[item.categoryName, item.programName, item.levelCode].filter(Boolean).join(' · ')} className="rounded-lg border border-cyan-100 bg-cyan-50 px-2.5 py-1.5 text-[10px] font-bold text-cyan-900">{item.className}</span>)}</div></div>}
+      </section>
+
+      <section className="rounded-2xl border border-slate-200 p-4"><h3 className="font-display text-sm font-bold text-slate-800">Contact person account</h3><div className="mt-2 max-h-36 overflow-auto rounded-xl border border-slate-100">{users.length ? users.map((item) => <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-3 py-2.5 text-xs last:border-0"><span className="font-semibold">{item.fullName}<small className="ml-2 font-normal text-slate-400">{item.email}</small></span><span className="text-slate-500">{item.role.replaceAll('_', ' ')}</span></div>) : <p className="p-3 text-xs text-slate-500">No associated account found.</p>}</div></section>
+
+      {!isPending && <section className="rounded-2xl border border-slate-200 p-4">
+        <h3 className="font-display text-sm font-bold text-slate-800">Platform snapshot</h3>
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">{[['Users', statistics.users], ['Students', statistics.students], ['Teachers', statistics.teachers], ['Parents', statistics.parents], ['Classes', statistics.classes], ['Subjects', statistics.subjects], ['Attendance rate', `${statistics.attendancePercent}%`], ['Fees recorded', `${number(statistics.totalFeesRecorded)} RWF`]].map(([label, value]) => <div key={label} className="rounded-xl bg-slate-50 p-3"><span className="text-[10px] text-slate-500">{label}</span><b className="mt-1 block text-lg">{value}</b></div>)}</div>
+      </section>}
+
+      {(school.approvalDate || school.reviewReason) && <section className="grid gap-2 sm:grid-cols-2">{[['Approval date', dateTime(school.approvalDate)], ['Review note', school.reviewReason]].map(([label, value]) => <p key={label} className="rounded-xl bg-slate-50 p-3 text-xs"><span className="font-bold text-slate-500">{label}: </span>{value || '—'}</p>)}</section>}
+
+      {profile.activity.length > 0 && <section><h3 className="font-display text-sm font-bold">Approval and administrative activity</h3><div className="mt-2 max-h-36 overflow-auto rounded-xl border border-slate-100">{profile.activity.map((entry) => <div key={entry.id} className="border-b border-slate-100 px-3 py-2.5 text-xs last:border-0"><b>{entry.action.replaceAll('_', ' ')}</b><span className="ml-2 text-slate-400">{dateTime(entry.createdAt)}</span>{entry.metadata?.reason && <p className="mt-1 text-slate-500">{entry.metadata.reason}</p>}</div>)}</div></section>}
+
+      {isPending && <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t border-slate-200 bg-white/95 pt-4 backdrop-blur">
+        <button type="button" disabled={busyId === school.id} onClick={() => onStatusChange(school, 'rejected')} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"><X size={15} />Reject application</button>
+        <button type="button" disabled={busyId === school.id} onClick={() => onStatusChange(school, 'active')} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"><CheckCircle2 size={15} />{busyId === school.id ? 'Saving…' : 'Approve school'}</button>
+      </div>}
+    </div>
   </Modal>;
 }
 

@@ -16,9 +16,10 @@ CREATE TABLE IF NOT EXISTS schools (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 INSERT INTO schools (school_name, school_code, status)
-SELECT 'Default School', 'DEFAULT', 'active'
+SELECT 'Forever King Academy', 'FOREVER-KING-ACADEMY', 'active'
 WHERE NOT EXISTS (
-  SELECT 1 FROM schools WHERE school_code = 'DEFAULT'
+  SELECT 1 FROM schools
+  WHERE school_code = 'DEFAULT' OR school_name = 'Forever King Academy'
 );
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS school_id INT UNSIGNED NULL;
@@ -34,18 +35,18 @@ ALTER TABLE fees ADD COLUMN IF NOT EXISTS school_id INT UNSIGNED NULL;
 ALTER TABLE notices ADD COLUMN IF NOT EXISTS school_id INT UNSIGNED NULL;
 ALTER TABLE tests ADD COLUMN IF NOT EXISTS school_id INT UNSIGNED NULL;
 
-UPDATE users SET school_id = (SELECT id FROM schools WHERE school_code = 'DEFAULT') WHERE school_id IS NULL;
-UPDATE classes SET school_id = (SELECT id FROM schools WHERE school_code = 'DEFAULT') WHERE school_id IS NULL;
-UPDATE subjects SET school_id = (SELECT id FROM schools WHERE school_code = 'DEFAULT') WHERE school_id IS NULL;
-UPDATE students SET school_id = (SELECT id FROM schools WHERE school_code = 'DEFAULT') WHERE school_id IS NULL;
-UPDATE student_classes SET school_id = (SELECT id FROM schools WHERE school_code = 'DEFAULT') WHERE school_id IS NULL;
-UPDATE teacher_assignments SET school_id = (SELECT id FROM schools WHERE school_code = 'DEFAULT') WHERE school_id IS NULL;
-UPDATE parent_students SET school_id = (SELECT id FROM schools WHERE school_code = 'DEFAULT') WHERE school_id IS NULL;
-UPDATE applications SET school_id = (SELECT id FROM schools WHERE school_code = 'DEFAULT') WHERE school_id IS NULL;
-UPDATE attendance SET school_id = (SELECT id FROM schools WHERE school_code = 'DEFAULT') WHERE school_id IS NULL;
-UPDATE fees SET school_id = (SELECT id FROM schools WHERE school_code = 'DEFAULT') WHERE school_id IS NULL;
-UPDATE notices SET school_id = (SELECT id FROM schools WHERE school_code = 'DEFAULT') WHERE school_id IS NULL;
-UPDATE tests SET school_id = (SELECT id FROM schools WHERE school_code = 'DEFAULT') WHERE school_id IS NULL;
+UPDATE users SET school_id = (SELECT id FROM schools WHERE school_code = 'DEFAULT' OR school_name = 'Forever King Academy' ORDER BY CASE WHEN school_code = 'DEFAULT' THEN 0 ELSE 1 END, id LIMIT 1) WHERE school_id IS NULL;
+UPDATE classes SET school_id = (SELECT id FROM schools WHERE school_code = 'DEFAULT' OR school_name = 'Forever King Academy' ORDER BY CASE WHEN school_code = 'DEFAULT' THEN 0 ELSE 1 END, id LIMIT 1) WHERE school_id IS NULL;
+UPDATE subjects SET school_id = (SELECT id FROM schools WHERE school_code = 'DEFAULT' OR school_name = 'Forever King Academy' ORDER BY CASE WHEN school_code = 'DEFAULT' THEN 0 ELSE 1 END, id LIMIT 1) WHERE school_id IS NULL;
+UPDATE students SET school_id = (SELECT id FROM schools WHERE school_code = 'DEFAULT' OR school_name = 'Forever King Academy' ORDER BY CASE WHEN school_code = 'DEFAULT' THEN 0 ELSE 1 END, id LIMIT 1) WHERE school_id IS NULL;
+UPDATE student_classes SET school_id = (SELECT id FROM schools WHERE school_code = 'DEFAULT' OR school_name = 'Forever King Academy' ORDER BY CASE WHEN school_code = 'DEFAULT' THEN 0 ELSE 1 END, id LIMIT 1) WHERE school_id IS NULL;
+UPDATE teacher_assignments SET school_id = (SELECT id FROM schools WHERE school_code = 'DEFAULT' OR school_name = 'Forever King Academy' ORDER BY CASE WHEN school_code = 'DEFAULT' THEN 0 ELSE 1 END, id LIMIT 1) WHERE school_id IS NULL;
+UPDATE parent_students SET school_id = (SELECT id FROM schools WHERE school_code = 'DEFAULT' OR school_name = 'Forever King Academy' ORDER BY CASE WHEN school_code = 'DEFAULT' THEN 0 ELSE 1 END, id LIMIT 1) WHERE school_id IS NULL;
+UPDATE applications SET school_id = (SELECT id FROM schools WHERE school_code = 'DEFAULT' OR school_name = 'Forever King Academy' ORDER BY CASE WHEN school_code = 'DEFAULT' THEN 0 ELSE 1 END, id LIMIT 1) WHERE school_id IS NULL;
+UPDATE attendance SET school_id = (SELECT id FROM schools WHERE school_code = 'DEFAULT' OR school_name = 'Forever King Academy' ORDER BY CASE WHEN school_code = 'DEFAULT' THEN 0 ELSE 1 END, id LIMIT 1) WHERE school_id IS NULL;
+UPDATE fees SET school_id = (SELECT id FROM schools WHERE school_code = 'DEFAULT' OR school_name = 'Forever King Academy' ORDER BY CASE WHEN school_code = 'DEFAULT' THEN 0 ELSE 1 END, id LIMIT 1) WHERE school_id IS NULL;
+UPDATE notices SET school_id = (SELECT id FROM schools WHERE school_code = 'DEFAULT' OR school_name = 'Forever King Academy' ORDER BY CASE WHEN school_code = 'DEFAULT' THEN 0 ELSE 1 END, id LIMIT 1) WHERE school_id IS NULL;
+UPDATE tests SET school_id = (SELECT id FROM schools WHERE school_code = 'DEFAULT' OR school_name = 'Forever King Academy' ORDER BY CASE WHEN school_code = 'DEFAULT' THEN 0 ELSE 1 END, id LIMIT 1) WHERE school_id IS NULL;
 
 CREATE INDEX IF NOT EXISTS idx_users_school ON users (school_id);
 CREATE INDEX IF NOT EXISTS idx_classes_school ON classes (school_id);

@@ -1,6 +1,4 @@
 const express = require('express');
-const fs = require('node:fs/promises');
-const path = require('node:path');
 const PDFDocument = require('pdfkit');
 const QRCode = require('qrcode');
 const { createReportSnapshot, loadReportImages } = require('./financePaymentCategoryChangeRoutes');
@@ -54,16 +52,6 @@ async function loadHistoryReportImages(report, appUrl, schoolLogoDirectory) {
     logoUrl: report.logoUrl,
     reportSnapshot: { photoKey: report.photoKey },
   }, appUrl, schoolLogoDirectory);
-  if (!images.schoolLogo && report.schoolCode === 'DEFAULT') {
-    const defaultLogoPath = path.resolve(
-      schoolLogoDirectory, '..', '..', '..', 'frontend', 'public', 'forever.jpg',
-    );
-    try {
-      images.schoolLogo = await fs.readFile(defaultLogoPath);
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
-  }
   return images;
 }
 

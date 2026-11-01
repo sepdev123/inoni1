@@ -58,7 +58,8 @@ const toApiYearForm = (form) => ({
 });
 
 const AcademicYear = ({ user, t = {} }) => {
-    const isAdminOrDirector = ['admin', 'dos'].includes(user?.role);
+    const isAdminOrDirector = ['admin', 'dos', 'super_admin'].includes(user?.role);
+    const canCloseYear = user?.role === 'super_admin';
     const [loading, setLoading] = useState(true);
     const [years, setYears] = useState([]);
     const [currentYear, setCurrent] = useState(null);
@@ -72,12 +73,13 @@ const AcademicYear = ({ user, t = {} }) => {
     const [closeOpen, setCloseOpen] = useState(false);
     const [closePreview, setClosePreview] = useState(null);
     const [overrides, setOverrides] = useState({});
-    const [createNextYear, setCreateNextYear] = useState(true);
     const [nextYearForm, setNextYearForm] = useState(emptyYearForm());
     const [confirmClose, setConfirmClose] = useState(false);
 
     const [promotionsCount, setPromCount] = useState({ promoted: 0, graduated: 0, retained: 0 });
     const [history, setHistory] = useState([]);
+    const [archiveSnapshot, setArchiveSnapshot] = useState(null);
+    const [archiveTable, setArchiveTable] = useState('');
     const [ladder, setLadder] = useState({
         default: ['Level 3', 'Level 4', 'Level 5'],
         ladders: {
@@ -169,14 +171,38 @@ const AcademicYear = ({ user, t = {} }) => {
     }, [closePreview, overrides]);
 
     const switchYear = async (id) => {
+        const selectedYear = years.find((year) => Number(year.id) === Number(id));
+        if (selectedYear?.status === 'closed'
+            && !window.confirm(`Are you sure you want to review the closed year ${selectedYear.name}?`)) return;
         setActiveId(id);
+        setArchiveSnapshot(null);
+        setArchiveTable('');
         try {
             setLoading(true);
             const detail = await api.get(`/academic-years/${id}`);
             setYearDetail(normalizeYear(detail.data));
+            if (selectedYear?.status === 'closed') await loadArchiveReview(id);
         } finally {
             setLoading(false);
         }
+    };
+
+    const loadArchiveReview = async (yearId, table = '', page = 0) => {
+        setBusy(true);
+        try {
+            const response = await api.get(`/academic-years/${yearId}/archive`, { params: { table, page } });
+            setArchiveSnapshot(response.data);
+            setArchiveTable(table);
+        } catch (err) {
+            alert(err.response?.data?.error || 'Unable to load the closed-year archive.');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const openArchiveReview = async () => {
+        if (!yearDetail) return;
+        await loadArchiveReview(yearDetail.id);
     };
 
     /* ─── actions ─────────────────────────────────────────────── */
@@ -199,7 +225,7 @@ const AcademicYear = ({ user, t = {} }) => {
             setCreateForm(emptyYearForm());
             await loadAll();
         } catch (err) {
-            alert(err.response?.data?.message || 'Error occurred.');
+            alert(err.response?.data?.error || err.response?.data?.message || 'Error occurred.');
         } finally {
             setBusy(false);
         }
@@ -264,6 +290,7 @@ const AcademicYear = ({ user, t = {} }) => {
     };
 
     const submitClose = async () => {
+        if (!canCloseYear) return alert('Super Admin access is required to close an academic year.');
         if (!confirmClose) {
             return alert('Please confirm closing the academic year.');
         }
@@ -272,8 +299,7 @@ const AcademicYear = ({ user, t = {} }) => {
             if (!ok) return;
         }
 
-        // Check if next year name already exists (if creating next year)
-        if (createNextYear && years.some(y => y.name && y.name.toLowerCase() === nextYearForm.name.toLowerCase())) {
+        if (years.some(y => y.name && y.name.toLowerCase() === nextYearForm.name.toLowerCase())) {
             return alert(`Academic year "${nextYearForm.name}" already exists. Please modify the next year name or disable creation.`);
         }
 
@@ -287,18 +313,19 @@ const AcademicYear = ({ user, t = {} }) => {
                     to_level: v.action === 'promoted' ? (v.to_level || null) : null,
                 }));
 
-            const payload = { confirm: true, overrides: overridesArr };
-            if (createNextYear) payload.next_year = nextYearForm;
+            const payload = { confirm: true, overrides: overridesArr, next_year: nextYearForm };
 
             const r = await api.post(`/academic-years/${yearDetail.id}/close`, payload);
             alert(
-                `Year closed. Promoted=${r.data.promoted}, Graduated=${r.data.graduated}, Retained=${r.data.retained}`
+                `Year closed and archived (${r.data.archive?.recordCount || 0} records). Promoted=${r.data.promoted}, Graduated=${r.data.graduated}, Retained=${r.data.retained}`
             );
             setCloseOpen(false);
             setClosePreview(null);
             setOverrides({});
             setConfirmClose(false);
             await loadAll();
+            const currentResponse = await api.get('/academic-years/current');
+            if (currentResponse.data?.id) await switchYear(currentResponse.data.id);
         } catch (err) {
             alert(err.response?.data?.message || 'Error occurred.');
         } finally {
@@ -503,6 +530,12 @@ const AcademicYear = ({ user, t = {} }) => {
                                         <span className={`px-3 py-1 rounded-full text-xs font-bold border ${STATUS_BADGE[yearDetail.status]}`}>
                                             {yearDetail.status}
                                         </span>
+                                        {yearDetail.status === 'closed' && isAdminOrDirector && (
+                                            <button onClick={openArchiveReview} disabled={busy}
+                                                className="px-3 py-1 rounded-full text-xs font-bold bg-cyan-100 text-cyan-800 hover:bg-cyan-200 flex items-center gap-1">
+                                                <Eye size={12} /> Review Closed Year
+                                            </button>
+                                        )}
                                         {yearDetail.is_current ? (
                                             <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-600 text-white">
                                                 Current
@@ -588,7 +621,7 @@ const AcademicYear = ({ user, t = {} }) => {
                             </div>
 
                             {/* Year close action */}
-                            {yearDetail.status !== 'closed' && isAdminOrDirector && (
+                            {yearDetail.status !== 'closed' && canCloseYear && (
                                 <div className="mt-6 p-4 rounded-2xl border-2 border-dashed border-amber-200 bg-amber-50/50 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                                     <div className="flex items-start gap-3">
                                         <AlertTriangle className="text-amber-600 mt-1" size={22} />
@@ -609,6 +642,53 @@ const AcademicYear = ({ user, t = {} }) => {
                                         <Lock size={16} /> Close Year
                                     </button>
                                 </div>
+                            )}
+
+                            {archiveSnapshot?.year?.id === yearDetail.id && (
+                                <section className="rounded-2xl border border-cyan-200 bg-white p-5 shadow-sm">
+                                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cyan-100 pb-4">
+                                        <div>
+                                            <h3 className="font-black text-gray-900">Archived records · {yearDetail.name}</h3>
+                                            <p className="mt-1 text-xs text-gray-600">{archiveSnapshot.record_count} records stored in the archive database.</p>
+                                            {archiveSnapshot.finance_carry_forward && (
+                                                <p className="mt-2 text-xs font-semibold text-gray-700">
+                                                    Carried to {archiveSnapshot.finance_carry_forward.nextAcademicYear}: unpaid {Number(archiveSnapshot.finance_carry_forward.unpaidTotal || 0).toLocaleString()} RWF · future use {Number(archiveSnapshot.finance_carry_forward.futureUseTotal || 0).toLocaleString()} RWF
+                                                </p>
+                                            )}
+                                        </div>
+                                        <label className="text-xs font-semibold text-gray-600">
+                                            Record type
+                                            <select value={archiveTable} disabled={busy}
+                                                onChange={(event) => loadArchiveReview(yearDetail.id, event.target.value, 0)}
+                                                className="ml-2 rounded-lg border border-gray-300 bg-white px-2 py-2 text-xs">
+                                                <option value="">All record types</option>
+                                                {(archiveSnapshot.archived_tables || []).map((item) => (
+                                                    <option key={item.source_table} value={item.source_table}>{item.source_table} ({item.record_count})</option>
+                                                ))}
+                                            </select>
+                                        </label>
+                                    </div>
+                                    <div className="mt-4 max-h-[34rem] space-y-2 overflow-auto">
+                                        {(archiveSnapshot.records || []).map((record, index) => (
+                                            <details key={`${record.source_table}-${index}`} className="rounded-lg border border-gray-200 bg-gray-50">
+                                                <summary className="cursor-pointer px-3 py-2 text-xs font-bold text-gray-800">
+                                                    {record.source_table} · record {index + 1 + archiveSnapshot.page * archiveSnapshot.page_size}
+                                                </summary>
+                                                <pre className="overflow-x-auto border-t border-gray-200 p-3 text-[11px] leading-5 text-gray-700">{JSON.stringify(record.record_data, null, 2)}</pre>
+                                            </details>
+                                        ))}
+                                        {!archiveSnapshot.records?.length && <p className="py-8 text-center text-sm text-gray-500">No archived records were found for this year.</p>}
+                                    </div>
+                                    <div className="mt-4 flex items-center justify-between border-t border-gray-100 pt-3">
+                                        <button onClick={() => loadArchiveReview(yearDetail.id, archiveTable, archiveSnapshot.page - 1)}
+                                            disabled={busy || archiveSnapshot.page <= 0}
+                                            className="rounded-lg border border-gray-300 px-3 py-2 text-xs font-bold disabled:opacity-40">Previous</button>
+                                        <span className="text-xs text-gray-600">Page {archiveSnapshot.page + 1} of {Math.max(1, Math.ceil(archiveSnapshot.record_count / archiveSnapshot.page_size))}</span>
+                                        <button onClick={() => loadArchiveReview(yearDetail.id, archiveTable, archiveSnapshot.page + 1)}
+                                            disabled={busy || (archiveSnapshot.page + 1) * archiveSnapshot.page_size >= archiveSnapshot.record_count}
+                                            className="rounded-lg border border-gray-300 px-3 py-2 text-xs font-bold disabled:opacity-40">Next</button>
+                                    </div>
+                                </section>
                             )}
 
                             {/* Promotions for this year */}
@@ -967,25 +1047,10 @@ const AcademicYear = ({ user, t = {} }) => {
                             </div>
                         </div>
 
-                        {/* Create next year option */}
-                        <label className="flex items-start gap-3 p-3 rounded-xl border-2 cursor-pointer hover:border-blue-200">
-                            <input
-                                type="checkbox"
-                                checked={createNextYear}
-                                onChange={e => setCreateNextYear(e.target.checked)}
-                                className="mt-1"
-                            />
-                            <div>
-                                <div className="font-bold text-gray-800 text-sm">Create next academic year automatically</div>
-                                <div className="text-xs text-gray-600">A new year will be created and set as current when this year closes.</div>
-                            </div>
-                        </label>
-
-                        {createNextYear && (
-                            <div className="p-4 bg-blue-50 rounded-2xl mb-3">
-                                <YearForm form={nextYearForm} setForm={setNextYearForm} />
-                            </div>
-                        )}
+                        <div className="p-4 bg-blue-50 rounded-2xl mb-3">
+                            <p className="mb-3 text-sm font-bold text-blue-900">A new academic year will become current when this year closes.</p>
+                            <YearForm form={nextYearForm} setForm={setNextYearForm} />
+                        </div>
 
                         {/* Required confirmation */}
                         <label className={`flex items-start gap-3 p-3 rounded-xl border-2 cursor-pointer ${confirmClose ? 'border-amber-400 bg-amber-50' : 'border-gray-200 hover:border-amber-200'

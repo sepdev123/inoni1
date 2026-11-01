@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const dns = require('node:dns').promises;
 const express = require('express');
+const { balanceQuery } = require('./academicYearFinance');
 
 const PRODUCTS = {
   'school-fees': {
@@ -51,6 +52,16 @@ function currentAcademicYear() {
   const now = new Date();
   const year = now.getFullYear() - (now.getMonth() < 6 ? 1 : 0);
   return `${year}/${year + 1}`;
+}
+
+async function getActiveAcademicYear(pool) {
+  const [[year]] = await pool.query(`
+    SELECT id, name, start_date::text AS start_date, end_date::text AS end_date
+    FROM academic_years WHERE is_current = TRUE LIMIT 1`);
+  if (year) return year;
+  const name = currentAcademicYear();
+  const start = Number(name.slice(0, 4));
+  return { id: null, name, start_date: `${start}-07-01`, end_date: `${start + 1}-06-30` };
 }
 
 function normalizePhoneNumber(value) {
@@ -204,7 +215,7 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
       FROM schools
       WHERE school_code = ? AND status = 'active'
       LIMIT 1`,
-    [normalizedCode]));
+      [normalizedCode]));
     if (!schools.length) return { error: 'This school is not available for online payments.', status: 404 };
     return runWithSchoolContext({ schoolId: Number(schools[0].id), authenticated: false }, () => callback(schools[0]));
   }
@@ -227,7 +238,7 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
         AND (? = '' OR school.school_code = ?)
       ORDER BY school.id
       LIMIT 2`,
-    [identifier, normalizedCode, normalizedCode]));
+      [identifier, normalizedCode, normalizedCode]));
     if (!matches.length) return { error: 'No active student was found with that admission number.', status: 404 };
     if (matches.length > 1) {
       return { error: 'This admission number is used by more than one school. Open the school’s payment page or contact the school for help.', status: 409 };
@@ -261,11 +272,11 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
         )))
       ORDER BY student.id
       LIMIT 2`,
-    [
-      schoolId, schoolId, parentId,
-      validStudentId ? parsedStudentId : null, validStudentId ? parsedStudentId : null,
-      identifier, identifier, identifier,
-    ]);
+      [
+        schoolId, schoolId, parentId,
+        validStudentId ? parsedStudentId : null, validStudentId ? parsedStudentId : null,
+        identifier, identifier, identifier,
+      ]);
     return students.length === 1 ? students[0] : null;
   }
 
@@ -274,40 +285,17 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
       SELECT COALESCE(SUM(CASE WHEN transaction_type = 'deposit' THEN amount ELSE -amount END), 0) AS balance
       FROM student_pocket_money_transactions
       WHERE school_id = ? AND student_id = ?`,
-    [schoolId, student.id]);
+      [schoolId, student.id]);
     return Number(row?.balance || 0);
   }
 
   async function getProductBalance(student, schoolId, productKey) {
     const product = PRODUCTS[productKey];
-    const [[invoiceTotal]] = await pool.query(`
-      SELECT COALESCE(SUM(amount), 0) AS total
-      FROM ${product.invoiceTable}
-      WHERE school_id = ? AND student_id = ?`,
-    [schoolId, student.id]);
-    let expected = Number(invoiceTotal.total || 0);
-
-    if (product.classSettingsTable && product.studentSettingsTable) {
-      const [[feeSetting]] = await pool.query(`
-        SELECT COALESCE(
-          (SELECT amount FROM ${product.studentSettingsTable}
-           WHERE school_id = ? AND student_id = ? AND academic_year = ?),
-          (SELECT amount FROM ${product.classSettingsTable}
-           WHERE school_id = ? AND class_name = ? AND academic_year = ?)
-        ) AS amount`,
-      [
-        schoolId, student.id, currentAcademicYear(),
-        schoolId, student.className, currentAcademicYear(),
-      ]);
-      if (feeSetting.amount != null) expected = Number(feeSetting.amount);
-    }
-
-    const [[paymentTotal]] = await pool.query(`
-      SELECT COALESCE(SUM(amount), 0) AS total
-      FROM ${product.paymentTable}
-      WHERE school_id = ? AND student_id = ?`,
-    [schoolId, student.id]);
-    const paid = Number(paymentTotal.total || 0);
+    const year = await getActiveAcademicYear(pool);
+    const { sql, values } = balanceQuery(productKey, year, schoolId);
+    const [[balance]] = await pool.query(`${sql} AND student.id = ?`, [...values, student.id]);
+    const expected = Number(balance?.expected || 0) + Number(balance?.openingUnpaid || 0);
+    const paid = Number(balance?.paid || 0) + Number(balance?.openingCredit || 0);
     return {
       category: productKey,
       label: product.label,
@@ -315,11 +303,17 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
       paid,
       unpaid: Math.max(expected - paid, 0),
       credit: Math.max(paid - expected, 0),
+      carriedUnpaid: Number(balance?.openingUnpaid || 0),
+      futureUseFromPriorYear: Number(balance?.openingCredit || 0),
+      academicYear: year.name,
       currency: 'RWF',
     };
   }
 
-  async function initiateCheckout({ res, schoolId, parentId, student, category, phoneNumber, amount, channel = 'web' }) {
+  async function initiateCheckout({
+    res, schoolId, parentId, student, category, phoneNumber, amount,
+    channel = 'web', storageInvoiceId = null, documentOwnerId = null,
+  }) {
     const username = process.env.AFRICASTALKING_USERNAME || 'sandbox';
     const apiKey = process.env.AFRICASTALKING_API_KEY;
     const productName = process.env.AFRICASTALKING_PRODUCT_NAME;
@@ -343,9 +337,11 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
         provider_status AS providerStatus, provider_description AS providerDescription,
         provider_transaction_id IS NOT NULL AS providerAccepted
       FROM mobile_payment_transactions
-      WHERE school_id = ? AND student_id = ? AND category = ? AND status = 'pending'
+      WHERE school_id = ? AND student_id IS NOT DISTINCT FROM ? AND category = ?
+        AND storage_invoice_id IS NOT DISTINCT FROM ? AND status = 'pending'
+      AND (category <> 'private-files-upgrade' OR document_owner_id = ?)
       LIMIT 1`,
-    [schoolId, student.id, category]);
+      [schoolId, student?.id ?? null, category, storageInvoiceId, documentOwnerId]);
     const respondWithExistingCheckout = async (transaction) => {
       if (parentId != null) {
         return res.status(409).json(pendingCheckoutResult(transaction, parentId));
@@ -360,7 +356,7 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
         UPDATE mobile_payment_transactions
         SET public_status_token_hash = ?, updated_at = CURRENT_TIMESTAMP
         WHERE id = ?::UUID AND school_id = ? AND parent_id IS NULL`,
-      [statusTokenHash(statusToken), transaction.id, schoolId]);
+        [statusTokenHash(statusToken), transaction.id, schoolId]);
       const needsReview = !transaction.providerAccepted
         && (Boolean(transaction.providerStatus)
           || Date.now() - new Date(transaction.initiatedAt).getTime() > 10 * 60 * 1000);
@@ -401,9 +397,9 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
       await pool.query(`
         INSERT INTO mobile_payment_transactions
           (id, school_id, parent_id, student_id, category, amount, currency,
-           phone_number, status, public_status_token_hash, initiated_at, channel)
-        VALUES (?::UUID, ?, ?, ?, ?, ?, 'RWF', ?, 'pending', ?, CURRENT_TIMESTAMP, ?)`,
-      [paymentId, schoolId, parentId, student.id, category, amount, phoneNumber, statusToken ? statusTokenHash(statusToken) : null, channel]);
+           phone_number, status, public_status_token_hash, initiated_at, channel, storage_invoice_id, document_owner_id)
+        VALUES (?::UUID, ?, ?, ?, ?, ?, 'RWF', ?, 'pending', ?, CURRENT_TIMESTAMP, ?, ?, ?)`,
+        [paymentId, schoolId, parentId, student?.id ?? null, category, amount, phoneNumber, statusToken ? statusTokenHash(statusToken) : null, channel, storageInvoiceId, documentOwnerId]);
     } catch (error) {
       if (error.code === '23505') {
         const [conflictingTransactions] = await pool.query(`
@@ -411,9 +407,11 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
             provider_status AS providerStatus, provider_description AS providerDescription,
             provider_transaction_id IS NOT NULL AS providerAccepted
           FROM mobile_payment_transactions
-          WHERE school_id = ? AND student_id = ? AND category = ? AND status = 'pending'
+          WHERE school_id = ? AND student_id IS NOT DISTINCT FROM ? AND category = ?
+            AND storage_invoice_id IS NOT DISTINCT FROM ? AND status = 'pending'
+            AND (category <> 'private-files-upgrade' OR document_owner_id = ?)
           LIMIT 1`,
-        [schoolId, student.id, category]);
+          [schoolId, student?.id ?? null, category, storageInvoiceId, documentOwnerId]);
         if (conflictingTransactions.length) return respondWithExistingCheckout(conflictingTransactions[0]);
         return res.status(409).json({ error: 'A payment for this student and category is already in progress. Check its status or contact the school before retrying.' });
       }
@@ -431,7 +429,13 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
           phoneNumber,
           currencyCode: 'RWF',
           amount: String(amount),
-          metadata: { mobilePaymentId: paymentId, category, studentId: String(student.id) },
+          metadata: {
+            mobilePaymentId: paymentId,
+            category,
+            ...(student ? { studentId: String(student.id) } : {}),
+            ...(storageInvoiceId ? { storageInvoiceId: String(storageInvoiceId) } : {}),
+            ...(documentOwnerId ? { documentOwnerId: String(documentOwnerId) } : {}),
+          },
         }),
         signal: AbortSignal.timeout(20000),
       });
@@ -449,7 +453,7 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
             completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
           WHERE id = ?::UUID AND school_id = ? AND status = 'pending'
             AND provider_transaction_id IS NULL`,
-        [`NETWORK ${errorCode}`, description, paymentId, schoolId]);
+          [`NETWORK ${errorCode}`, description, paymentId, schoolId]);
       }
       return res.status(502).json({
         transactionId: paymentId,
@@ -470,7 +474,7 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
         UPDATE mobile_payment_transactions
         SET provider_status = ?, provider_description = ?, updated_at = CURRENT_TIMESTAMP
         WHERE id = ?::UUID AND school_id = ? AND status = 'pending'`,
-      [`HTTP ${response.status} unreadable response`, description, paymentId, schoolId]);
+        [`HTTP ${response.status} unreadable response`, description, paymentId, schoolId]);
       return res.status(502).json({
         transactionId: paymentId,
         status: 'review_required',
@@ -512,7 +516,7 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
         UPDATE mobile_payment_transactions
         SET status = ?, provider_status = ?, provider_description = ?, updated_at = CURRENT_TIMESTAMP
         WHERE id = ?::UUID AND school_id = ?`,
-      [rejected ? 'failed' : 'pending', `HTTP ${response.status}`, description, paymentId, schoolId]);
+        [rejected ? 'failed' : 'pending', `HTTP ${response.status}`, description, paymentId, schoolId]);
       return res.status(502).json(rejected
         ? { error: description }
         : { transactionId: paymentId, status: 'review_required', amount, currency: 'RWF', ...(statusToken ? { statusToken } : {}), description });
@@ -524,7 +528,7 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
         UPDATE mobile_payment_transactions
         SET provider_status = ?, provider_description = ?, updated_at = CURRENT_TIMESTAMP
         WHERE id = ?::UUID AND school_id = ? AND status = 'pending'`,
-      [`HTTP ${response.status} invalid response`, description, paymentId, schoolId]);
+        [`HTTP ${response.status} invalid response`, description, paymentId, schoolId]);
       return res.status(502).json({
         transactionId: paymentId,
         status: 'review_required',
@@ -539,12 +543,12 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
       SET provider_transaction_id = ?, provider_status = ?, provider_description = ?,
         updated_at = CURRENT_TIMESTAMP
       WHERE id = ?::UUID AND school_id = ?`,
-    [
-      responseData.transactionId,
-      String(responseData.status || 'Queued').slice(0, 60),
-      String(responseData.description || 'Checkout request accepted.').slice(0, 500),
-      paymentId, schoolId,
-    ]);
+      [
+        responseData.transactionId,
+        String(responseData.status || 'Queued').slice(0, 60),
+        String(responseData.description || 'Checkout request accepted.').slice(0, 500),
+        paymentId, schoolId,
+      ]);
 
     return res.status(202).json({
       transactionId: paymentId,
@@ -678,7 +682,7 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
         FROM mobile_payment_transactions
         WHERE id = ?::UUID AND school_id = ? AND parent_id IS NULL
           AND public_status_token_hash = ?`,
-      [req.params.id, school.id, statusTokenHash(statusToken)]);
+        [req.params.id, school.id, statusTokenHash(statusToken)]);
       if (!transactions.length) return res.status(404).json({ error: 'Payment transaction not found.' });
       const transaction = transactions[0];
       if (transaction.status === 'pending'
@@ -768,9 +772,63 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
         payment_reference AS reference, initiated_at AS initiatedAt, completed_at AS completedAt
       FROM mobile_payment_transactions
       WHERE id = NULLIF(?, '')::UUID AND school_id = ? AND parent_id = ?`,
-    [req.params.id, schoolId, Number(req.user.sub)]);
+      [req.params.id, schoolId, Number(req.user.sub)]);
     if (!transactions.length) return res.status(404).json({ error: 'Payment transaction not found.' });
     res.json({ transaction: transactions[0] });
+  });
+
+  router.post('/storage/checkout', requireAuth, authorize('admin'), async (req, res) => {
+    if (!['admin', 'school_admin', 'school_director'].includes(req.user.role)
+      || req.user.storageAccess !== true
+      || Number(req.user.storageSchoolId) !== Number(req.user.schoolId ?? req.user.school_id)) {
+      return res.status(401).json({ error: 'Verify the storage access OTP before making a payment.' });
+    }
+    const schoolId = Number(req.user.schoolId ?? req.user.school_id);
+    const invoiceId = Number(req.body?.invoiceId);
+    const phoneNumber = normalizePhoneNumber(req.body?.phoneNumber);
+    const amount = pocketMoneyAmount(req.body?.amount);
+    if (!Number.isSafeInteger(schoolId) || schoolId < 1
+      || !Number.isSafeInteger(invoiceId) || invoiceId < 1
+      || !phoneNumber || !amount) {
+      return res.status(400).json({ error: 'Enter a valid invoice, Rwanda mobile-money phone number, and whole payment amount.' });
+    }
+    const [[policy]] = await pool.query('SELECT is_active AS "isActive" FROM school_storage_policies WHERE school_id = ?', [schoolId]);
+    if (!policy?.isActive) return res.status(403).json({ error: 'Storage Monitoring is not active for this school.' });
+    const [[invoice]] = await pool.query(`SELECT id, amount_due AS "amountDue", amount_paid AS "amountPaid"
+      FROM school_storage_invoices WHERE id = ? AND school_id = ?`, [invoiceId, schoolId]);
+    if (!invoice) return res.status(404).json({ error: 'Storage invoice not found.' });
+    const remaining = Math.max(0, Number(invoice.amountDue) - Number(invoice.amountPaid));
+    if (amount > remaining) {
+      return res.status(400).json({ error: `Payment exceeds the current balance of ${remaining.toLocaleString()} RWF.` });
+    }
+    return initiateCheckout({
+      res,
+      schoolId,
+      parentId: Number(req.user.sub),
+      student: null,
+      category: 'storage',
+      storageInvoiceId: invoiceId,
+      phoneNumber,
+      amount,
+    });
+  });
+
+  router.get('/storage/transactions/:id', requireAuth, authorize('admin'), async (req, res) => {
+    if (!['admin', 'school_admin', 'school_director'].includes(req.user.role)
+      || req.user.storageAccess !== true
+      || Number(req.user.storageSchoolId) !== Number(req.user.schoolId ?? req.user.school_id)) {
+      return res.status(401).json({ error: 'Verify the storage access OTP before viewing payment status.' });
+    }
+    if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) return res.status(404).json({ error: 'Storage payment transaction not found.' });
+    const schoolId = Number(req.user.schoolId ?? req.user.school_id);
+    const [[transaction]] = await pool.query(`SELECT id, amount, currency, status,
+        provider_description AS description, payment_reference AS reference,
+        initiated_at AS "initiatedAt", completed_at AS "completedAt"
+      FROM mobile_payment_transactions
+      WHERE id = ?::UUID AND school_id = ? AND parent_id = ? AND category = 'storage'`,
+      [req.params.id, schoolId, Number(req.user.sub)]);
+    if (!transaction) return res.status(404).json({ error: 'Storage payment transaction not found.' });
+    return res.json({ transaction });
   });
 
   router.post('/callback', async (req, res) => {
@@ -794,30 +852,36 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
     }
 
     const [matches] = await runWithSchoolContext({ platformAdmin: true }, () => pool.query(`
-      SELECT id, school_id AS schoolId, parent_id AS parentId
+      SELECT id, school_id AS schoolId, parent_id AS parentId, category,
+        document_owner_id AS documentOwnerId
       FROM mobile_payment_transactions
       WHERE (? <> '' AND provider_transaction_id = ?)
         OR (? <> '' AND id = NULLIF(?, '')::UUID)
       LIMIT 1`,
-    [providerTransactionId, providerTransactionId, metadataPaymentId, metadataPaymentId]));
+      [providerTransactionId, providerTransactionId, metadataPaymentId, metadataPaymentId]));
     if (!matches.length) return res.status(404).json({ error: 'Payment transaction not found.' });
     const payment = matches[0];
 
     return runWithSchoolContext({
       schoolId: Number(payment.schoolId),
-      userId: payment.parentId == null ? null : Number(payment.parentId),
+      userId: payment.category === 'private-files-upgrade'
+        ? Number(payment.documentOwnerId)
+        : payment.parentId == null ? null : Number(payment.parentId),
       authenticated: true,
+      platformAdmin: ['storage', 'private-files-upgrade'].includes(payment.category),
     }, async () => {
       const connection = await pool.getConnection();
       try {
         await connection.beginTransaction();
         const [rows] = await connection.query(`
           SELECT id, school_id AS schoolId, parent_id AS parentId, student_id AS studentId,
-            category, amount, currency, phone_number AS phoneNumber, channel, status
+            storage_invoice_id AS "storageInvoiceId", category, amount, currency,
+            phone_number AS phoneNumber, channel, status,
+            document_owner_id AS "documentOwnerId"
           FROM mobile_payment_transactions
           WHERE id = NULLIF(?, '')::UUID AND school_id = ?
           FOR UPDATE`,
-        [payment.id, payment.schoolId]);
+          [payment.id, payment.schoolId]);
         const transaction = rows[0];
         if (!transaction) {
           await connection.rollback();
@@ -836,7 +900,7 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
               SET status = 'failed', provider_status = ?, provider_description = ?,
                 completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
               WHERE id = NULLIF(?, '')::UUID`,
-            [details.status.slice(0, 60), String(details.description || 'Payment was not completed.').slice(0, 500), transaction.id]);
+              [details.status.slice(0, 60), String(details.description || 'Payment was not completed.').slice(0, 500), transaction.id]);
           }
           await connection.commit();
           return res.status(200).json({ received: true });
@@ -855,13 +919,13 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
             SET status = 'review_required', provider_status = ?, provider_description = ?,
               completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
             WHERE id = NULLIF(?, '')::UUID`,
-          [details.status.slice(0, 60), message, transaction.id]);
+            [details.status.slice(0, 60), message, transaction.id]);
           await connection.commit();
           return res.status(200).json({ received: true, reviewRequired: true });
         }
 
         const product = PRODUCTS[transaction.category];
-        if (!product) {
+        if (!['storage', 'private-files-upgrade'].includes(transaction.category) && !product) {
           await connection.rollback();
           return res.status(500).json({ error: 'Payment category configuration is invalid.' });
         }
@@ -869,37 +933,90 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
         let depositRecipients = [];
         let depositMessage = '';
         let depositNotificationTitle = '';
-        if (transaction.category === 'pocket-money') {
+        if (transaction.category === 'storage') {
+          const [[invoice]] = await connection.query(`SELECT id, amount_due AS "amountDue",
+              amount_paid AS "amountPaid"
+            FROM school_storage_invoices
+            WHERE id = ? AND school_id = ? FOR UPDATE`,
+            [transaction.storageInvoiceId, transaction.schoolId]);
+          const remaining = invoice ? Math.max(0, Number(invoice.amountDue) - Number(invoice.amountPaid)) : 0;
+          if (!invoice || Number(transaction.amount) > remaining) {
+            const message = invoice
+              ? 'The storage invoice balance changed before payment confirmation.'
+              : 'The storage invoice for this payment no longer exists.';
+            await connection.query(`UPDATE mobile_payment_transactions
+              SET status = 'review_required', provider_status = ?, provider_description = ?,
+                completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+              WHERE id = ?::UUID`,
+              [details.status.slice(0, 60), message, transaction.id]);
+            await connection.commit();
+            return res.status(200).json({ received: true, reviewRequired: true });
+          }
+          await connection.query(`INSERT INTO school_storage_payments
+            (invoice_id, school_id, amount, payment_reference, recorded_by, mobile_payment_id)
+            VALUES (?, ?, ?, ?, ?, ?::UUID)`,
+            [invoice.id, transaction.schoolId, transaction.amount, reference, transaction.parentId, transaction.id]);
+          await connection.query(`UPDATE school_storage_invoices
+            SET amount_paid = amount_paid + ?,
+                payment_status = CASE WHEN amount_paid + ? >= amount_due THEN 'paid' ELSE 'partial' END,
+                paid_at = CURRENT_TIMESTAMP, updated_by = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ? AND school_id = ?`,
+            [transaction.amount, transaction.amount, transaction.parentId, invoice.id, transaction.schoolId]);
+        } else if (transaction.category === 'private-files-upgrade') {
+          const [[settings]] = await connection.query(`SELECT upgrade_upload_credits AS "uploadCredits",
+            free_upload_limit AS "freeUploadLimit"
+            FROM private_file_settings WHERE id = 1`);
+          if (!settings || !transaction.documentOwnerId) {
+            await connection.rollback();
+            return res.status(500).json({ error: 'Private Files purchase configuration is invalid.' });
+          }
+          await connection.query(`INSERT INTO private_file_accounts (user_id, school_id, upload_allowance)
+            VALUES (?, ?, ?) ON CONFLICT (user_id) DO NOTHING`,
+            [transaction.documentOwnerId, transaction.schoolId, settings.freeUploadLimit]);
+          const [event] = await connection.query(`INSERT INTO private_file_credit_events
+            (user_id, school_id, event_type, upload_credits, amount_rwf, mobile_payment_id)
+            VALUES (?, ?, 'purchase', ?, ?, ?::UUID)
+            ON CONFLICT (mobile_payment_id) DO NOTHING RETURNING id`,
+            [transaction.documentOwnerId, transaction.schoolId, settings.uploadCredits, transaction.amount, transaction.id]);
+          if (event.affectedRows) {
+            await connection.query(`UPDATE private_file_accounts
+              SET upload_allowance = upload_allowance + ?,
+                paid_upload_credits = paid_upload_credits + ?,
+                updated_at = CURRENT_TIMESTAMP
+              WHERE user_id = ?`,
+              [settings.uploadCredits, settings.uploadCredits, transaction.documentOwnerId]);
+          }
+        } else if (transaction.category === 'pocket-money') {
           await connection.query(`
             INSERT INTO student_pocket_money_transactions
               (school_id, student_id, transaction_type, amount, payment_reference,
                mobile_payment_id, recorded_by, phone_number, channel, note)
             VALUES (?, ?, 'deposit', ?, ?, ?::UUID, ?, ?, ?, ?)`,
-          [
-            transaction.schoolId, transaction.studentId, transaction.amount,
-            reference, transaction.id, transaction.parentId,
-            transaction.phoneNumber, transaction.channel === 'ussd' ? 'ussd' : 'mobile_money',
-            'Student pocket money top-up',
-          ]);
+            [
+              transaction.schoolId, transaction.studentId, transaction.amount,
+              reference, transaction.id, transaction.parentId,
+              transaction.phoneNumber, transaction.channel === 'ussd' ? 'ussd' : 'mobile_money',
+              'Student pocket money top-up',
+            ]);
           const [[wallet]] = await connection.query(`
             SELECT COALESCE(SUM(CASE WHEN transaction_type = 'deposit' THEN amount ELSE -amount END), 0) AS balance
             FROM student_pocket_money_transactions
             WHERE school_id = ? AND student_id = ?`,
-          [transaction.schoolId, transaction.studentId]);
+            [transaction.schoolId, transaction.studentId]);
           const [[setting]] = await connection.query(`
             SELECT independence_mode FROM student_pocket_money_settings
             WHERE school_id = ? AND student_id = ?`,
-          [transaction.schoolId, transaction.studentId]);
+            [transaction.schoolId, transaction.studentId]);
           const [[student]] = await connection.query(`
             SELECT full_name AS fullName FROM students
             WHERE id = ? AND school_id = ? LIMIT 1`,
-          [transaction.studentId, transaction.schoolId]);
+            [transaction.studentId, transaction.schoolId]);
           const [parents] = await connection.query(`
             SELECT parent.id FROM parent_students link
             JOIN users parent ON parent.id = link.parent_id
             WHERE link.school_id = ? AND link.student_id = ?
               AND parent.role = 'parent' AND parent.is_active = TRUE`,
-          [transaction.schoolId, transaction.studentId]);
+            [transaction.schoolId, transaction.studentId]);
           const remaining = Number(wallet.balance);
           const lowBalance = remaining < 500 && setting?.independence_mode === 'all';
           depositNotificationTitle = lowBalance ? 'Student pocket money balance is low' : 'Student pocket money received';
@@ -917,24 +1034,24 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
           await connection.query(`
             INSERT INTO ${product.paymentTable} (school_id, student_id, amount, reference)
             VALUES (?, ?, ?, ?)`,
-          [transaction.schoolId, transaction.studentId, transaction.amount, reference]);
+            [transaction.schoolId, transaction.studentId, transaction.amount, reference]);
         } else {
           await connection.query(`
             INSERT INTO ${product.paymentTable}
               (school_id, student_id, amount, reference, recorded_by)
             VALUES (?, ?, ?, ?, ?)`,
-          [transaction.schoolId, transaction.studentId, transaction.amount, reference, transaction.parentId]);
+            [transaction.schoolId, transaction.studentId, transaction.amount, reference, transaction.parentId]);
         }
         await connection.query(`
           UPDATE mobile_payment_transactions
           SET status = 'successful', provider_status = ?, provider_description = ?,
             payment_reference = ?, completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
           WHERE id = NULLIF(?, '')::UUID`,
-        [
-          details.status.slice(0, 60),
-          String(details.description || 'Payment completed successfully.').slice(0, 500),
-          reference, transaction.id,
-        ]);
+          [
+            details.status.slice(0, 60),
+            String(details.description || 'Payment completed successfully.').slice(0, 500),
+            reference, transaction.id,
+          ]);
         await connection.commit();
         if (depositRecipients.length && sendNotificationToUser) {
           const deliveries = await Promise.allSettled(depositRecipients.map((parent) => sendNotificationToUser({
@@ -975,6 +1092,29 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
     };
     await initiateCheckout({ ...checkoutOptions, res: response });
     return result;
+  };
+
+  router.startPrivateFilesUpgrade = async ({ req, res, phoneNumber, amount, schoolId }) => {
+    let resolvedSchoolId = Number(schoolId);
+    if (!Number.isSafeInteger(resolvedSchoolId) || resolvedSchoolId < 1) {
+      const [[school]] = await runWithSchoolContext({ platformAdmin: true }, () => pool.query(`SELECT id FROM schools
+        WHERE school_code = 'DEFAULT' OR school_name = 'Forever King Academy'
+        ORDER BY CASE WHEN school_code = 'DEFAULT' THEN 0 ELSE 1 END, id LIMIT 1`));
+      resolvedSchoolId = Number(school?.id);
+    }
+    if (!Number.isSafeInteger(resolvedSchoolId) || resolvedSchoolId < 1) {
+      return res.status(503).json({ error: 'A school must be configured before mobile payments can be started.' });
+    }
+    return initiateCheckout({
+      res,
+      schoolId: resolvedSchoolId,
+      parentId: null,
+      student: null,
+      category: 'private-files-upgrade',
+      documentOwnerId: Number(req.user.sub),
+      phoneNumber,
+      amount,
+    });
   };
 
   return router;

@@ -3,23 +3,25 @@ import { useEffect, useMemo, useState } from 'react';
 import ClientNavbar from './ClientNavbar';
 import ClientFooter from './ClientFooter';
 import api from '../../lib/api';
+import { useSchoolProfile } from './useSchoolProfile';
 
 const fallback = [
 	{ id: 'welcome', title: 'Stories and resources from our school community', body: 'School updates, learning resources and community highlights will appear here as the academy publishes them.', category: 'general', kind: 'notice', publishedAt: null },
 ];
 
-export default function PublicationsPage({ language, onLanguageChange, onLogin, onNavigate, t }) {
+export default function PublicationsPage({ language, onLanguageChange, onLogin, onNavigate, schoolCode = '', t }) {
+	const { school } = useSchoolProfile();
 	const [items, setItems] = useState([]); const [query, setQuery] = useState(''); const [category, setCategory] = useState('all'); const [error, setError] = useState('');
-	useEffect(() => { let active = true; api.get('/publications').then(({ data }) => active && setItems(data.publications || [])).catch(() => active && setError('Publications are temporarily unavailable.')); return () => { active = false; }; }, []);
+	useEffect(() => { let active = true; api.get('/publications', { params: schoolCode ? { schoolCode } : undefined }).then(({ data }) => active && setItems(data.publications || [])).catch(() => active && setError('Publications are temporarily unavailable.')); return () => { active = false; }; }, [schoolCode, school?.id]);
 	const visible = useMemo(() => { const source = items.length ? items : fallback; return source.filter((item) => (category === 'all' || item.category === category) && `${item.title} ${item.body || ''} ${item.category}`.toLowerCase().includes(query.toLowerCase())); }, [items, category, query]);
 	const categories = ['all', ...new Set((items.length ? items : fallback).map((item) => item.category).filter(Boolean))];
 	return <div className="publications-page min-h-screen bg-[#f7faf9] text-slate-800">
 		<ClientNavbar language={language} onLanguageChange={onLanguageChange} onLogin={onLogin} onNavigate={onNavigate} t={t} />
 		<main className="pt-[72px]">
-			<section className="relative overflow-hidden bg-gradient-to-br from-[#17333d] via-[#175365] to-[#168594] px-5 py-20 text-white sm:px-8 lg:py-28">
+			<section className="relative overflow-hidden bg-gradient-to-br from-[#0d4f98] via-[#0b478a] to-[#0d4f98] px-5 py-20 text-white sm:px-8 lg:py-28">
 				<div className="pointer-events-none absolute -right-12 -top-16 h-64 w-64 rounded-full border-[40px] border-white/5" />
 				<div className="relative mx-auto max-w-6xl">
-					<p className="text-xs font-bold uppercase tracking-[0.22em] text-teal-200">Forever King Academy</p>
+					<p className="text-xs font-bold uppercase tracking-[0.22em] text-teal-200">{school?.schoolName || 'Forever King Academy'}</p>
 					<h1 className="mt-4 max-w-3xl font-display text-4xl font-bold leading-tight sm:text-6xl">Publications</h1>
 					<p className="mt-5 max-w-2xl text-base leading-7 text-slate-200">Announcements, reports, school resources and community stories in one clear place.</p>
 				</div>

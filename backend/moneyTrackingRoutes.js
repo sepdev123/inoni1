@@ -1,4 +1,5 @@
 const express = require('express');
+const { balanceQuery } = require('./academicYearFinance');
 
 const CATEGORIES = {
   'school-fees': {
@@ -43,6 +44,21 @@ const MANAGER_ROLES = ['admin', 'school_director', 'school_admin', 'accountant']
 function currentAcademicYear(date = new Date()) {
   const year = date.getFullYear() - (date.getMonth() < 6 ? 1 : 0);
   return `${year}/${year + 1}`;
+}
+
+async function activeAcademicYear(pool) {
+  const [[year]] = await pool.query(`
+    SELECT id, name, start_date::text AS start_date, end_date::text AS end_date
+    FROM academic_years WHERE is_current = TRUE LIMIT 1`);
+  if (year) return year;
+  const name = currentAcademicYear();
+  const start = Number(name.slice(0, 4));
+  return {
+    id: null,
+    name,
+    start_date: `${start}-07-01`,
+    end_date: `${start + 1}-06-30`,
+  };
 }
 
 function thresholdResult(paid, expected, setting) {
@@ -93,7 +109,8 @@ function sumAmounts(values) {
 function distributionForStudents(balances, overdueRows) {
   const totalExpected = sumAmounts(balances.map((balance) => balance.expected));
   const totalPaid = sumAmounts(balances.map((balance) => balance.paid));
-  const totalOverdue = sumAmounts(overdueRows.map((row) => row.amount));
+  const totalOverdue = sumAmounts(overdueRows.map((row) => row.amount))
+    + sumAmounts(balances.map((balance) => balance.openingUnpaid || 0));
   const distribution = financeDistribution(totalExpected, totalPaid, totalOverdue);
   const futureUseCents = balances.reduce((total, balance) => (
     total + Math.max(moneyCents(balance.paid) - moneyCents(balance.expected), 0)
@@ -160,72 +177,18 @@ function createMoneyTrackingRouter({ pool, requireAuth, authorize, runWithSchool
     return Number.isSafeInteger(schoolId) && schoolId > 0 ? schoolId : null;
   }
 
-  async function studentBalances(schoolId, category) {
-    const product = CATEGORIES[category];
-    const year = currentAcademicYear();
-    const settingsJoins = product.studentSettings
-      ? `
-        LEFT JOIN ${product.studentSettings} student_setting
-          ON student_setting.school_id = student.school_id
-          AND student_setting.student_id = student.id
-          AND student_setting.academic_year = ?
-        LEFT JOIN ${product.classSettings} class_setting
-          ON class_setting.school_id = student.school_id
-          AND class_setting.class_name = student.class_name
-          AND class_setting.academic_year = ?`
-      : product.classSettings
-        ? `
-        LEFT JOIN ${product.classSettings} class_setting
-          ON class_setting.school_id = student.school_id
-          AND class_setting.class_name = student.class_name
-          AND class_setting.academic_year = ?`
-      : '';
-    const expectedExpression = product.studentSettings
-      ? 'COALESCE(student_setting.amount, class_setting.amount, invoice_total.total, 0)'
-      : product.classSettings
-        ? 'COALESCE(class_setting.amount, invoice_total.total, 0)'
-        : 'COALESCE(invoice_total.total, 0)';
-    const invoiceSchoolJoin = product.invoiceHasSchoolId === false
-      ? 'JOIN students invoice_student ON invoice_student.id = invoice.student_id AND invoice_student.school_id = ?'
-      : '';
-    const invoiceSchoolFilter = product.invoiceHasSchoolId === false
-      ? 'TRUE'
-      : 'invoice.school_id = ?';
-    const queryParams = [];
-    queryParams.push(schoolId);
-    if (product.studentSettings) queryParams.push(year, year);
-    else if (product.classSettings) queryParams.push(year);
-    queryParams.push(schoolId, schoolId);
-    const [rows] = await pool.query(`
-      SELECT student.id AS "studentId", student.full_name AS "studentName",
-        student.admission_number AS "admissionNumber", student.class_name AS "className",
-        ${expectedExpression} AS expected,
-        COALESCE(payment_total.total, 0) AS paid
-      FROM students student
-      LEFT JOIN (
-        SELECT invoice.student_id, SUM(invoice.amount) AS total
-        FROM ${product.invoices} invoice
-        ${invoiceSchoolJoin}
-        WHERE ${invoiceSchoolFilter}
-        GROUP BY invoice.student_id
-      ) invoice_total ON invoice_total.student_id = student.id
-      ${settingsJoins}
-      LEFT JOIN (
-        SELECT student_id, SUM(amount) AS total
-        FROM ${product.payments}
-        WHERE school_id = ?
-        GROUP BY student_id
-      ) payment_total ON payment_total.student_id = student.id
-      WHERE student.school_id = ? AND student.status = 'active'
-      ORDER BY student.full_name, student.id`,
-    queryParams);
+  async function studentBalances(schoolId, category, year) {
+    const { sql, values } = balanceQuery(category, year, schoolId);
+    const [rows] = await pool.query(sql, values);
     return rows.map((row) => {
-      const expected = Number(row.expected || 0);
-      const paid = Number(row.paid || 0);
+      const expected = Number(row.expected || 0) + Number(row.openingUnpaid || 0);
+      const paid = Number(row.paid || 0) + Number(row.openingCredit || 0);
       return {
         ...row,
         expected,
         paid,
+        openingUnpaid: Number(row.openingUnpaid || 0),
+        openingCredit: Number(row.openingCredit || 0),
         remaining: Math.max(expected - paid, 0),
         credit: Math.max(paid - expected, 0),
       };
@@ -233,12 +196,13 @@ function createMoneyTrackingRouter({ pool, requireAuth, authorize, runWithSchool
   }
 
   async function readDashboard(schoolId) {
+    const year = await activeAcademicYear(pool);
     const [settingRows] = await pool.query(`
       SELECT category, threshold_type AS "thresholdType",
         threshold_value AS "thresholdValue", updated_at AS "updatedAt"
       FROM money_tracking_settings
       WHERE school_id = ?`,
-    [schoolId]);
+      [schoolId]);
     const settingsByCategory = new Map(settingRows.map((row) => [row.category, {
       ...row,
       thresholdValue: Number(row.thresholdValue),
@@ -257,7 +221,7 @@ function createMoneyTrackingRouter({ pool, requireAuth, authorize, runWithSchool
 
     for (const [category, product] of Object.entries(CATEGORIES)) {
       const setting = settingsByCategory.get(category) || null;
-      const balances = await studentBalances(schoolId, category);
+      const balances = await studentBalances(schoolId, category, year);
       let belowCount = 0;
       let aboveCount = 0;
       for (const balance of balances) {
@@ -312,7 +276,7 @@ function createMoneyTrackingRouter({ pool, requireAuth, authorize, runWithSchool
       FROM (${paymentTables.join(' UNION ALL ')}) payments
       GROUP BY "paidDate", category
       ORDER BY "paidDate", category`,
-    Object.keys(CATEGORIES).map(() => schoolId));
+      Object.keys(CATEGORIES).map(() => schoolId));
     const atRiskStudentIds = [...new Set(atRiskStudents.map((student) => student.studentId))];
     const [parentCounts] = await pool.query(`
       SELECT COUNT(DISTINCT link.parent_id) AS count
@@ -320,7 +284,7 @@ function createMoneyTrackingRouter({ pool, requireAuth, authorize, runWithSchool
       JOIN users parent ON parent.id = link.parent_id
       WHERE link.school_id = ? AND parent.role = 'parent' AND parent.is_active = TRUE
         AND link.student_id = ANY(?::INTEGER[])`,
-    [schoolId, atRiskStudentIds]);
+      [schoolId, atRiskStudentIds]);
     const totalFinance = {};
     for (const [studentId, balance] of allBalances) {
       const categoriesDue = balance.categories;
@@ -342,6 +306,7 @@ function createMoneyTrackingRouter({ pool, requireAuth, authorize, runWithSchool
       })),
       trend: trend.map((row) => ({ ...row, amount: Number(row.amount || 0) })),
       eligibleParents: Number(parentCounts[0]?.count || 0),
+      academicYear: year.name,
     };
   }
 
@@ -349,9 +314,14 @@ function createMoneyTrackingRouter({ pool, requireAuth, authorize, runWithSchool
     const schoolId = schoolIdFor(req);
     if (!schoolId) return res.status(403).json({ error: 'Your account must be assigned to a school.' });
     return runWithSchoolContext({ schoolId, userId: Number(req.user.sub), authenticated: true }, async () => {
+      const year = await activeAcademicYear(pool);
       const categorySummaries = [];
       for (const [category, product] of Object.entries(CATEGORIES)) {
-        const balances = await studentBalances(schoolId, category);
+        const balances = await studentBalances(schoolId, category, year);
+        const invoiceSchoolJoin = product.invoiceHasSchoolId === false
+          ? 'JOIN students invoice_student ON invoice_student.id = invoice.student_id AND invoice_student.school_id = ?'
+          : '';
+        const invoiceSchoolFilter = product.invoiceHasSchoolId === false ? 'TRUE' : 'invoice.school_id = ?';
 
         const [overdueRows] = await pool.query(`
           SELECT overdue.student_id AS "studentId",
@@ -359,21 +329,23 @@ function createMoneyTrackingRouter({ pool, requireAuth, authorize, runWithSchool
           FROM (
             SELECT invoice.student_id, SUM(invoice.amount) AS total
             FROM ${product.invoices} invoice
+            ${invoiceSchoolJoin}
             JOIN students student ON student.id = invoice.student_id
               AND student.school_id = ? AND student.status = 'active'
             WHERE ${product.invoiceHasSchoolId === false ? 'TRUE' : 'invoice.school_id = ?'}
+              AND invoice.due_date >= ?::date AND invoice.due_date <= ?::date
               AND invoice.due_date < CURRENT_DATE
             GROUP BY invoice.student_id
           ) overdue
           LEFT JOIN (
             SELECT student_id, SUM(amount) AS total
             FROM ${product.payments}
-            WHERE school_id = ?
+            WHERE school_id = ? AND paid_at >= ?::date AND paid_at < ?::date + INTERVAL '1 day'
             GROUP BY student_id
           ) payment ON payment.student_id = overdue.student_id`,
-        (product.invoiceHasSchoolId === false
-          ? [schoolId, schoolId]
-          : [schoolId, schoolId, schoolId]));
+          product.invoiceHasSchoolId === false
+            ? [schoolId, schoolId, year.start_date, year.end_date, schoolId, year.start_date, year.end_date]
+            : [schoolId, schoolId, year.start_date, year.end_date, schoolId, schoolId, year.start_date, year.end_date]);
         categorySummaries.push({
           category,
           label: product.label,
@@ -385,6 +357,7 @@ function createMoneyTrackingRouter({ pool, requireAuth, authorize, runWithSchool
         summary: {
           ...sumFinanceCategories(categorySummaries),
           categories: categorySummaries,
+          academicYear: year.name,
         },
       });
     });
@@ -397,13 +370,14 @@ function createMoneyTrackingRouter({ pool, requireAuth, authorize, runWithSchool
       return res.status(403).json({ error: 'Your account must be assigned to a school.' });
     }
     return runWithSchoolContext({ schoolId, userId: parentId, authenticated: true }, async () => {
+      const year = await activeAcademicYear(pool);
       const [linkedStudents] = await pool.query(`
         SELECT student.id
         FROM parent_students link
         JOIN students student ON student.id = link.student_id
           AND student.school_id = link.school_id AND student.status = 'active'
         WHERE link.parent_id = ? AND link.school_id = ?`,
-      [parentId, schoolId]);
+        [parentId, schoolId]);
       const studentIds = linkedStudents.map((student) => Number(student.id));
       if (!studentIds.length) {
         const categorySummaries = Object.entries(CATEGORIES).map(([category, product]) => ({
@@ -415,13 +389,14 @@ function createMoneyTrackingRouter({ pool, requireAuth, authorize, runWithSchool
           summary: {
             ...sumFinanceCategories(categorySummaries),
             categories: categorySummaries,
+            academicYear: year.name,
           },
         });
       }
 
       const categorySummaries = [];
       for (const [category, product] of Object.entries(CATEGORIES)) {
-        const balances = await studentBalances(schoolId, category);
+        const balances = await studentBalances(schoolId, category, year);
         const linkedBalances = balances.filter((balance) => studentIds.includes(Number(balance.studentId)));
 
         const invoiceSchoolJoin = product.invoiceHasSchoolId === false
@@ -441,6 +416,7 @@ function createMoneyTrackingRouter({ pool, requireAuth, authorize, runWithSchool
               AND student.school_id = ? AND student.status = 'active'
             WHERE student.id = ANY(?::INTEGER[])
               AND ${invoiceSchoolFilter}
+              AND invoice.due_date >= ?::date AND invoice.due_date <= ?::date
               AND invoice.due_date < CURRENT_DATE
             GROUP BY invoice.student_id
           ) overdue
@@ -448,11 +424,12 @@ function createMoneyTrackingRouter({ pool, requireAuth, authorize, runWithSchool
             SELECT student_id, SUM(amount) AS total
             FROM ${product.payments}
             WHERE school_id = ? AND student_id = ANY(?::INTEGER[])
+              AND paid_at >= ?::date AND paid_at < ?::date + INTERVAL '1 day'
             GROUP BY student_id
           ) payment ON payment.student_id = overdue.student_id`,
-        product.invoiceHasSchoolId === false
-          ? [schoolId, schoolId, studentIds, schoolId, studentIds]
-          : [schoolId, studentIds, schoolId, schoolId, studentIds]);
+          product.invoiceHasSchoolId === false
+            ? [schoolId, schoolId, studentIds, year.start_date, year.end_date, schoolId, studentIds, year.start_date, year.end_date]
+            : [schoolId, studentIds, schoolId, year.start_date, year.end_date, schoolId, schoolId, studentIds, year.start_date, year.end_date]);
         categorySummaries.push({
           category,
           label: product.label,
@@ -464,6 +441,7 @@ function createMoneyTrackingRouter({ pool, requireAuth, authorize, runWithSchool
         summary: {
           ...sumFinanceCategories(categorySummaries),
           categories: categorySummaries,
+          academicYear: year.name,
         },
       });
     });
@@ -482,7 +460,7 @@ function createMoneyTrackingRouter({ pool, requireAuth, authorize, runWithSchool
       WHERE link.school_id = ? AND link.student_id = ANY(?::INTEGER[])
         AND parent.role = 'parent' AND parent.is_active = TRUE
       ORDER BY link.student_id, parent.full_name, parent.id`,
-    [schoolId, studentIds]);
+      [schoolId, studentIds]);
     for (const parent of rows) {
       parents.get(parent.studentId)?.push({
         fullName: parent.fullName,
@@ -592,7 +570,7 @@ function createMoneyTrackingRouter({ pool, requireAuth, authorize, runWithSchool
                 updated_by = EXCLUDED.updated_by,
                 updated_at = CURRENT_TIMESTAMP
               RETURNING school_id`,
-            [schoolId, setting.category, setting.thresholdType, Number(setting.thresholdValue), Number(req.user.sub)]);
+              [schoolId, setting.category, setting.thresholdType, Number(setting.thresholdValue), Number(req.user.sub)]);
           }
         }
         await connection.commit();
@@ -637,7 +615,7 @@ function createMoneyTrackingRouter({ pool, requireAuth, authorize, runWithSchool
         WHERE link.school_id = ? AND link.student_id = ANY(?::INTEGER[])
           AND parent.role = 'parent' AND parent.is_active = TRUE
         ORDER BY parent.id, link.student_id`,
-      [schoolId, studentIds]);
+        [schoolId, studentIds]);
       const studentsById = new Map(dashboard.atRiskStudents.map((student) => [student.studentId, student]));
       const notifiedPairs = new Set();
       let sent = 0;
@@ -661,7 +639,7 @@ function createMoneyTrackingRouter({ pool, requireAuth, authorize, runWithSchool
           await pool.query(`
             INSERT INTO notifications (recipient_id, channel, title, message, sent_at)
             VALUES (?, 'in_app', ?, ?, CURRENT_TIMESTAMP)`,
-          [parent.id, 'Kwibutsa ubwishyu bw’ishuri', message]);
+            [parent.id, 'Kwibutsa ubwishyu bw’ishuri', message]);
           const delivery = await sendNotificationToUser({
             recipientId: parent.id,
             user: parent,

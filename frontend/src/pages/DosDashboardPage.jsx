@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Activity, Award, BookOpen, CalendarCheck2, CalendarDays, ClipboardCheck, FileText, GraduationCap, MessageSquare, School, ShieldCheck, UserCheck, Users } from 'lucide-react';
 import ActionCard from '../components/ActionCard';
+import DosAcademicResultsDashboard from '../components/DosAcademicResultsDashboard';
 import api from '../lib/api';
 
 const emptyDashboard = {
@@ -150,6 +151,7 @@ export default function DosDashboardPage({ t, onNavigate }) {
       </div>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{workspaceActions.map(([title, Icon, description, target, tone]) => <ActionCard key={title} icon={Icon} title={title} description={description} tone={tone} onClick={() => onNavigate(target)} />)}</div>
     </section> : <>
+      <DosAcademicResultsDashboard />
       <section aria-label="School totals" className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-8">
         {cards.map(({ title, value, icon: Icon, tone }) => <article key={title} className={`rounded-2xl border p-3.5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${cardTone[tone]}`}>
           <div className="flex items-center justify-between gap-2"><span className="text-[11px] font-bold leading-4">{title}</span><span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${cardIconTone[tone]}`}><Icon size={18} /></span></div>

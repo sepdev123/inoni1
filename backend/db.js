@@ -48,7 +48,9 @@ function convertSql(sql) {
         .replace(/SUM\((?:(\w+)\.)?(\w+)\s*=\s*'([^']+)'\)/gi, (_match, table, column, value) => `SUM(CASE WHEN ${table ? `${table}.` : ''}${column} = '${value}' THEN 1 ELSE 0 END)`)
         .replace(/INSERT\s+IGNORE\s+INTO/gi, 'INSERT INTO')
         .replace(/ON\s+DUPLICATE\s+KEY\s+UPDATE/gi, 'ON CONFLICT DO UPDATE SET')
-        .replace(/\bVALUES\s*\(\s*([a-zA-Z0-9_]+)\s*\)/gi, 'EXCLUDED.$1')
+        .replace(/\bON\s+CONFLICT\b[\s\S]*?\bDO\s+UPDATE\s+SET\b[\s\S]*$/i, (conflictUpdate) => (
+            conflictUpdate.replace(/\bVALUES\s*\(\s*([a-zA-Z0-9_]+)\s*\)/gi, 'EXCLUDED.$1')
+        ))
         .replace(/\s+ENGINE\s*=\s*[^\s;]+/gi, '')
         .replace(/\s+DEFAULT\s+CHARSET\s*=\s*[^\s;]+/gi, '')
         .replace(/\s+COLLATE\s*=\s*[^\s;]+/gi, '')
@@ -82,6 +84,19 @@ function isInsert(sql) {
     return /^\s*INSERT\s+INTO\s/i.test(sql);
 }
 
+function isMutatingStatement(sql) {
+    const statement = String(sql).replace(/^(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)+/, '');
+    return /^(INSERT|UPDATE|DELETE|MERGE|TRUNCATE|CREATE|ALTER|DROP|GRANT|REVOKE|COMMENT|REFRESH|COPY)\b/i.test(statement);
+}
+
+function assertAcademicYearWriteAllowed(context, sql) {
+    if (!context.readOnlyAcademicYear || !isMutatingStatement(sql)) return;
+    const error = new Error(`Academic year ${context.academicYearName || ''} is closed; writes are disabled in archive view.`.trim());
+    error.code = '25006';
+    error.statusCode = 409;
+    throw error;
+}
+
 function withReturningId(sql) {
     if (!isInsert(sql) || /\bRETURNING\b/i.test(sql)) return sql;
     return `${sql.replace(/;\s*$/, '')} RETURNING id`;
@@ -111,11 +126,18 @@ function watchClientErrors(client) {
 
 function wrapClient(client, isTenantIsolationEnabled) {
     const unwatchClientErrors = watchClientErrors(client);
+    let transactionActive = false;
     return {
+        async queryRaw(sql, values = []) {
+            assertAcademicYearWriteAllowed(getSchoolContext(), sql);
+            return createResult(await pool.query(sql, values));
+        },
         async query(sql, values = []) {
             const converted = normalizeArrayParameters(normalizeSql(sql), values);
+            const context = getSchoolContext();
+            const useSavepoint = transactionActive && isInsert(converted) && !/\bRETURNING\b/i.test(converted);
+            assertAcademicYearWriteAllowed(context, converted);
             try {
-                const context = getSchoolContext();
                 if (isTenantIsolationEnabled()) await client.query('SET ROLE fkams_school_isolation_runtime');
                 await client.query(
                     `SELECT set_config('fkams.school_id', $1, false),
@@ -139,18 +161,29 @@ function wrapClient(client, isTenantIsolationEnabled) {
                         context.candidateId == null ? '' : String(context.candidateId),
                     ]
                 );
-                return createResult(await client.query(withReturningId(converted), values));
-            } catch (error) {
-                if (isInsert(converted) && /column [\"']?id[\"']? does not exist/i.test(error.message)) {
-                    return createResult(await client.query(converted, values));
+                if (useSavepoint) await client.query('SAVEPOINT fkams_insert_returning_id');
+                try {
+                    const result = await client.query(withReturningId(converted), values);
+                    if (useSavepoint) await client.query('RELEASE SAVEPOINT fkams_insert_returning_id');
+                    return createResult(result);
+                } catch (error) {
+                    if (useSavepoint) {
+                        await client.query('ROLLBACK TO SAVEPOINT fkams_insert_returning_id');
+                        await client.query('RELEASE SAVEPOINT fkams_insert_returning_id');
+                    }
+                    if (isInsert(converted) && /column ["']?id["']? does not exist/i.test(error.message)) {
+                        return createResult(await client.query(converted, values));
+                    }
+                    throw error;
                 }
+            } catch (error) {
                 throw explainConnectionError(error);
             }
         },
         execute(sql, values = []) { return this.query(sql, values); },
-        async beginTransaction() { await client.query('BEGIN'); },
-        async commit() { await client.query('COMMIT'); },
-        async rollback() { await client.query('ROLLBACK'); },
+        async beginTransaction() { await client.query('BEGIN'); transactionActive = true; },
+        async commit() { await client.query('COMMIT'); transactionActive = false; },
+        async rollback() { await client.query('ROLLBACK'); transactionActive = false; },
         release() {
             unwatchClientErrors();
             client.release?.();
@@ -158,20 +191,67 @@ function wrapClient(client, isTenantIsolationEnabled) {
     };
 }
 
-function createPool() {
-    const connectionString = process.env.DATABASE_URL;
-    const host = process.env.DB_HOST;
-    if (!connectionString && !host) {
+function resolveArchiveDatabaseName() {
+    return String(process.env.ARCHIVE_DB_NAME || 'inoni').trim() || 'inoni';
+}
+
+function resolveArchiveDatabaseSchema() {
+    const schema = String(process.env.ARCHIVE_DB_SCHEMA || resolveArchiveDatabaseName()).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(schema)) {
+        throw new Error('ARCHIVE_DB_SCHEMA must be a valid PostgreSQL identifier.');
+    }
+    return schema;
+}
+
+function buildArchivePoolConfig() {
+    const archiveConnectionString = process.env.ARCHIVE_DATABASE_URL;
+    if (archiveConnectionString) {
+        return {
+            connectionString: archiveConnectionString,
+            ssl: { rejectUnauthorized: false },
+            max: Number(process.env.DB_POOL_SIZE || 5),
+        };
+    }
+    if (!process.env.ARCHIVE_DB_HOST) throw new Error('Set ARCHIVE_DATABASE_URL or ARCHIVE_DB_HOST for the archive database.');
+    return {
+        host: process.env.ARCHIVE_DB_HOST,
+        port: Number(process.env.ARCHIVE_DB_PORT || 5432),
+        user: process.env.ARCHIVE_DB_USER || 'postgres',
+        password: process.env.ARCHIVE_DB_PASSWORD || undefined,
+        database: process.env.ARCHIVE_DB_DATABASE || 'postgres',
+        ssl: String(process.env.ARCHIVE_DB_SSL || 'true').toLowerCase() === 'true' ? { rejectUnauthorized: false } : false,
+        max: Number(process.env.DB_POOL_SIZE || 5),
+        keepAlive: true,
+    };
+}
+
+function createPool(overrides = {}) {
+    const connectionString = overrides.connectionString ?? process.env.DATABASE_URL;
+    const host = overrides.host ?? process.env.DB_HOST;
+    const archiveConfig = Object.prototype.hasOwnProperty.call(overrides, 'archive') && overrides.archive === true;
+    const resolvedConnectionString = overrides.connectionString ?? (archiveConfig ? process.env.ARCHIVE_DATABASE_URL : process.env.DATABASE_URL);
+    const resolvedHost = overrides.host ?? (archiveConfig ? process.env.ARCHIVE_DB_HOST : process.env.DB_HOST);
+    const resolvedPort = overrides.port ?? (archiveConfig ? process.env.ARCHIVE_DB_PORT : process.env.DB_PORT) ?? 5432;
+    const resolvedUser = overrides.user ?? (archiveConfig ? process.env.ARCHIVE_DB_USER : process.env.DB_USER);
+    const resolvedPassword = overrides.password ?? (archiveConfig ? process.env.ARCHIVE_DB_PASSWORD : process.env.DB_PASSWORD);
+    const resolvedDatabase = overrides.database ?? (archiveConfig ? process.env.ARCHIVE_DB_DATABASE : process.env.DB_NAME) ?? 'postgres';
+    const resolvedSslValue = overrides.ssl ?? (archiveConfig ? process.env.ARCHIVE_DB_SSL : process.env.DB_SSL) ?? 'true';
+    const effectiveDatabaseUrl = resolvedConnectionString || null;
+    if (!effectiveDatabaseUrl && !resolvedHost) {
         throw new Error('Database configuration is missing. Set DATABASE_URL or DB_HOST in backend/.env.');
     }
-    const pool = new Pool(connectionString ? { connectionString, ssl: { rejectUnauthorized: false } } : {
-        host,
-        port: Number(process.env.DB_PORT || 5432),
-        user: process.env.DB_USER,
-        password: process.env.DB_PASSWORD,
-        database: process.env.DB_NAME || 'postgres',
-        ssl: String(process.env.DB_SSL || 'true').toLowerCase() === 'true' ? { rejectUnauthorized: false } : false,
-        max: Number(process.env.DB_POOL_SIZE || 10),
+    const pool = new Pool(effectiveDatabaseUrl ? {
+        connectionString: effectiveDatabaseUrl,
+        ssl: { rejectUnauthorized: false },
+        max: Number(process.env.DB_POOL_SIZE || 5),
+    } : {
+        host: resolvedHost,
+        port: Number(resolvedPort),
+        user: resolvedUser,
+        password: resolvedPassword,
+        database: resolvedDatabase,
+        ssl: String(resolvedSslValue).toLowerCase() === 'true' ? { rejectUnauthorized: false } : false,
+        max: Number(process.env.DB_POOL_SIZE || 5),
         keepAlive: true,
     });
     pool.on('error', (error) => {
@@ -209,4 +289,4 @@ function createPool() {
     };
 }
 
-module.exports = { createPool, convertSql, normalizeSql, watchClientErrors, wrapClient };
+module.exports = { createPool, convertSql, normalizeSql, watchClientErrors, wrapClient, resolveArchiveDatabaseName, resolveArchiveDatabaseSchema, buildArchivePoolConfig, isMutatingStatement };

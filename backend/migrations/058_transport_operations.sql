@@ -13,7 +13,9 @@ SET school_id = COALESCE(
    FROM student_transport st
    JOIN students s ON s.id = st.student_id
    WHERE st.route_id = r.id),
-  (SELECT id FROM schools WHERE school_code = 'DEFAULT' LIMIT 1)
+  (SELECT id FROM schools
+   WHERE school_code = 'DEFAULT' OR school_name = 'Forever King Academy'
+   ORDER BY CASE WHEN school_code = 'DEFAULT' THEN 0 ELSE 1 END, id LIMIT 1)
 )
 WHERE r.school_id IS NULL;
 

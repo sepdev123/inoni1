@@ -91,8 +91,7 @@ function createSlipSvg(permission, qrMarkup, logo, photo) {
 }
 
 async function createSlipPng(permission, qrMarkup) {
-  const schoolLogo = permission.schoolLogo
-    || (permission.schoolCode === 'DEFAULT' ? `${window.location.origin}/forever.jpg` : '');
+  const schoolLogo = permission.schoolLogo || '';
   const [logo, photo] = await Promise.all([
     embedImage(schoolLogo),
     embedImage(permission.studentPhoto),
@@ -129,8 +128,7 @@ export function PermissionSlip({ permission, onClose }) {
   const [exportError, setExportError] = useState('');
   const token = permission.qrToken;
   const verifyUrl = token ? `${window.location.origin}/permission-slip/${encodeURIComponent(token)}` : '';
-  const schoolLogo = permission.schoolLogo
-    || (permission.schoolCode === 'DEFAULT' ? '/forever.jpg' : '');
+  const schoolLogo = permission.schoolLogo || '';
   const createExport = async () => {
     const qrNode = cardRef.current?.querySelector('[data-permission-qr]');
     if (!qrNode) throw new Error('The verification QR code is not ready. Please try again.');

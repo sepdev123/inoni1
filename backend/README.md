@@ -19,9 +19,10 @@ DB_USER=postgres.project-ref
 DB_PASSWORD=your-supabase-password
 DB_NAME=postgres
 DB_SSL=true
+DB_POOL_SIZE=5
 ```
 
-The backend uses SSL for Supabase. Do not commit `.env`; rotate any database password that has been exposed.
+The pool limit is per backend process. Keep the combined pool sizes of all running instances below your Supabase Session pooler's client limit. The backend uses SSL for Supabase. Do not commit `.env`; rotate any database password that has been exposed.
 
 3. Create the database and tables:
 
@@ -79,6 +80,12 @@ npm start
 ```
 
 The API listens on `http://localhost:4000` by default.
+
+## School settlement management
+
+Super Admins can open **School Settlement Management** to review school collection balances, set daily/weekly/14-day/monthly cadence and contract fee percentages, review encrypted payout-account references, prepare settlement records, and reconcile pending/failed/completed transfers. School Directors and School Admins can submit a new/changed account through **Settlement Account & Reports**; accountants can view the approved account and school settlement report. Super Admin approval is required before a requested account becomes active, and approval deactivates the school's previous active account. Migration `139_school_settlements.sql` is applied at startup. Set a separate random secret of at least 32 characters as `SETTLEMENT_ACCOUNT_ENCRYPTION_KEY` in `backend/.env`; provider-issued account references are encrypted with AES-256-GCM before storage. Only masked account details are returned to dashboards. Never submit/store a full bank or wallet number as a provider reference.
+
+This module does **not** initiate payouts or run an automatic scheduler. A prepared settlement reserves recorded School Fees against duplicate inclusion, but remains pending until Super Admin records an externally verified bank/provider result and reference. Only then is it reported as successful and in-app/email/WhatsApp notifications are attempted for the school's director, admins, accountants and Super Admins. The existing Africa's Talking integration is Mobile Checkout for collection, not a configured school payout API. An UrubutoPay staging base URL alone is also not a payout contract: its authenticated bank/wallet endpoints, callback verification and idempotency rules must be supplied and validated before enabling the **Pay** action. Until then the dashboard keeps Pay disabled and requires manual transfer reconciliation. Test the contracted provider in its sandbox before any production payout.
 
 ## Parent Mobile Money payments
 

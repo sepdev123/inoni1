@@ -96,58 +96,65 @@ function isIgnorableMigrationError(error) {
 }
 
 async function runPendingMigrations(pool) {
-    console.log('🔄 Checking for pending migrations...');
-
-    const migrationsDir = path.join(__dirname, 'migrations');
-    const migrationFiles = fs.readdirSync(migrationsDir)
-        .filter(f => /^\d+_.*\.sql$/.test(f))
-        .sort();
-
-    await pool.query('CREATE EXTENSION IF NOT EXISTS pgcrypto');
-    const baseSchema = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf-8');
-    const baseStatements = splitStatements(baseSchema).map(statement => statement.replace(/CREATE TABLE(?! IF NOT EXISTS)/gi, 'CREATE TABLE IF NOT EXISTS'));
-    const baseConnection = await pool.getConnection();
+    const migrationLock = await pool.getConnection();
     try {
-        for (const statement of baseStatements) {
-            try { await baseConnection.query(statement); } catch (error) {
-                if (!isIgnorableMigrationError(error)) throw error;
-            }
-        }
-        console.log('  ✓ schema.sql');
-    } finally {
-        baseConnection.release();
-    }
+        await migrationLock.query("SELECT pg_advisory_lock(hashtext('fkams'), hashtext('migrations'))");
+        console.log('🔄 Checking for pending migrations...');
 
-    for (const file of migrationFiles) {
-        const migrationPath = path.join(migrationsDir, file);
-        const sql = fs.readFileSync(migrationPath, 'utf-8');
-        const statements = splitStatements(sql);
+        const migrationsDir = path.join(__dirname, 'migrations');
+        const migrationFiles = fs.readdirSync(migrationsDir)
+            .filter(f => /^\d+_.*\.sql$/.test(f))
+            .sort();
 
-        const connection = await pool.getConnection();
+        await pool.query('CREATE EXTENSION IF NOT EXISTS pgcrypto');
+        const baseSchema = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf-8');
+        const baseStatements = splitStatements(baseSchema).map(statement => statement.replace(/CREATE TABLE(?! IF NOT EXISTS)/gi, 'CREATE TABLE IF NOT EXISTS'));
+        const baseConnection = await pool.getConnection();
         try {
-            for (const statement of statements) {
-                try {
-                    await connection.query(statement);
-                } catch (err) {
-                    // Allow "already exists" errors - they're not failures
-                    if (isIgnorableMigrationError(err)) {
-                        // Silently skip
-                        continue;
-                    }
-                    // Re-throw other errors
-                    throw err;
+            for (const statement of baseStatements) {
+                try { await baseConnection.query(statement); } catch (error) {
+                    if (!isIgnorableMigrationError(error)) throw error;
                 }
             }
-            console.log(`  ✓ ${file}`);
-        } catch (error) {
-            console.error(`  ✗ ${file}: ${error.message}`);
-            throw error;
+            console.log('  ✓ schema.sql');
         } finally {
-            connection.release();
+            baseConnection.release();
         }
-    }
 
-    console.log('✅ Migrations complete\n');
+        for (const file of migrationFiles) {
+            const migrationPath = path.join(migrationsDir, file);
+            const sql = fs.readFileSync(migrationPath, 'utf-8');
+            const statements = splitStatements(sql);
+
+            const connection = await pool.getConnection();
+            try {
+                for (const statement of statements) {
+                    try {
+                        await connection.query(statement);
+                    } catch (err) {
+                        // Allow "already exists" errors - they're not failures
+                        if (isIgnorableMigrationError(err)) {
+                            // Silently skip
+                            continue;
+                        }
+                        // Re-throw other errors
+                        throw err;
+                    }
+                }
+                console.log(`  ✓ ${file}`);
+            } catch (error) {
+                console.error(`  ✗ ${file}: ${error.message}`);
+                throw error;
+            } finally {
+                connection.release();
+            }
+        }
+
+        console.log('✅ Migrations complete\n');
+    } finally {
+        try { await migrationLock.query("SELECT pg_advisory_unlock(hashtext('fkams'), hashtext('migrations'))"); }
+        finally { migrationLock.release(); }
+    }
 }
 
 module.exports = { runPendingMigrations };

@@ -6,7 +6,9 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test": "node --check server.js && node --check db.js && node --check healtherRoutes.js && node --check recruitmentRoutes.js && node --check schoolAIAnalyticsRoutes.js && node --check transportRoutes.js && node --check test-builder-endpoints.js && node --check ussd.js && node --check mobilePaymentRoutes.js && node --check moneyTrackingRoutes.js && node --check pocketMoneyRoutes.js && node --check whatsappUtils.js && node --check feedingRoutes.js && node --check uniformFinanceRoutes.js && node --check financePaymentSummaryRoutes.js && node --check financePaymentHistoryRoutes.js && node --check financePaymentCategoryChangeRoutes.js && node --check budgetRoutes.js && node --test db.test.js budgetRoutes.test.js examAllocation.test.js feedingRoutes.test.js financePaymentSummaryRoutes.test.js financePaymentHistoryRoutes.test.js financePaymentCategoryChangeRoutes.test.js healtherRoutes.test.js messageTemplates.test.js mobilePaymentRoutes.test.js moneyTrackingRoutes.test.js pocketMoneyRoutes.test.js uniformFinanceRoutes.test.js ussd.test.js whatsappUtils.test.js",
+    "check:archive": "node check-archive-db.js",
+    "init:archive": "node check-archive-db.js --init",
+    "test": "node --check server.js && node --check gradingRoutes.js && node --check gradingSocket.js && node --check academicReportJobs.js && node --check academicReportJobs.test.js && node --check gradingLogic.js && node --check db.js && node --check migrations.js && node --check payrollRoutes.js && node --check payrollScheduler.js && node --check healtherRoutes.js && node --check recruitmentRoutes.js && node --check schoolAIAnalyticsRoutes.js && node --check transportRoutes.js && node --check test-builder-endpoints.js && node --check ussd.js && node --check mobilePaymentRoutes.js && node --check privateFilesRoutes.js && node --check moneyTrackingRoutes.js && node --check pocketMoneyRoutes.js && node --check whatsappUtils.js && node --check feedingRoutes.js && node --check uniformFinanceRoutes.js && node --check financePaymentSummaryRoutes.js && node --check financePaymentHistoryRoutes.js && node --check financePaymentCategoryChangeRoutes.js && node --check budgetRoutes.js && node --check schoolSettlementRoutes.js && node --test academicReportJobs.test.js gradingLogic.test.js gradingRoutes.test.js academicYearArchive.test.js academicYearCloseLogic.test.js academicYearFinance.test.js db.test.js budgetRoutes.test.js payrollRoutes.test.js payrollScheduler.test.js examAllocation.test.js feedingRoutes.test.js financePaymentSummaryRoutes.test.js financePaymentHistoryRoutes.test.js financePaymentCategoryChangeRoutes.test.js healtherRoutes.test.js messageTemplates.test.js mobilePaymentRoutes.test.js moneyTrackingRoutes.test.js privateFilesRoutes.test.js pocketMoneyRoutes.test.js schoolSettlementRoutes.test.js uniformFinanceRoutes.test.js ussd.test.js whatsappUtils.test.js",
     "seed:admin": "node seed-admin.js",
     "backup:db": "node backup-db.js"
   },
@@ -15,20 +17,27 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1161.0",
+    "@aws-sdk/s3-request-presigner": "^3.1161.0",
+    "archiver": "^8.0.0",
     "bcryptjs": "^3.0.3",
+    "bullmq": "^6.5.3",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "helmet": "^8.3.0",
+    "ioredis": "^6.0.0",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.2.0",
     "nodemailer": "^9.0.5",
     "pdfkit": "^0.20.2",
     "pg": "^8.16.3",
+    "puppeteer": "^25.16.0",
     "qrcode": "^1.5.4",
     "qrcode-terminal": "^0.12.0",
     "sanitize-html": "^2.18.1",
     "sharp": "^0.35.5",
+    "socket.io": "^4.8.4",
     "whatsapp-web.js": "^1.34.7"
   }
 }

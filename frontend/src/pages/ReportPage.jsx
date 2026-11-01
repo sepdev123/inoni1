@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, BookOpen, Eye, FileText, GraduationCap, Loader, Plus, Save, Search, Trash2, Upload, Users } from 'lucide-react';
 import api from '../lib/api';
 import { TestResultsPage } from '../components/TestMonitoring';
+import AcademicYearGrading from '../components/AcademicYearGrading';
+import AcademicReportCard from '../components/AcademicReportCard';
 
 export default function ReportPage({ user, onBack, onNavigate, t }) {
     if (user?.role === 'teacher') return <TeacherReports onBack={onBack} onNavigate={onNavigate} t={t} />;
@@ -12,10 +14,31 @@ export default function ReportPage({ user, onBack, onNavigate, t }) {
 
 function ParentLearningReport({ onBack }) {
     const [data, setData] = useState(null); const [error, setError] = useState('');
+    const [academicReports, setAcademicReports] = useState({});
     useEffect(() => { api.get('/parent/learning-summary').then(({ data: next }) => setData(next)).catch((requestError) => setError(requestError.response?.data?.error || 'Unable to load your child reports.')); }, []);
+    useEffect(() => {
+        if (!data?.children?.length) return;
+        let mounted = true;
+        api.get('/grading/years').then(async ({ data: yearData }) => {
+            const year = yearData.years?.find((item) => item.isCurrent) || yearData.years?.[0];
+            if (!year) return {};
+            const reports = await Promise.all(data.children.map(async (child) => {
+                try {
+                    const { data: report } = await api.get(`/grading/report-card/${child.id}`, { params: { academicYearId: year.id } });
+                    return [child.id, report];
+                } catch (requestError) {
+                    if (requestError.response?.status !== 404) throw requestError;
+                    return [child.id, null];
+                }
+            }));
+            return Object.fromEntries(reports.filter(([, report]) => report));
+        }).then((reports) => mounted && setAcademicReports(reports))
+            .catch((requestError) => mounted && setError(requestError.response?.data?.error || 'Unable to load academic report cards.'));
+        return () => { mounted = false; };
+    }, [data]);
     if (error) return <div className="space-y-4"><BackButton onBack={onBack} /><div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">{error}</div></div>;
     if (!data) return <Loading />;
-    return <div className="child-learning-report-page space-y-6"><BackButton onBack={onBack} /><section className="rounded-3xl bg-[#17333d] p-6 text-white shadow-xl sm:p-8"><p className="text-[10px] font-bold uppercase tracking-[0.18em] text-teal-200">Parent portal</p><h1 className="mt-2 font-display text-2xl font-bold">Child learning report</h1><p className="mt-2 text-sm text-slate-300">Test marks, attendance, discipline records, and public school information for your linked child.</p></section>{data.children.map((child, index) => <ParentChildReport key={child.id} child={child} tone={['blue', 'orange', 'purple'][index % 3]} tests={data.tests.filter((item) => item.studentId === child.id)} attendance={data.attendance.filter((item) => item.studentId === child.id)} discipline={data.discipline.filter((item) => item.studentId === child.id)} />)}<section className="child-learning-report-card child-learning-report-card--purple rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="font-display text-lg font-bold text-slate-800">Public school information</h2><div className="mt-4 divide-y divide-slate-100">{data.publicInfo.length ? data.publicInfo.map((item) => <article key={`${item.id}-${item.publishedAt}`} className="py-3"><p className="text-sm font-bold text-slate-800">{item.title}</p><p className="mt-1 text-sm text-slate-600">{item.message || item.category || item.documentType}</p><p className="mt-1 text-sm text-slate-400">{item.publishedAt ? new Date(item.publishedAt).toLocaleString() : ''}</p></article>) : <Empty text="No public school information yet." />}</div></section></div>;
+    return <div className="child-learning-report-page space-y-6"><BackButton onBack={onBack} /><section className="rounded-3xl bg-[#17333d] p-6 text-white shadow-xl sm:p-8"><p className="text-[10px] font-bold uppercase tracking-[0.18em] text-teal-200">Parent portal</p><h1 className="mt-2 font-display text-2xl font-bold">Child learning report</h1><p className="mt-2 text-sm text-slate-300">Test marks, approved term results, annual aggregates, attendance, discipline records, and public school information.</p></section>{data.children.map((child, index) => <div key={child.id} className="space-y-4">{academicReports[child.id] && <AcademicReportCard report={academicReports[child.id]} />}<ParentChildReport child={child} tone={['blue', 'orange', 'purple'][index % 3]} tests={data.tests.filter((item) => item.studentId === child.id)} attendance={data.attendance.filter((item) => item.studentId === child.id)} discipline={data.discipline.filter((item) => item.studentId === child.id)} /></div>)}<section className="child-learning-report-card child-learning-report-card--purple rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="font-display text-lg font-bold text-slate-800">Public school information</h2><div className="mt-4 divide-y divide-slate-100">{data.publicInfo.length ? data.publicInfo.map((item) => <article key={`${item.id}-${item.publishedAt}`} className="py-3"><p className="text-sm font-bold text-slate-800">{item.title}</p><p className="mt-1 text-sm text-slate-600">{item.message || item.category || item.documentType}</p><p className="mt-1 text-sm text-slate-400">{item.publishedAt ? new Date(item.publishedAt).toLocaleString() : ''}</p></article>) : <Empty text="No public school information yet." />}</div></section></div>;
 }
 
 function ParentChildReport({ child, tone, tests, attendance, discipline }) {
@@ -33,6 +56,7 @@ function TeacherReports({ onBack, onNavigate, t }) {
     const [studentSearch, setStudentSearch] = useState('');
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
+    const [showAcademicGrading, setShowAcademicGrading] = useState(false);
 
     useEffect(() => {
         Promise.all([api.get('/tests'), api.get('/teacher/report-students')])
@@ -46,6 +70,10 @@ function TeacherReports({ onBack, onNavigate, t }) {
 
     if (selectedTest) return <TestResultsPage test={selectedTest} onBack={() => setSelectedTest(null)} t={t} />;
     if (selectedStudent) return <StudentReportCard student={selectedStudent} onBack={() => setSelectedStudent(null)} />;
+    if (showAcademicGrading) return <div className="space-y-4">
+        <button onClick={() => setShowAcademicGrading(false)} className="flex items-center gap-2 text-sm font-bold text-cyan-700"><ArrowLeft size={16} /> Back to reports</button>
+        <AcademicYearGrading role="teacher" />
+    </div>;
     const visibleStudents = filterReportStudents(students, studentSearch);
 
     return (
@@ -55,7 +83,10 @@ function TeacherReports({ onBack, onNavigate, t }) {
                 <div className="pointer-events-none absolute -right-12 -top-16 h-60 w-60 rounded-full border-[36px] border-white/5" />
                 <div className="relative flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
                     <div><p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-200">Teacher report</p><h1 className="mt-2 font-display text-3xl font-bold text-white sm:text-4xl">Tests and student reports</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-200">Review marks, add or remove test scores from reports, and open each learner's report card.</p></div>
-                    <button onClick={() => onNavigate('upload-test')} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-white px-4 py-3 text-sm font-bold text-cyan-800 shadow-sm transition hover:bg-cyan-50"><Upload size={16} /> View upload test</button>
+                    <div className="flex flex-wrap gap-2">
+                        <button onClick={() => setShowAcademicGrading(true)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-amber-300 px-4 py-3 text-sm font-bold text-[#17333d] shadow-sm transition hover:bg-amber-200"><BookOpen size={16} /> Academic-year gradebook</button>
+                        <button onClick={() => onNavigate('upload-test')} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-white px-4 py-3 text-sm font-bold text-cyan-800 shadow-sm transition hover:bg-cyan-50"><Upload size={16} /> View upload test</button>
+                    </div>
                 </div>
             </section>
             <section aria-label="Report overview" className="grid gap-4 sm:grid-cols-2">
@@ -80,14 +111,22 @@ function TeacherReports({ onBack, onNavigate, t }) {
 
 function DosReports({ onBack, t }) {
     const [students, setStudents] = useState([]); const [selected, setSelected] = useState(null); const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [search, setSearch] = useState('');
+    const [showAcademicGrading, setShowAcademicGrading] = useState(false);
     useEffect(() => { api.get('/teacher/report-students').then(({ data }) => setStudents(data.students || [])).catch((requestError) => setError(requestError.response?.data?.error || 'Unable to load students.')).finally(() => setLoading(false)); }, []);
     if (selected) return <DosReportEditor student={selected} onBack={() => setSelected(null)} />;
+    if (showAcademicGrading) return <div className="space-y-4">
+        <button onClick={() => setShowAcademicGrading(false)} className="flex items-center gap-2 text-sm font-bold text-cyan-700"><ArrowLeft size={16} /> Back to reports</button>
+        <AcademicYearGrading role="dos" />
+    </div>;
     const visibleStudents = filterReportStudents(students, search);
     return <div className="student-reports-page space-y-6">
         <button onClick={onBack} className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-cyan-800 transition hover:text-cyan-950"><ArrowLeft size={17} />{t.overview}</button>
         <section className="report-admin-hero relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#17333d] via-[#175365] to-[#168594] p-6 text-white shadow-xl sm:p-8">
             <div className="pointer-events-none absolute -right-12 -top-16 h-60 w-60 rounded-full border-[36px] border-white/5" />
-            <div className="relative"><p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-200">DOS report cards</p><h1 className="mt-2 font-display text-3xl font-bold text-white sm:text-4xl">Student reports</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-200">View and update report cards for students across the school. Test management is available to teachers.</p></div>
+            <div className="relative flex flex-wrap items-end justify-between gap-4">
+                <div><p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-200">DOS report cards</p><h1 className="mt-2 font-display text-3xl font-bold text-white sm:text-4xl">Student reports</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-200">View and update report cards for students across the school. Test management is available to teachers.</p></div>
+                <button onClick={() => setShowAcademicGrading(true)} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-amber-300 px-4 py-3 text-sm font-bold text-[#17333d] shadow-sm transition hover:bg-amber-200"><BookOpen size={16} /> Academic-year grading</button>
+            </div>
         </section>
         <section aria-label="Student report overview" className="grid gap-4 sm:grid-cols-3">
             <ReportMetric icon={Users} label="All students" value={students.length} detail="School report records" tone="blue" />
@@ -163,7 +202,8 @@ function DosReportEditor({ student, onBack }) {
 }
 
 function StudentReportView({ user, onBack }) {
-    const [student, setStudent] = useState(null);
+    const [report, setReport] = useState(null);
+    const [legacyReport, setLegacyReport] = useState(null);
     const [error, setError] = useState('');
     useEffect(() => {
         const load = async () => {
@@ -171,28 +211,50 @@ function StudentReportView({ user, onBack }) {
                 const studentResponse = user?.role === 'student' ? await api.get('/student/profile') : await api.get('/parent/summary');
                 const profile = user?.role === 'student' ? studentResponse.data.profile : studentResponse.data.children?.[0];
                 if (!profile?.id) throw new Error('No student profile found.');
-                const { data } = await api.get(`/students/${profile.id}/report`);
-                setStudent(data);
+                const { data: yearsData } = await api.get('/grading/years');
+                const year = yearsData.years?.find((item) => item.isCurrent) || yearsData.years?.[0];
+                if (!year) {
+                    const { data: oldReport } = await api.get(`/students/${profile.id}/report`);
+                    setLegacyReport(oldReport);
+                    return;
+                }
+                const [academicResponse, oldResponse] = await Promise.all([
+                    api.get(`/grading/report-card/${profile.id}`, { params: { academicYearId: year.id } }),
+                    api.get(`/students/${profile.id}/report`),
+                ]);
+                setReport(academicResponse.data);
+                setLegacyReport(oldResponse.data);
             } catch (requestError) { setError(requestError.response?.data?.error || requestError.message || 'Unable to load report card.'); }
         };
         load();
     }, [user]);
     if (error) return <div className="space-y-4"><button onClick={onBack} className="flex items-center gap-2 text-xs font-bold text-cyan-700"><ArrowLeft size={16} /> Back</button><div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">{error}</div></div>;
-    if (!student) return <Loading />;
-    return <div className="space-y-5"><button onClick={onBack} className="flex items-center gap-2 text-xs font-bold text-cyan-700"><ArrowLeft size={16} /> Back</button><StudentReportCard student={student.student} term={student.term} grades={student.grades} attendance={student.attendance} behavior={student.behavior} /></div>;
+    if (!report && !legacyReport) return <Loading />;
+    return <div className="space-y-5"><button onClick={onBack} className="flex items-center gap-2 text-xs font-bold text-cyan-700"><ArrowLeft size={16} /> Back</button>
+        {report && <AcademicReportCard report={report} />}
+        {legacyReport && <section><h2 className="mb-3 font-display text-lg font-bold text-slate-700">Historical marks (not assigned to a term)</h2><StudentReportCard student={legacyReport.student} grades={legacyReport.grades} attendance={legacyReport.attendance} behavior={legacyReport.behavior} /></section>}
+    </div>;
 }
 
 function StudentReportCard({ student, term = 'Term 1', grades: initialGrades, attendance: initialAttendance, behavior: initialBehavior, onBack }) {
     const [data, setData] = useState({ grades: initialGrades, attendance: initialAttendance, behavior: initialBehavior });
-    useEffect(() => {
+    const [loadError, setLoadError] = useState('');
+    const load = useCallback(async () => {
         if (initialGrades) return;
-        api.get(`/students/${student.id}/report`).then(({ data: next }) => setData(next)).catch(() => { });
+        try {
+            const { data: next } = await api.get(`/students/${student.id}/report`);
+            setData(next);
+            setLoadError('');
+        } catch (requestError) {
+            setLoadError(requestError.response?.data?.error || 'Unable to load report card data.');
+        }
     }, [initialGrades, student.id]);
+    useEffect(() => { load(); }, [load]);
     const grades = data.grades || [];
     const subjects = Object.values(grades.reduce((all, grade) => { const current = all[grade.subject] || { subject: grade.subject, score: 0, maxScore: 0 }; current.score += Number(grade.score || 0); current.maxScore += Number(grade.maxScore || 0); all[grade.subject] = current; return all; }, {})).map((row) => ({ ...row, average: row.maxScore ? (row.score / row.maxScore) * 100 : 0 }));
     const totalScore = subjects.reduce((sum, row) => sum + row.score, 0); const totalMax = subjects.reduce((sum, row) => sum + row.maxScore, 0); const overall = totalMax ? (totalScore / totalMax) * 100 : 0;
     const present = Number((data.attendance || []).find((item) => item.status === 'present')?.total || 0); const absent = Number((data.attendance || []).find((item) => item.status === 'absent')?.total || 0); const late = Number((data.attendance || []).find((item) => item.status === 'late')?.total || 0); const highest = subjects.slice().sort((a, b) => b.average - a.average)[0]; const lowest = subjects.slice().sort((a, b) => a.average - b.average)[0];
-    return <div className="mx-auto max-w-5xl rounded-[18px] border-[5px] border-[#0758ad] bg-white p-3 text-[14px] text-[#102f63] shadow-xl sm:p-5"><div className="border-[3px] border-[#0758ad] p-3 sm:p-5"><header className="text-center"><div className="flex items-center justify-center gap-3">    <span className="grid h-16 w-16 place-items-center rounded-full border-2 border-[#0758ad] bg-blue-50 text-[#0758ad]"><GraduationCap size={34} /></span><div><h1 className="font-display text-2xl font-black tracking-wide text-[#16489c] sm:text-4xl">FOREVER KING ACADEMY</h1><p className="font-serif text-base italic text-[#16489c] sm:text-xl">Learn &nbsp; • &nbsp; Grow &nbsp; • &nbsp; Succeed</p></div></div><div className="mt-3 rounded-lg bg-[#0758ad] px-3 py-2 text-lg font-black text-white sm:text-2xl">PRIMARY STUDENT REPORT CARD</div><div className="mt-3 grid gap-2 text-left sm:grid-cols-2"><Info label="School" value="Forever King Academy" /><Info label="Student Name" value={student.fullName} /><Info label="Academic Year" value={student.academicYear || '2025 / 2026'} /><Info label="Class" value={student.className || 'Not set'} /></div></header><ReportSection title="ACADEMIC RESULTS"><table className="w-full border-collapse text-left"><thead className="bg-[#d8efff]"><tr><Th>No.</Th><Th>Subject</Th><Th>Score</Th><Th>Max</Th><Th>Avg / 100</Th><Th>Grade</Th></tr></thead><tbody>{subjects.map((row, index) => <tr key={row.subject} className="odd:bg-white even:bg-[#f4fbff]"><Td>{index + 1}</Td><Td>{row.subject}</Td><Td>{row.score}</Td><Td>{row.maxScore}</Td><Td>{row.average.toFixed(1)}</Td><Td><span className={`inline-block min-w-10 rounded-full px-2 py-1 text-center font-bold text-white ${gradeColor(row.average)}`}>{gradeFromPercentage(row.average)}</span></Td></tr>)}</tbody></table>{!subjects.length && <p className="p-5 text-center text-slate-500">No marks have been added to this report yet.</p>}</ReportSection><ReportSection title="TERM SUMMARY"><div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-5"><Summary label="Total Score" value={`${totalScore} / ${totalMax}`} /><Summary label="Overall Average" value={`${overall.toFixed(1)} %`} /><Summary label="Position" value="-" /><Summary label="Subjects" value={subjects.length} /><Summary label="Status" value={overall >= 50 ? 'Progressing' : 'Needs support'} /></div></ReportSection><div className="grid gap-3 lg:grid-cols-2"><ReportSection title="COLOUR SYSTEM"><div className="space-y-2"><Legend range="70 - 100" color="BLUE" className="bg-blue-600" meaning="Excellent" /><Legend range="50 - 69" color="GREEN" className="bg-green-600" meaning="Good / Satisfactory" /><Legend range="Below 50" color="RED" className="bg-red-600" meaning="Needs Improvement" /></div></ReportSection><ReportSection title="SUBJECT PERFORMANCE"><div className="space-y-2"><Info label="Highest Subject" value={highest ? `${highest.subject} — ${highest.average.toFixed(1)} / 100` : '-'} /><Info label="Lowest Subject" value={lowest ? `${lowest.subject} — ${lowest.average.toFixed(1)} / 100` : '-'} /><Info label="Number of Subjects ≥70" value={subjects.filter((row) => row.average >= 70).length} /><Info label="Number of Subjects <50" value={subjects.filter((row) => row.average < 50).length} /></div></ReportSection></div><div className="grid gap-3 lg:grid-cols-2"><ReportSection title="ATTENDANCE"><div className="grid grid-cols-3 text-center"><Summary label="Present" value={present} /><Summary label="Absent" value={absent} /><Summary label="Late" value={late} /></div></ReportSection><ReportSection title="TEACHER'S COMMENT"><p className="min-h-20 leading-6">{data.behavior?.[0]?.note || 'No teacher comment has been added yet.'}</p></ReportSection></div><footer className="mt-5 grid gap-4 border-t-2 border-[#0758ad] pt-4 text-sm sm:grid-cols-3"><Info label="Class Teacher" value="________________________" /><Info label="Head Teacher" value="________________________" /><Info label="Date" value={new Date().toISOString().slice(0, 10)} /></footer>{onBack && <button onClick={onBack} className="mt-5 rounded-lg bg-[#0758ad] px-4 py-2 text-sm font-bold text-white">Back to reports</button>}</div></div>;
+    return <div className="mx-auto max-w-5xl rounded-[18px] border-[5px] border-[#0758ad] bg-white p-3 text-[14px] text-[#102f63] shadow-xl sm:p-5"><div className="border-[3px] border-[#0758ad] p-3 sm:p-5">{loadError && <p role="alert" className="mb-3 rounded-lg bg-rose-50 p-3 text-rose-700">{loadError}</p>}<header className="text-center"><div className="flex items-center justify-center gap-3">    <span className="grid h-16 w-16 place-items-center rounded-full border-2 border-[#0758ad] bg-blue-50 text-[#0758ad]"><GraduationCap size={34} /></span><div><h1 className="font-display text-2xl font-black tracking-wide text-[#16489c] sm:text-4xl">FOREVER KING ACADEMY</h1><p className="font-serif text-base italic text-[#16489c] sm:text-xl">Learn &nbsp; • &nbsp; Grow &nbsp; • &nbsp; Succeed</p></div></div><div className="mt-3 rounded-lg bg-[#0758ad] px-3 py-2 text-lg font-black text-white sm:text-2xl">{term} PRIMARY STUDENT REPORT CARD</div><div className="mt-3 grid gap-2 text-left sm:grid-cols-2"><Info label="School" value="Forever King Academy" /><Info label="Student Name" value={student.fullName} /><Info label="Academic Year" value={student.academicYear || '2025 / 2026'} /><Info label="Class" value={student.className || 'Not set'} /></div></header><ReportSection title="ACADEMIC RESULTS"><table className="w-full border-collapse text-left"><thead className="bg-[#d8efff]"><tr><Th>No.</Th><Th>Subject</Th><Th>Score</Th><Th>Max</Th><Th>Avg / 100</Th><Th>Grade</Th></tr></thead><tbody>{subjects.map((row, index) => <tr key={row.subject} className="odd:bg-white even:bg-[#f4fbff]"><Td>{index + 1}</Td><Td>{row.subject}</Td><Td>{row.score}</Td><Td>{row.maxScore}</Td><Td>{row.average.toFixed(1)}</Td><Td><span className={`inline-block min-w-10 rounded-full px-2 py-1 text-center font-bold text-white ${gradeColor(row.average)}`}>{gradeFromPercentage(row.average)}</span></Td></tr>)}</tbody></table>{!subjects.length && <p className="p-5 text-center text-slate-500">No marks have been added to this report yet.</p>}</ReportSection><ReportSection title="TERM SUMMARY"><div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-5"><Summary label="Total Score" value={`${totalScore} / ${totalMax}`} /><Summary label="Overall Average" value={`${overall.toFixed(1)} %`} /><Summary label="Position" value="-" /><Summary label="Subjects" value={subjects.length} /><Summary label="Status" value={overall >= 50 ? 'Progressing' : 'Needs support'} /></div></ReportSection><div className="grid gap-3 lg:grid-cols-2"><ReportSection title="COLOUR SYSTEM"><div className="space-y-2"><Legend range="70 - 100" color="BLUE" className="bg-blue-600" meaning="Excellent" /><Legend range="50 - 69" color="GREEN" className="bg-green-600" meaning="Good / Satisfactory" /><Legend range="Below 50" color="RED" className="bg-red-600" meaning="Needs Improvement" /></div></ReportSection><ReportSection title="SUBJECT PERFORMANCE"><div className="space-y-2"><Info label="Highest Subject" value={highest ? `${highest.subject} — ${highest.average.toFixed(1)} / 100` : '-'} /><Info label="Lowest Subject" value={lowest ? `${lowest.subject} — ${lowest.average.toFixed(1)} / 100` : '-'} /><Info label="Number of Subjects ≥70" value={subjects.filter((row) => row.average >= 70).length} /><Info label="Number of Subjects <50" value={subjects.filter((row) => row.average < 50).length} /></div></ReportSection></div><div className="grid gap-3 lg:grid-cols-2"><ReportSection title="ATTENDANCE"><div className="grid grid-cols-3 text-center"><Summary label="Present" value={present} /><Summary label="Absent" value={absent} /><Summary label="Late" value={late} /></div></ReportSection><ReportSection title="TEACHER'S COMMENT"><p className="min-h-20 leading-6">{data.behavior?.[0]?.note || 'No teacher comment has been added yet.'}</p></ReportSection></div><footer className="mt-5 grid gap-4 border-t-2 border-[#0758ad] pt-4 text-sm sm:grid-cols-3"><Info label="Class Teacher" value="________________________" /><Info label="Head Teacher" value="________________________" /><Info label="Date" value={new Date().toISOString().slice(0, 10)} /></footer>{onBack && <button onClick={onBack} className="mt-5 rounded-lg bg-[#0758ad] px-4 py-2 text-sm font-bold text-white">Back to reports</button>}</div></div>;
 }
 
 function ReportSection({ title, children }) { return <section className="mt-4 overflow-hidden rounded-lg border-2 border-[#0758ad]"><h2 className="bg-[#0758ad] px-3 py-2 text-base font-black text-white">{title}</h2><div className="p-2 sm:p-3">{children}</div></section>; }

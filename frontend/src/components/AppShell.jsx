@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { Armchair, Bell, BookOpen, BriefcaseBusiness, Bus, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleDollarSign, Clock3, CreditCard, FileText, GraduationCap, LayoutDashboard, Library, LogOut, Map, Menu, Newspaper, Package, Search, Settings, ShieldCheck, Sparkles, Stethoscope, Utensils, UserCircle, Users, WalletCards, X } from 'lucide-react';
+import { Armchair, Bell, BookOpen, BriefcaseBusiness, Bus, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleDollarSign, Clock3, CreditCard, FileText, GraduationCap, HardDrive, LayoutDashboard, Library, LogOut, Map, Menu, Newspaper, Package, Search, Settings, ShieldCheck, Sparkles, Stethoscope, Utensils, UserCircle, Users, WalletCards, X } from 'lucide-react';
 import LanguageSwitcher from './LanguageSwitcher';
 import BrandLogo from './BrandLogo';
 import api, { API_ORIGIN } from '../lib/api';
 
 const itemMap = [
   ['add-department', 'addDepartment', BriefcaseBusiness], ['our-programs', 'ourPrograms', BookOpen], ['my-courses', 'myCourses', BookOpen], ['ai-engine', 'aiEngine', Sparkles], ['teacher-plans', 'teacherPlans', BookOpen], ['teacher-plan-review', 'teacherPlanReview', ShieldCheck],
-  ['overview', 'overview', LayoutDashboard], ['students', 'students', GraduationCap], ['students-health', 'studentsHealth', Stethoscope], ['admissions', 'admissions', Users], ['recruitment', 'recruitment', BriefcaseBusiness], ['academics', 'academics', BookOpen], ['exam-allocation', 'examAllocation', Armchair], ['discipline', 'discipline', ShieldCheck], ['permission', 'permission', ShieldCheck], ['security-guard', 'security', ShieldCheck], ['teacher_attendance', 'teacherAttendance', Clock3], ['attendance', 'attendance', CalendarDays], ['finance', 'finance', CircleDollarSign], ['payment', 'payment', CreditCard], ['student-pocket-money', 'pocketMoney', CircleDollarSign], ['parent-payment', 'payment', CreditCard], ['library', 'library', Library], ['transport', 'transport', Bus], ['study-trip', 'studyTrip', Map], ['inventory', 'inventory', Package], ['news', 'news', Newspaper], ['notices', 'notices', Bell], ['documents', 'documents', FileText], ['timetable', 'timetable', CalendarDays], ['teachers', 'teachers', Users], ['reports', 'reports', FileText], ['homework', 'academics', BookOpen], ['feeding', 'feeding', Utensils], ['expenses', 'finance', CircleDollarSign], ['loans', 'library', Library], ['settings', 'settings', Settings],
+  ['overview', 'overview', LayoutDashboard], ['class-subject', 'classSubject', BookOpen], ['students', 'students', GraduationCap], ['students-health', 'studentsHealth', Stethoscope], ['admissions', 'admissions', Users], ['recruitment', 'recruitment', BriefcaseBusiness], ['academics', 'academics', BookOpen], ['exam-allocation', 'examAllocation', Armchair], ['discipline', 'discipline', ShieldCheck], ['permission', 'permission', ShieldCheck], ['security-guard', 'security', ShieldCheck], ['teacher_attendance', 'teacherAttendance', Clock3], ['attendance', 'attendance', CalendarDays], ['salary', 'salary', CircleDollarSign], ['finance', 'finance', CircleDollarSign], ['payment', 'payment', CreditCard], ['student-pocket-money', 'pocketMoney', CircleDollarSign], ['parent-payment', 'payment', CreditCard], ['library', 'library', Library], ['transport', 'transport', Bus], ['study-trip', 'studyTrip', Map], ['inventory', 'inventory', Package], ['news', 'news', Newspaper], ['notices', 'notices', Bell], ['documents', 'documents', FileText], ['timetable', 'timetable', CalendarDays], ['teachers', 'teachers', Users], ['reports', 'reports', FileText], ['homework', 'academics', BookOpen], ['feeding', 'feeding', Utensils], ['expenses', 'finance', CircleDollarSign], ['loans', 'library', Library], ['settings', 'settings', Settings],
   ['parents', 'parents', Users],
   ['budget-master', 'budget', WalletCards],
+  ['storage-monitoring', 'storageMonitoring', HardDrive], ['school-settlement-account', 'settlementAccount', CreditCard],
 ];
 const paymentChildren = [
   ['payment-summary', 'Payment Dashboard'],
@@ -20,16 +21,16 @@ const PAYMENT_PAGES = paymentChildren.map(([page]) => page);
 const BUDGET_ROLES = ['admin', 'school_director', 'school_admin', 'accountant'];
 
 const roleItems = {
-  admin: ['overview', 'add-department', 'students', 'parents', 'admissions', 'recruitment', 'academics', 'exam-allocation', 'academic-years', 'ai-engine', 'discipline', 'permission', 'security-guard', 'teacher_attendance', 'attendance', 'finance', 'payment', 'student-pocket-money', 'library', 'transport', 'study-trip', 'feeding', 'expenses', 'inventory', 'news', 'notices', 'documents', 'timetable', 'teachers', 'reports', 'teacher-plan-review', 'settings'],
-  dos: ['overview', 'students', 'parents', 'admissions', 'academics', 'exam-allocation', 'academic-years', 'ai-engine', 'discipline', 'permission', 'security-guard', 'teacher_attendance', 'attendance', 'library', 'transport', 'study-trip', 'feeding', 'news', 'notices', 'documents', 'timetable', 'teachers', 'reports', 'teacher-plans', 'settings'],
-  doc: ['overview', 'students', 'admissions', 'recruitment', 'academics', 'ai-engine', 'discipline', 'permission', 'security-guard', 'teacher_attendance', 'attendance', 'news', 'notices', 'documents', 'timetable', 'teachers', 'reports', 'settings'],
-  doctor: ['overview', 'students', 'permission', 'students-health'],
-  teacher: ['overview', 'students', 'academics', 'exam-allocation', 'ai-engine', 'discipline', 'permission', 'teacher_attendance', 'our-programs', 'teacher-plans', 'attendance', 'library', 'feeding', 'notices', 'timetable', 'homework', 'reports', 'settings'],
+  admin: ['overview', 'add-department', 'students', 'parents', 'admissions', 'recruitment', 'academics', 'exam-allocation', 'academic-years', 'ai-engine', 'discipline', 'permission', 'security-guard', 'teacher_attendance', 'attendance', 'salary', 'finance', 'payment', 'student-pocket-money', 'school-settlement-account', 'storage-monitoring', 'library', 'transport', 'study-trip', 'feeding', 'expenses', 'inventory', 'news', 'notices', 'documents', 'timetable', 'teachers', 'reports', 'teacher-plan-review', 'settings'],
+  dos: ['overview', 'class-subject', 'students', 'parents', 'admissions', 'academics', 'exam-allocation', 'academic-years', 'ai-engine', 'discipline', 'permission', 'security-guard', 'teacher_attendance', 'attendance', 'salary', 'library', 'transport', 'study-trip', 'feeding', 'news', 'notices', 'documents', 'timetable', 'teachers', 'reports', 'teacher-plans', 'settings'],
+  doc: ['overview', 'students', 'admissions', 'recruitment', 'academics', 'ai-engine', 'discipline', 'permission', 'security-guard', 'teacher_attendance', 'attendance', 'salary', 'news', 'notices', 'documents', 'timetable', 'teachers', 'reports', 'settings'],
+  doctor: ['overview', 'students', 'permission', 'students-health', 'salary'],
+  teacher: ['overview', 'students', 'academics', 'exam-allocation', 'ai-engine', 'discipline', 'permission', 'teacher_attendance', 'salary', 'our-programs', 'teacher-plans', 'attendance', 'library', 'feeding', 'notices', 'timetable', 'homework', 'reports', 'settings'],
   parent: ['overview', 'exam-allocation', 'ai-engine', 'attendance', 'finance', 'payment', 'student-pocket-money', 'academics', 'library', 'transport', 'study-trip', 'permission', 'notices', 'reports', 'homework', 'feeding', 'settings'],
-  accountant: ['overview', 'students', 'parents', 'academics', 'ai-engine', 'finance', 'payment', 'student-pocket-money', 'library', 'transport', 'feeding', 'inventory', 'permission', 'teacher_attendance', 'expenses', 'notices', 'settings'],
-  librarian: ['overview', 'students', 'academics', 'ai-engine', 'library', 'permission', 'teacher_attendance', 'notices', 'settings'],
+  accountant: ['overview', 'students', 'parents', 'academics', 'ai-engine', 'salary', 'finance', 'payment', 'student-pocket-money', 'school-settlement-account', 'library', 'transport', 'feeding', 'inventory', 'permission', 'teacher_attendance', 'expenses', 'notices', 'settings'],
+  librarian: ['overview', 'students', 'academics', 'ai-engine', 'salary', 'library', 'permission', 'teacher_attendance', 'notices', 'settings'],
   student: ['overview', 'ai-engine', 'academics', 'my-courses', 'exam-allocation', 'discipline', 'permission', 'attendance', 'finance', 'student-pocket-money', 'library', 'transport', 'notices', 'reports', 'homework', 'settings'],
-  security_guard: ['overview', 'security-guard', 'ai-engine', 'notices', 'documents', 'permission', 'settings'],
+  security_guard: ['overview', 'security-guard', 'ai-engine', 'notices', 'documents', 'permission', 'salary', 'settings'],
 };
 for (const role of BUDGET_ROLES) {
   roleItems[role] = [...(roleItems[role] || roleItems.admin), 'budget-master'];
@@ -48,6 +49,8 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
   const [healthExpanded, setHealthExpanded] = useState(activePage === 'students-health' || activePage?.startsWith('health-'));
   const [pocketMoneyExpanded, setPocketMoneyExpanded] = useState(activePage?.startsWith('pocket-money'));
   const [teacherPlansExpanded, setTeacherPlansExpanded] = useState(activePage?.startsWith('teacher-plan-'));
+  const [classSubjectExpanded, setClassSubjectExpanded] = useState(activePage?.startsWith('class-subject-'));
+  const [salaryExpanded, setSalaryExpanded] = useState(activePage?.startsWith('salary-'));
   const [paymentReminder, setPaymentReminder] = useState(null);
   const dismissedPaymentReminders = useRef(new Set());
   const sidebarNavRef = useRef(null);
@@ -57,6 +60,7 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
   const academicYearItem = ['academic-years', 'academicYears', CalendarDays];
   const navItems = [...itemMap.filter(([id]) => available.includes(id)
     && (id !== 'budget-master' || BUDGET_ROLES.includes(user?.role))
+    && (id !== 'school-settlement-account' || ['admin', 'school_director', 'school_admin', 'accountant'].includes(user?.role))
     && !(available.includes('finance') && ['transport', 'feeding', 'expenses'].includes(id))), ...(roleAcademicYears && !available.includes('academic-years') ? [academicYearItem] : [])];
   const overviewIndex = navItems.findIndex(([id]) => id === 'overview');
   if (['admin', 'dos', 'teacher'].includes(user?.role) && overviewIndex > 0) navItems.unshift(...navItems.splice(overviewIndex, 1));
@@ -66,23 +70,25 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
       id === 'study-trip'
         ? 'Study Trip'
         : id === 'add-department'
-        ? 'Add Department'
-        : id === 'our-programs'
-          ? 'Our Programs'
-          : id === 'my-courses'
-            ? 'My Courses'
-            : id === 'permission'
-              ? 'Permission'
-              : id === 'security-guard'
-                ? 'Security guard'
-                : id === 'teacher_attendance'
-                  ? 'Department attendance'
-                  : (t[key] || (id === 'academic-years' ? 'Academic year' : id)),
+          ? 'Add Department'
+          : id === 'our-programs'
+            ? 'Our Programs'
+            : id === 'my-courses'
+              ? 'My Courses'
+              : id === 'permission'
+                ? 'Permission'
+                : id === 'security-guard'
+                  ? 'Security guard'
+                  : id === 'teacher_attendance'
+                    ? 'Department attendance'
+                    : (t[key] || (id === 'academic-years' ? 'Academic year' : id)),
     ]),
   );
   Object.assign(labelById, {
     'finance-dashboard': 'Finance Dashboard',
     'money-tracking': 'Money Tracking',
+    'class-subject': 'Class & Subject',
+    salary: 'Salary',
     'school-fees': 'School Fees',
     'school-feeding': 'School Feeding',
     'school-transport': 'Transport',
@@ -95,6 +101,9 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
     'pocket-money-withdraw': 'Student Withdraw',
     'pocket-money-reports': 'Reports',
     'pocket-money-settings': 'Parent Settings',
+    'storage-monitoring': 'Storage Monitoring',
+    'school-settlement-account': 'Settlement Account & Reports',
+    ...(['admin', 'school_director', 'school_admin', 'dos', 'doc'].includes(user?.role) ? { documents: 'Publications' } : {}),
     recruitment: 'Recruitment',
     'budget-master': 'Budget',
     'teacher-plans': user?.role === 'dos' ? 'Teacher plan dashboard' : 'Teacher plan',
@@ -103,10 +112,12 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
 
   const profileItems = [
     ['Profile', user?.role === 'student' ? 'profile' : 'settings', UserCircle],
+    ...(['admin', 'school_director', 'school_admin'].includes(user?.role) ? [['Storage Monitoring', 'storage-monitoring', HardDrive]] : []),
+    ...(['admin', 'school_director', 'school_admin', 'dos', 'doc'].includes(user?.role) ? [['Publications', 'documents', Newspaper]] : []),
     ...(user?.role === 'student' ? [['Grades', 'reports', GraduationCap]] : []),
     ...(user?.role === 'student' ? [['Reports', 'reports', FileText]] : []),
     ['Calendar', 'academic-years', CalendarDays],
-    ['Private files', 'documents', FileText],
+    ['Private files', 'private-files', FileText],
     ['Preferences', 'settings', Settings],
   ];
 
@@ -121,6 +132,19 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
   const paymentIsActive = PAYMENT_PAGES.includes(activePage) || activePage === 'parent-payment';
   const libraryIsActive = activePage === 'library' || activePage?.startsWith('library-');
   const teacherPlansIsActive = activePage?.startsWith('teacher-plan-');
+  const classSubjectIsActive = activePage?.startsWith('class-subject-');
+  const classSubjectChildren = [
+    ['class-subject-dashboard', 'Dashboard'],
+    ['class-subject-classes', 'Classes'],
+    ['class-subject-subjects', 'Subjects'],
+    ['class-subject-teachers', 'Add teacher on class'],
+  ];
+  const salaryChildren = ['admin', 'school_admin', 'school_director'].includes(user?.role)
+    ? [['salary-dashboard', 'Payroll Overview'], ['salary-structure', 'Salary Structure'], ['salary-generate', 'Generate Payroll'], ['salary-savings', 'Savings & Deductions'], ['salary-taxes', 'Taxes & Deductions'], ['salary-approval', 'Approve Payroll'], ['salary-payments', 'Salary Payments'], ['salary-payslips', 'Payslips'], ['salary-reports', 'Payroll Reports'], ['salary-reclamations', 'Reclamations']]
+    : user?.role === 'accountant'
+      ? [['salary-dashboard', 'Payroll Overview'], ['salary-generate', 'Generate Payroll'], ['salary-payments', 'Salary Payments'], ['salary-payslips', 'Payslips'], ['salary-reports', 'Payroll Reports'], ['salary-reclamations', 'Reclamations']]
+      : [['salary-payslips', 'Payslips'], ['salary-reclamations', 'Reclamations']];
+  const salaryIsActive = activePage?.startsWith('salary-');
   const healthIsActive = activePage === 'students-health' || activePage?.startsWith('health-');
   const pocketMoneyIsActive = activePage?.startsWith('pocket-money');
   const pocketMoneyChildren = [
@@ -221,7 +245,7 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
   }, [user?.role, user?.schoolId]);
   const schoolKey = `${user?.role || ''}:${user?.schoolId ?? ''}`;
   const currentSchool = schoolBranding?.key === schoolKey ? schoolBranding.school : null;
-  const schoolLogoUrl = currentSchool?.logoUrl || (currentSchool?.schoolCode === 'DEFAULT' ? '/forever.jpg' : '');
+  const schoolLogoUrl = currentSchool?.logoUrl || '';
   const schoolLogoKey = schoolLogoUrl ? `${currentSchool.id}:${schoolLogoUrl}` : '';
 
   useEffect(() => {
@@ -353,7 +377,33 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
         </div>
 
         <nav ref={sidebarNavRef} className="mt-2 space-y-1 overflow-y-auto overscroll-contain pr-1 scrollbar-thin scrollbar-track-transparent scrollbar-thumb-slate-300 scroll-smooth" style={{ maxHeight: 'calc(100vh - 340px)' }}>
-          {navItems.map(([id, _key, Icon]) => id === 'students-health' ? (
+          {navItems.map(([id, _key, Icon]) => id === 'salary' ? (
+            <div key={id} className="space-y-1">
+              <div className="flex items-center gap-1">
+                <button type="button" title="Salary" onClick={() => { setSalaryExpanded(true); onNavigate(salaryChildren[0]?.[0] || 'salary-payslips'); setMobileOpen(false); }} className={`student-sidebar-link flex min-w-0 flex-1 items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${sidebarCollapsed ? 'justify-center px-2' : ''} ${salaryIsActive ? 'student-sidebar-active bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'student-sidebar-idle text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
+                  <Icon size={17} className={salaryIsActive ? 'text-white' : 'text-slate-500'} />
+                  {!sidebarCollapsed && <span>Salary</span>}
+                </button>
+                {!sidebarCollapsed && <button type="button" aria-label={salaryExpanded ? 'Collapse Salary navigation' : 'Expand Salary navigation'} onClick={() => setSalaryExpanded((expanded) => !expanded)} className="rounded-lg p-2 text-slate-500 hover:bg-white/70"><ChevronDown size={14} className={`transition-transform ${salaryExpanded ? 'rotate-180' : ''}`} /></button>}
+              </div>
+              {!sidebarCollapsed && salaryExpanded && <div className="ml-4 space-y-1 border-l border-cyan-200 pl-2">
+                {salaryChildren.map(([childId, label]) => <button key={childId} type="button" onClick={() => { onNavigate(childId); setMobileOpen(false); }} className={`w-full rounded-lg px-3 py-2 text-left text-[11px] font-semibold transition ${activePage === childId ? 'bg-cyan-100 text-cyan-900' : 'text-slate-500 hover:bg-white/70 hover:text-slate-800'}`}>{label}</button>)}
+              </div>}
+            </div>
+          ) : id === 'class-subject' ? (
+            <div key={id} className="space-y-1">
+              <div className="flex items-center gap-1">
+                <button type="button" title={labelById[id]} onClick={() => { setClassSubjectExpanded(true); onNavigate('class-subject-dashboard'); setMobileOpen(false); }} className={`student-sidebar-link flex min-w-0 flex-1 items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${sidebarCollapsed ? 'justify-center px-2' : ''} ${classSubjectIsActive ? 'student-sidebar-active bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'student-sidebar-idle text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
+                  <Icon size={17} className={classSubjectIsActive ? 'text-white' : 'text-slate-500'} />
+                  {!sidebarCollapsed && <span>{labelById[id]}</span>}
+                </button>
+                {!sidebarCollapsed && <button type="button" aria-label={classSubjectExpanded ? 'Collapse Class & Subject navigation' : 'Expand Class & Subject navigation'} onClick={() => setClassSubjectExpanded((expanded) => !expanded)} className="rounded-lg p-2 text-slate-500 hover:bg-white/70"><ChevronDown size={14} className={`transition-transform ${classSubjectExpanded ? 'rotate-180' : ''}`} /></button>}
+              </div>
+              {!sidebarCollapsed && classSubjectExpanded && <div className="ml-4 space-y-1 border-l border-cyan-200 pl-2">
+                {classSubjectChildren.map(([childId, label]) => <button key={childId} type="button" onClick={() => { onNavigate(childId); setMobileOpen(false); }} className={`w-full rounded-lg px-3 py-2 text-left text-[11px] font-semibold transition ${activePage === childId ? 'bg-cyan-100 text-cyan-900' : 'text-slate-500 hover:bg-white/70 hover:text-slate-800'}`}>{label}</button>)}
+              </div>}
+            </div>
+          ) : id === 'students-health' ? (
             <div key={id} className="space-y-1">
               <div className="flex items-center gap-1">
                 <button type="button" title="Students Health" onClick={() => { setHealthExpanded(true); onNavigate('health-dashboard'); setMobileOpen(false); }} className={`student-sidebar-link flex min-w-0 flex-1 items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${sidebarCollapsed ? 'justify-center px-2' : ''} ${healthIsActive ? 'student-sidebar-active bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'student-sidebar-idle text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
@@ -567,9 +617,9 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
 
         <div className="flex flex-1 flex-col">{children}</div>
 
-        <footer className="mt-auto border-t border-slate-200 bg-white/80 px-5 py-5 text-center text-[11px] text-slate-500 sm:px-8">
+        <footer className="mt-auto border-t border-white/15 bg-[#0d4f98] px-5 py-5 text-center text-[11px] text-blue-100 sm:px-8">
           <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 sm:flex-row">
-            <span className="font-semibold text-slate-700">Forever King Academy</span>
+            <span className="font-semibold text-white">Forever King Academy</span>
             <span>© 2025 FKAMS · All rights reserved</span>
           </div>
         </footer>

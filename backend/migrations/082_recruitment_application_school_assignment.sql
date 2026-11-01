@@ -20,7 +20,9 @@ BEGIN
 
   IF current_setting('fkams.platform_admin', true) = 'true' THEN
     IF NEW.school_id IS NULL THEN
-      SELECT id INTO context_school_id FROM public.schools WHERE school_code = 'DEFAULT';
+      SELECT id INTO context_school_id FROM public.schools
+      WHERE school_code = 'DEFAULT' OR school_name = 'Forever King Academy'
+      ORDER BY CASE WHEN school_code = 'DEFAULT' THEN 0 ELSE 1 END, id LIMIT 1;
       NEW.school_id := context_school_id;
     END IF;
     RETURN NEW;
@@ -30,7 +32,9 @@ BEGIN
     IF current_setting('fkams.authenticated', true) = 'true' THEN
       RAISE EXCEPTION 'Authenticated users must belong to a school before writing school data.';
     END IF;
-    SELECT id INTO context_school_id FROM public.schools WHERE school_code = 'DEFAULT';
+    SELECT id INTO context_school_id FROM public.schools
+    WHERE school_code = 'DEFAULT' OR school_name = 'Forever King Academy'
+    ORDER BY CASE WHEN school_code = 'DEFAULT' THEN 0 ELSE 1 END, id LIMIT 1;
   END IF;
   IF context_school_id IS NULL THEN
     RAISE EXCEPTION 'A school must exist before school data can be written.';

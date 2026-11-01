@@ -131,7 +131,7 @@ function ReportPreview({ rows, school, reportType, filters, generatedBy, onClose
   };
   const logoUrl = school?.logoUrl
     ? (school.logoUrl.startsWith('http://') || school.logoUrl.startsWith('https://') ? school.logoUrl : `${API_ORIGIN}/${school.logoUrl.replace(/^\/+/, '')}`)
-    : school?.schoolCode === 'DEFAULT' ? '/forever.jpg' : '';
+    : '';
 
   const printReport = () => {
     document.body.classList.add('teacher-plan-report-printing');

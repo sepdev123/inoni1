@@ -23,6 +23,7 @@ const DepartmentDirectoryPage = lazy(() => import('./pages/DepartmentDirectoryPa
 const DisciplinePage = lazy(() => import('./pages/DisciplinePage'));
 const DosClassManagementPage = lazy(() => import('./pages/DosClassManagementPage'));
 const DosDashboardPage = lazy(() => import('./pages/DosDashboardPage'));
+const SdmsWorkspacePage = lazy(() => import('./pages/SdmsWorkspacePage'));
 const FinanceDashboardPage = lazy(() => import('./pages/money_in/FinanceDashboardPage'));
 const FinancePaymentSummaryPage = lazy(() => import('./pages/FinancePaymentSummaryPage'));
 const FinancePaymentHistoryPage = lazy(() => import('./pages/FinancePaymentHistoryPage'));
@@ -32,6 +33,10 @@ const SchoolFeesPage = lazy(() => import('./pages/money_in/SchoolFeesPage'));
 const SchoolSuppliesPage = lazy(() => import('./pages/money_in/SchoolSuppliesPage'));
 const ParentPaymentPage = lazy(() => import('./pages/ParentPaymentPage'));
 const StudentPocketMoneyPage = lazy(() => import('./pages/StudentPocketMoneyPage'));
+const SchoolStoragePage = lazy(() => import('./pages/SchoolStoragePage'));
+const SchoolSettlementAccountsPage = lazy(() => import('./pages/SchoolSettlementAccountsPage'));
+const SalaryDashboardPage = lazy(() => import('./pages/SalaryDashboardPage'));
+const PrivateFilesWorkspace = lazy(() => import('./pages/PrivateFilesWorkspace'));
 const LibrarianDashboardPage = lazy(() => import('./pages/LibrarianDashboardPage'));
 const LibraryPage = lazy(() => import('./pages/LibraryPage'));
 const LoginPage = lazy(() => import('./pages/LoginPage'));
@@ -334,7 +339,7 @@ function AppContent() {
 		window.history.pushState({}, '', url);
 		setPublicPage('recruitment');
 	};
-	const publicProps = { t, language, onLanguageChange: changeLanguage, onLogin: openLogin, onNavigate: navigatePublic, onRecruitment: openRecruitment };
+	const publicProps = { t, language, onLanguageChange: changeLanguage, onLogin: openLogin, onNavigate: navigatePublic, onRecruitment: openRecruitment, schoolCode };
 	const publicPages = {
 		home: <ClientHomePage {...publicProps} />,
 		payment: <ParentPaymentPage publicAccess schoolCode={schoolCode} publicSchool={schoolProfile} onExit={() => navigatePublic('home')} />,
@@ -364,12 +369,12 @@ function AppContent() {
 		const content = publicPage === 'relatedSystem'
 			? <RelatedSystemPage key={relatedSystem} systemSlug={relatedSystem} onBack={returnToRecruitment} onOpenSystem={openRelatedSystem} />
 			: publicPage === 'recruitment'
-			? <RecruitmentPage onBack={returnToPortal} onLogin={() => openLogin()} onOpenRelatedSystem={openRelatedSystem} />
-			: publicPage === 'addSchool'
-			? <SchoolSignupPage onBack={returnToPortal} onSchoolCreated={openSchool} />
-			: publicPage === 'payment'
-				? <ParentPaymentPage publicAccess onExit={returnToPortal} />
-			: <WelcomePortalPage onOpenSchool={openSchool} onAddSchool={() => navigatePublic('addSchool')} onLogin={openLogin} onPaySchool={() => navigatePublic('payment')} onRecruitment={openRecruitment} />;
+				? <RecruitmentPage onBack={returnToPortal} onLogin={() => openLogin()} onOpenRelatedSystem={openRelatedSystem} />
+				: publicPage === 'addSchool'
+					? <SchoolSignupPage onBack={returnToPortal} onSchoolCreated={openSchool} />
+					: publicPage === 'payment'
+						? <ParentPaymentPage publicAccess onExit={returnToPortal} />
+						: <WelcomePortalPage onOpenSchool={openSchool} onAddSchool={() => navigatePublic('addSchool')} onLogin={openLogin} onPaySchool={() => navigatePublic('payment')} onRecruitment={openRecruitment} />;
 		return <SchoolProfileProvider value={schoolContext}>{content}<WhatsAppButton /></SchoolProfileProvider>;
 	}
 	if (user.role === 'super_admin') return <><SuperAdminPlatform user={user} onLogout={logout} /><WhatsAppButton /></>;
@@ -379,6 +384,7 @@ function AppContent() {
 	const moneyTrackingRoles = ['admin', 'school_director', 'school_admin', 'accountant'];
 	const libraryRoles = [...adminRoles, 'dos', 'teacher', 'student', 'parent', 'accountant', 'librarian'];
 	const pocketMoneyRoles = [...adminRoles, 'accountant', 'parent', 'student'];
+	const payrollViewRoles = ['admin', 'school_admin', 'school_director', 'accountant', 'dos', 'doc', 'doctor', 'teacher', 'librarian', 'security_guard'];
 	const effectiveRole = adminRoles.includes(user.role) ? 'admin' : user.role;
 	const dashboards = {
 		admin: <AdminDashboardPage t={t} user={user} onNavigate={setPage} />,
@@ -399,111 +405,121 @@ function AppContent() {
 			<p className="mt-2 text-sm">Only the authorized Doctor / health worker for this school can access Students Health.</p>
 			<button type="button" onClick={() => navigate('overview')} className="mt-4 rounded-lg bg-rose-800 px-4 py-2 text-sm font-semibold text-white">Go to overview</button>
 		</section>
-		: user.role === 'doctor' && !['overview', 'students', 'permission'].includes(page) && !healthPage
-		? <section role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-amber-900">
-			<h1 className="text-lg font-bold">Access restricted</h1>
-			<p className="mt-2 text-sm">Doctors and health workers can access the overview, student directory, medical permissions, and Students Health module only.</p>
-			<button type="button" onClick={() => navigate('overview')} className="mt-4 rounded-lg bg-amber-800 px-4 py-2 text-sm font-semibold text-white">Go to overview</button>
-		</section>
-		: page === 'overview'
-		? dashboards[effectiveRole] || dashboards.student
-		: page.startsWith('teacher-plan-')
-			? ['teacher', 'dos', ...adminRoles].includes(user.role)
-				? <TeacherPlanPage activePage={page} user={user} onNavigate={navigate} />
-				: <section role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-800">Teacher plans are available to teachers and academic administrators only.</section>
-		: healthPage && user.role === 'doctor'
-			? <StudentsHealthPage activePage={page} onNavigate={navigate} />
-		: (page === 'library' || page.startsWith('library-')) && libraryRoles.includes(user.role)
-			? <LibraryPage key={page} user={user} initialSection={page} />
-		: page === 'parent-payment' && user.role === 'parent'
-			? <ParentPaymentPage />
-		: page.startsWith('pocket-money') && pocketMoneyRoles.includes(user.role)
-			? <StudentPocketMoneyPage user={user} activePage={page} onNavigate={navigate} />
-		: page === 'add-department' && adminRoles.includes(user.role)
-			? <DepartmentDirectoryPage user={user} onBack={() => navigate('overview')} />
-			: page === 'parents' && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'accountant'].includes(user.role)
-				? <ParentManagementPage user={user} onBack={() => navigate('overview')} />
-				: page === 'recruitment' && ['admin', 'doc'].includes(user.role)
-					? <RecruitmentPage user={user} />
-				: page === 'notices' && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'doc', 'teacher', 'parent', 'student', 'accountant', 'librarian'].includes(user.role)
-					? <SchoolCommunicationsPage user={user} onBack={() => navigate('overview')} />
-					: page === 'registration'
-						? <RegistrationPage onBack={() => navigate('overview')} />
-						: page === 'ai-engine' && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'doc', 'teacher', 'accountant', 'parent', 'student', 'librarian', 'security_guard'].includes(user.role)
-							? <AIEnginePage user={user} onBack={() => navigate('overview')} onNavigate={navigate} />
-							: page === 'profile' && user.role === 'student'
-								? <StudentProfilePage user={user} onBack={() => navigate('overview')} onUserUpdated={updateUser} />
-								: page === 'discipline'
-									? <DisciplinePage user={user} t={t} onBack={() => navigate('overview')} />
-									: page === 'attendance' && user.role === 'doctor'
-										? <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-700">Doctors and health workers cannot access student attendance.</div>
-										: page === 'attendance'
-										? <AttendancePage user={user} t={t} onBack={() => navigate('overview')} />
-										: page === 'permission'
-											? <PermissionPage user={user} t={t} onBack={() => navigate('overview')} />
-											: (page === 'security-guard' || page === 'security') && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'doc', 'security_guard'].includes(user.role)
-												? <SecurityGuardPage user={user} language={language} onBack={() => navigate('overview')} />
-												: page === 'teacher_attendance' && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'doc', 'teacher', 'accountant', 'librarian'].includes(user.role)
-													? <DepartmentAttendanceOnLocation user={user} onBack={() => navigate('overview')} />
-													: page === 'upload-test' && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'teacher'].includes(user.role)
-														? <UploadTestPage t={t} onBack={() => navigate('overview')} />
-														: page === 'test-runner'
-															? <TestRunnerPage t={t} onBack={() => navigate('overview')} />
-															: page === 'exam-allocation' && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'teacher', 'student', 'parent'].includes(user.role)
-																? <ExamAllocationPage user={user} />
-															: page === 'reports' && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'teacher', 'student', 'parent'].includes(user.role)
-																? <ReportPage user={user} t={t} onBack={() => navigate('overview')} onNavigate={navigate} />
-																: page === 'our-programs'
-																	? <OurProgramsPage user={user} onBack={() => navigate('overview')} />
-																	: page === 'my-courses'
-																		? <OurProgramsPage user={user} autoOpenSubjects onBack={() => navigate('overview')} />
-																		: page === 'budget-master' && ['admin', 'school_director', 'school_admin', 'accountant'].includes(user.role)
-																			? <BudgetMasterPage user={user} t={t} onNavigate={navigate} onBack={() => navigate('finance-dashboard')} />
-																			: page === 'budget-master'
-																				? <section role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-800">Budget management is available to school finance administrators and accountants only.</section>
-																		: (page === 'finance' || page === 'finance-dashboard')
-																			? <FinanceDashboardPage user={user} onNavigate={navigate} />
-																			: page === 'payment-summary' && ['admin', 'accountant'].includes(user.role)
-																				? <FinancePaymentSummaryPage />
-																			: page === 'payment-history' && ['admin', 'accountant', 'parent'].includes(user.role)
-																				? <FinancePaymentHistoryPage user={user} />
-																			: page === 'payment-category-change' && ['admin', 'accountant'].includes(user.role)
-																				? <FinancePaymentCategoryChangePage />
-																			: page === 'money-tracking' && moneyTrackingRoles.includes(user.role)
-																				? <MoneyTrackingPage />
-																				: page === 'money-tracking'
-																					? <section role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-800">Money Tracking is available to school finance administrators and accountants only.</section>
-																			: (page === 'school-fees' || page === 'expenses')
-																				? <SchoolFeesPage user={user} t={t} initialTab={page === 'expenses' ? 'expenses' : 'payments'} onBack={() => navigate('finance-dashboard')} />
-																				: page === 'school-feeding' && ['admin', 'super_admin', 'school_director', 'school_admin', 'accountant', 'parent'].includes(user.role)
-																					? <FeedingManagementPage user={user} t={t} activePage={user.role === 'parent' ? 'feeding-parent-finance' : 'feeding-finance'} onNavigate={setPage} onBack={() => navigate('finance-dashboard')} />
-																					: page === 'school-transport' && ['admin', 'super_admin', 'school_director', 'school_admin', 'accountant', 'parent', 'student'].includes(user.role)
-																						? <TransportPage key={page} user={user} t={t} initialView="finance" onBack={() => navigate('finance-dashboard')} />
-																						: page === 'school-uniform' && ['admin', 'super_admin', 'school_director', 'school_admin', 'accountant', 'parent', 'student'].includes(user.role)
-																							? <SchoolSuppliesPage key={page} user={user} t={t} category="School Uniform" title="School Uniform" onBack={() => navigate('finance-dashboard')} />
-																							: page === 'school-materials' && ['admin', 'super_admin', 'school_director', 'school_admin', 'accountant', 'parent', 'student'].includes(user.role)
-																								? <SchoolSuppliesPage key={page} user={user} t={t} category="School Materials" title="School Materials" onBack={() => navigate('finance-dashboard')} />
-																		: page === 'transport' && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'accountant', 'parent', 'student'].includes(user.role)
-																			? <TransportPage key={page} user={user} t={t} initialView="operations" onBack={() => navigate('overview')} />
-																			: page === 'study-trip' && ['admin', 'school_director', 'school_admin', 'dos', 'parent'].includes(user.role)
-																				? <StudyTripPage user={user} t={t} onBack={() => navigate('overview')} />
-																					: (page === 'feeding' || page.startsWith('feeding-')) && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'accountant', 'teacher', 'parent'].includes(user.role)
-																						? <FeedingManagementPage user={user} t={t} activePage={page} onNavigate={setPage} onBack={() => navigate('overview')} />
-																					: page === 'inventory'
-																				? <InventoryPage user={user} t={t} onBack={() => navigate('overview')} />
-																					: page === 'settings'
-																						? <SettingsPage user={user} t={t} colorMode={colorMode} onColorModeChange={setColorMode} onNavigate={navigate} onBack={() => navigate('overview')} onUserUpdated={updateUser} />
-																						: page === 'audit' && ['teacher', 'dos', 'admin', 'super_admin', 'school_director', 'school_admin'].includes(user.role)
-																							? <AuditPage onBack={() => navigate('settings')} />
-																							: page === 'academics'
-																								? <AcademicYearPage user={user} t={t} onBack={() => navigate('overview')} />
-																								: page === 'academic-years'
-																									? <AcademicYearPage user={user} t={t} onBack={() => navigate('overview')} />
-																									: page === 'class-management' && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos'].includes(user.role)
-																										? <DosClassManagementPage t={t} onBack={() => navigate('overview')} />
-																										: workspacePages.includes(page)
-																											? <RoleWorkspacePage role={user.role} user={user} t={t} onNavigate={navigate} initialPage={page} />
-																											: <ModulePage t={t} page={page} user={user} onNavigate={navigate} onBack={() => navigate('overview')} />;
+		: user.role === 'doctor' && !['overview', 'students', 'permission', 'private-files'].includes(page) && !page.startsWith('salary-') && !healthPage
+			? <section role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-amber-900">
+				<h1 className="text-lg font-bold">Access restricted</h1>
+				<p className="mt-2 text-sm">Doctors and health workers can access the overview, student directory, medical permissions, and Students Health module only.</p>
+				<button type="button" onClick={() => navigate('overview')} className="mt-4 rounded-lg bg-amber-800 px-4 py-2 text-sm font-semibold text-white">Go to overview</button>
+			</section>
+			: page === 'overview'
+				? dashboards[effectiveRole] || dashboards.student
+				: page.startsWith('teacher-plan-')
+					? ['teacher', 'dos', ...adminRoles].includes(user.role)
+						? <TeacherPlanPage activePage={page} user={user} onNavigate={navigate} />
+						: <section role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-800">Teacher plans are available to teachers and academic administrators only.</section>
+					: healthPage && user.role === 'doctor'
+						? <StudentsHealthPage activePage={page} onNavigate={navigate} />
+						: page === 'storage-monitoring' && ['admin', 'school_director', 'school_admin'].includes(user.role)
+							? <SchoolStoragePage user={user} onBack={() => navigate('overview')} />
+							: page === 'school-settlement-account' && ['admin', 'school_director', 'school_admin', 'accountant'].includes(user.role)
+								? <SchoolSettlementAccountsPage user={user} />
+								: (page === 'salary' || page.startsWith('salary-')) && payrollViewRoles.includes(user.role)
+									? <SalaryDashboardPage user={user} activePage={page} onNavigate={navigate} />
+									: page === 'private-files'
+										? <PrivateFilesWorkspace user={user} />
+										: (page === 'library' || page.startsWith('library-')) && libraryRoles.includes(user.role)
+											? <LibraryPage key={page} user={user} initialSection={page} />
+											: page === 'parent-payment' && user.role === 'parent'
+												? <ParentPaymentPage />
+												: page.startsWith('pocket-money') && pocketMoneyRoles.includes(user.role)
+													? <StudentPocketMoneyPage user={user} activePage={page} onNavigate={navigate} />
+													: page === 'add-department' && adminRoles.includes(user.role)
+														? <DepartmentDirectoryPage user={user} onBack={() => navigate('overview')} />
+														: page === 'parents' && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'accountant'].includes(user.role)
+															? <ParentManagementPage user={user} onBack={() => navigate('overview')} />
+															: page === 'recruitment' && ['admin', 'doc'].includes(user.role)
+																? <RecruitmentPage user={user} />
+																: page === 'notices' && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'doc', 'teacher', 'parent', 'student', 'accountant', 'librarian'].includes(user.role)
+																	? <SchoolCommunicationsPage user={user} onBack={() => navigate('overview')} />
+																	: page === 'registration'
+																		? <RegistrationPage onBack={() => navigate('overview')} />
+																		: page === 'ai-engine' && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'doc', 'teacher', 'accountant', 'parent', 'student', 'librarian', 'security_guard'].includes(user.role)
+																			? <AIEnginePage user={user} onBack={() => navigate('overview')} onNavigate={navigate} />
+																			: page === 'profile' && user.role === 'student'
+																				? <StudentProfilePage user={user} onBack={() => navigate('overview')} onUserUpdated={updateUser} />
+																				: page === 'discipline'
+																					? <DisciplinePage user={user} t={t} onBack={() => navigate('overview')} />
+																					: page === 'attendance' && user.role === 'doctor'
+																						? <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-700">Doctors and health workers cannot access student attendance.</div>
+																						: page === 'attendance'
+																							? <AttendancePage user={user} t={t} onBack={() => navigate('overview')} />
+																							: page === 'permission'
+																								? <PermissionPage user={user} t={t} onBack={() => navigate('overview')} />
+																								: (page === 'security-guard' || page === 'security') && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'doc', 'security_guard'].includes(user.role)
+																									? <SecurityGuardPage user={user} language={language} onBack={() => navigate('overview')} />
+																									: page === 'teacher_attendance' && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'doc', 'teacher', 'accountant', 'librarian'].includes(user.role)
+																										? <DepartmentAttendanceOnLocation user={user} onBack={() => navigate('overview')} />
+																										: page === 'upload-test' && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'teacher'].includes(user.role)
+																											? <UploadTestPage t={t} onBack={() => navigate('overview')} />
+																											: page === 'test-runner'
+																												? <TestRunnerPage t={t} onBack={() => navigate('overview')} />
+																												: page === 'exam-allocation' && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'teacher', 'student', 'parent'].includes(user.role)
+																													? <ExamAllocationPage user={user} />
+																													: page === 'reports' && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'teacher', 'student', 'parent'].includes(user.role)
+																														? <ReportPage user={user} t={t} onBack={() => navigate('overview')} onNavigate={navigate} />
+																														: page === 'our-programs'
+																															? <OurProgramsPage user={user} onBack={() => navigate('overview')} />
+																															: page === 'my-courses'
+																																? <OurProgramsPage user={user} autoOpenSubjects onBack={() => navigate('overview')} />
+																																: page === 'budget-master' && ['admin', 'school_director', 'school_admin', 'accountant'].includes(user.role)
+																																	? <BudgetMasterPage user={user} t={t} onNavigate={navigate} onBack={() => navigate('finance-dashboard')} />
+																																	: page === 'budget-master'
+																																		? <section role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-800">Budget management is available to school finance administrators and accountants only.</section>
+																																		: (page === 'finance' || page === 'finance-dashboard')
+																																			? <FinanceDashboardPage user={user} onNavigate={navigate} />
+																																			: page === 'payment-summary' && ['admin', 'accountant'].includes(user.role)
+																																				? <FinancePaymentSummaryPage />
+																																				: page === 'payment-history' && ['admin', 'accountant', 'parent'].includes(user.role)
+																																					? <FinancePaymentHistoryPage user={user} />
+																																					: page === 'payment-category-change' && ['admin', 'accountant'].includes(user.role)
+																																						? <FinancePaymentCategoryChangePage />
+																																						: page === 'money-tracking' && moneyTrackingRoles.includes(user.role)
+																																							? <MoneyTrackingPage />
+																																							: page === 'money-tracking'
+																																								? <section role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-800">Money Tracking is available to school finance administrators and accountants only.</section>
+																																								: (page === 'school-fees' || page === 'expenses')
+																																									? <SchoolFeesPage user={user} t={t} initialTab={page === 'expenses' ? 'expenses' : 'payments'} onBack={() => navigate('finance-dashboard')} />
+																																									: page === 'school-feeding' && ['admin', 'super_admin', 'school_director', 'school_admin', 'accountant', 'parent'].includes(user.role)
+																																										? <FeedingManagementPage user={user} t={t} activePage={user.role === 'parent' ? 'feeding-parent-finance' : 'feeding-finance'} onNavigate={setPage} onBack={() => navigate('finance-dashboard')} />
+																																										: page === 'school-transport' && ['admin', 'super_admin', 'school_director', 'school_admin', 'accountant', 'parent', 'student'].includes(user.role)
+																																											? <TransportPage key={page} user={user} t={t} initialView="finance" onBack={() => navigate('finance-dashboard')} />
+																																											: page === 'school-uniform' && ['admin', 'super_admin', 'school_director', 'school_admin', 'accountant', 'parent', 'student'].includes(user.role)
+																																												? <SchoolSuppliesPage key={page} user={user} t={t} category="School Uniform" title="School Uniform" onBack={() => navigate('finance-dashboard')} />
+																																												: page === 'school-materials' && ['admin', 'super_admin', 'school_director', 'school_admin', 'accountant', 'parent', 'student'].includes(user.role)
+																																													? <SchoolSuppliesPage key={page} user={user} t={t} category="School Materials" title="School Materials" onBack={() => navigate('finance-dashboard')} />
+																																													: page === 'transport' && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'accountant', 'parent', 'student'].includes(user.role)
+																																														? <TransportPage key={page} user={user} t={t} initialView="operations" onBack={() => navigate('overview')} />
+																																														: page === 'study-trip' && ['admin', 'school_director', 'school_admin', 'dos', 'parent'].includes(user.role)
+																																															? <StudyTripPage user={user} t={t} onBack={() => navigate('overview')} />
+																																															: (page === 'feeding' || page.startsWith('feeding-')) && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'accountant', 'teacher', 'parent'].includes(user.role)
+																																																? <FeedingManagementPage user={user} t={t} activePage={page} onNavigate={setPage} onBack={() => navigate('overview')} />
+																																																: page === 'inventory'
+																																																	? <InventoryPage user={user} t={t} onBack={() => navigate('overview')} />
+																																																	: page === 'settings'
+																																																		? <SettingsPage user={user} t={t} colorMode={colorMode} onColorModeChange={setColorMode} onNavigate={navigate} onBack={() => navigate('overview')} onUserUpdated={updateUser} />
+																																																		: page === 'audit' && ['teacher', 'dos', 'admin', 'super_admin', 'school_director', 'school_admin'].includes(user.role)
+																																																			? <AuditPage onBack={() => navigate('settings')} />
+																																																			: page === 'academics'
+																																																				? <AcademicYearPage user={user} t={t} onBack={() => navigate('overview')} />
+																																																				: page === 'academic-years'
+																																																					? <AcademicYearPage user={user} t={t} onBack={() => navigate('overview')} />
+																																																					: page.startsWith('class-subject-') && ['admin', 'dos'].includes(user.role)
+																																																						? <SdmsWorkspacePage activePage={page} onNavigate={navigate} />
+																																																						: page === 'class-management' && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos'].includes(user.role)
+																																																							? <DosClassManagementPage t={t} onBack={() => navigate('overview')} />
+																																																							: workspacePages.includes(page)
+																																																								? <RoleWorkspacePage role={user.role} user={user} t={t} onNavigate={navigate} initialPage={page} />
+																																																								: <ModulePage t={t} page={page} user={user} onNavigate={navigate} onBack={() => navigate('overview')} />;
 
 	return <><AppShell t={t} language={language} onLanguageChange={changeLanguage} user={user} activePage={page} onNavigate={navigate} onLogout={logout}>{content}</AppShell><Suspense fallback={null}><InternalChat user={user} /></Suspense><WhatsAppButton /></>;
 }

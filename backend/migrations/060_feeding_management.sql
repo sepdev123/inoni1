@@ -8,7 +8,9 @@ DO $backfill$
 DECLARE
   default_school_id INTEGER;
 BEGIN
-  SELECT id INTO default_school_id FROM public.schools WHERE school_code = 'DEFAULT';
+  SELECT id INTO default_school_id FROM public.schools
+  WHERE school_code = 'DEFAULT' OR school_name = 'Forever King Academy'
+  ORDER BY CASE WHEN school_code = 'DEFAULT' THEN 0 ELSE 1 END, id LIMIT 1;
   IF default_school_id IS NULL THEN
     RAISE EXCEPTION 'The DEFAULT school must exist before migrating feeding data.';
   END IF;

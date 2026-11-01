@@ -302,7 +302,9 @@ export default function ParentPaymentPage({ publicAccess = false, schoolCode: in
         </div>
         {step === 'decision' && selectedBalance && <div className="rounded-xl bg-cyan-50 p-4">
           <p className="text-sm font-semibold text-slate-700">Dear parent, your student’s unpaid {activeOption?.label} is <strong>{money(selectedBalance.unpaid)}</strong>.</p>
+          {selectedBalance.carriedUnpaid > 0 && <p className="mt-2 text-sm font-semibold text-amber-800">The previous academic year is closed. {money(selectedBalance.carriedUnpaid)} unpaid from that year has been added to the {selectedBalance.academicYear} balance.</p>}
           {selectedBalance.credit > 0 && <p className="mt-2 text-sm font-semibold text-emerald-700">Available credit for future use: {money(selectedBalance.credit)}</p>}
+          {selectedBalance.futureUseFromPriorYear > 0 && <p className="mt-2 text-sm font-semibold text-emerald-700">Future-use credit of {money(selectedBalance.futureUseFromPriorYear)} from the previous year has been applied.</p>}
           <p className="mt-2 text-xs text-slate-500">Choose Pay to enter the amount you want to pay. Any extra will be kept as credit for future school charges.</p>
           <div className="mt-4 flex flex-wrap gap-2">
             <button type="button" onClick={() => void startPayment()} className="rounded-xl bg-[#147c8f] px-5 py-3 text-xs font-bold text-white">Pay</button>
@@ -313,7 +315,7 @@ export default function ParentPaymentPage({ publicAccess = false, schoolCode: in
         {step === 'balances' && <div className="space-y-2">
           <h3 className="font-semibold text-slate-700">Unpaid balances</h3>
           {balances.map((balance) => <div key={balance.category} className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 p-4 sm:flex-row sm:items-center">
-            <div><p className="text-sm font-bold text-slate-800">{balance.label}</p><p className="mt-1 text-xs text-slate-500">Unpaid: {money(balance.unpaid)} · Paid: {money(balance.paid)} · Future credit: {money(balance.credit)}</p></div>
+            <div><p className="text-sm font-bold text-slate-800">{balance.label}</p><p className="mt-1 text-xs text-slate-500">Unpaid: {money(balance.unpaid)} · Paid: {money(balance.paid)} · Future credit: {money(balance.credit)}</p>{balance.carriedUnpaid > 0 && <p className="mt-1 text-xs font-semibold text-amber-800">Closed-year unpaid carried forward: {money(balance.carriedUnpaid)}</p>}{balance.futureUseFromPriorYear > 0 && <p className="mt-1 text-xs font-semibold text-emerald-700">Prior-year future use applied: {money(balance.futureUseFromPriorYear)}</p>}</div>
             <button type="button" onClick={() => { setCategory(balance.category); void startPayment(balance.category); }} className="rounded-lg bg-[#147c8f] px-4 py-2.5 text-xs font-bold text-white">Pay an amount</button>
           </div>)}
         </div>}

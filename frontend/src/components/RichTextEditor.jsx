@@ -3,11 +3,21 @@ import { useEffect, useRef, useState } from 'react';
 
 const toolButton = 'inline-flex h-9 min-w-9 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-slate-600 transition hover:border-cyan-300 hover:bg-cyan-50 hover:text-cyan-800 disabled:opacity-40';
 
-export default function RichTextEditor({ value = '', onChange, disabled = false, minHeight = 320, label = 'Lesson content' }) {
+export default function RichTextEditor({
+    value = '',
+    onChange,
+    disabled = false,
+    minHeight = 320,
+    label = 'Lesson content',
+    pageBackground = '#ffffff',
+    pageMargin = 'normal',
+}) {
     const editorRef = useRef(null);
     const imageInputRef = useRef(null);
     const [selectedImage, setSelectedImage] = useState(null);
     const [editorError, setEditorError] = useState('');
+    const [tableRows, setTableRows] = useState('3');
+    const [tableColumns, setTableColumns] = useState('3');
 
     useEffect(() => {
         if (editorRef.current && editorRef.current.innerHTML !== value) {
@@ -88,12 +98,32 @@ export default function RichTextEditor({ value = '', onChange, disabled = false,
         onChange?.(editorRef.current.innerHTML);
     };
 
+    const insertTable = () => {
+        const rows = Number(tableRows);
+        const columns = Number(tableColumns);
+        const table = `<table style="width:100%;border-collapse:collapse"><tbody>${Array.from({ length: rows }, () => `<tr>${Array.from({ length: columns }, () => '<td style="border:1px solid #94a3b8;padding:8px"><br></td>').join('')}</tr>`).join('')}</tbody></table><p><br></p>`;
+        setEditorError('');
+        run('insertHTML', table);
+    };
+
+    const transformSelection = (transform) => {
+        const selectedText = window.getSelection()?.toString();
+        if (!selectedText) {
+            setEditorError('Select some text first.');
+            return;
+        }
+        setEditorError('');
+        run('insertText', transform(selectedText));
+    };
+
     return (
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 bg-slate-50 p-2" role="toolbar" aria-label={`${label} formatting`}>
                 <button type="button" className={toolButton} onClick={() => run('bold')} disabled={disabled} aria-label="Bold"><Bold size={16} /></button>
                 <button type="button" className={toolButton} onClick={() => run('italic')} disabled={disabled} aria-label="Italic"><Italic size={16} /></button>
                 <button type="button" className={toolButton} onClick={() => run('underline')} disabled={disabled} aria-label="Underline"><Underline size={16} /></button>
+                <button type="button" className={toolButton} onClick={() => transformSelection((text) => text.toUpperCase())} disabled={disabled} aria-label="Uppercase selection">AA</button>
+                <button type="button" className={toolButton} onClick={() => transformSelection((text) => text.toLowerCase())} disabled={disabled} aria-label="Lowercase selection">aa</button>
                 <label className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-600">
                     Heading
                     <select aria-label="Heading level" defaultValue="p" onChange={(event) => run('formatBlock', event.target.value)} disabled={disabled} className="max-w-24 bg-transparent text-xs outline-none">
@@ -114,13 +144,40 @@ export default function RichTextEditor({ value = '', onChange, disabled = false,
                 <label className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-600">
                     Size
                     <select aria-label="Font size" defaultValue="3" onChange={(event) => run('fontSize', event.target.value)} disabled={disabled} className="max-w-20 bg-transparent text-xs outline-none">
-                        <option value="2">Small</option>
-                        <option value="3">Normal</option>
-                        <option value="4">Large</option>
-                        <option value="5">Title</option>
+                        <option value="1">8 pt</option>
+                        <option value="2">10 pt</option>
+                        <option value="3">12 pt</option>
+                        <option value="4">14 pt</option>
+                        <option value="5">18 pt</option>
+                        <option value="6">24 pt</option>
+                        <option value="7">36 pt</option>
                     </select>
                 </label>
-                <button type="button" className={toolButton} onClick={() => run('insertHTML', '<table style="width:100%;border-collapse:collapse"><tbody><tr><td style="border:1px solid #94a3b8;padding:8px">Cell</td><td style="border:1px solid #94a3b8;padding:8px">Cell</td></tr><tr><td style="border:1px solid #94a3b8;padding:8px">Cell</td><td style="border:1px solid #94a3b8;padding:8px">Cell</td></tr></tbody></table><p><br></p>')} disabled={disabled} aria-label="Insert table"><Table2 size={16} /></button>
+                <label className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-600">
+                    Font
+                    <select aria-label="Font family" defaultValue="Arial" onChange={(event) => run('fontName', event.target.value)} disabled={disabled} className="max-w-28 bg-transparent text-xs outline-none">
+                        {['Arial', 'Calibri', 'Cambria', 'Comic Sans MS', 'Courier New', 'Georgia', 'Helvetica', 'Impact', 'Palatino Linotype', 'Tahoma', 'Times New Roman', 'Trebuchet MS', 'Verdana'].map((font) => <option key={font} value={font}>{font}</option>)}
+                    </select>
+                </label>
+                <label className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-600">
+                    Text
+                    <input type="color" aria-label="Text color" defaultValue="#334155" onChange={(event) => run('foreColor', event.target.value)} disabled={disabled} className="h-6 w-6 cursor-pointer border-0 bg-transparent p-0" />
+                </label>
+                <label className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-600">
+                    Highlight
+                    <input type="color" aria-label="Text background color" defaultValue="#fff59d" onChange={(event) => run('hiliteColor', event.target.value)} disabled={disabled} className="h-6 w-6 cursor-pointer border-0 bg-transparent p-0" />
+                </label>
+                <label className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-600">
+                    Table
+                    <select aria-label="Table rows" value={tableRows} onChange={(event) => setTableRows(event.target.value)} className="max-w-14 bg-transparent text-xs outline-none" disabled={disabled}>
+                        {[1, 2, 3, 4, 5, 6, 8, 10, 15, 20].map((rows) => <option key={rows} value={rows}>{rows}r</option>)}
+                    </select>
+                    <select aria-label="Table columns" value={tableColumns} onChange={(event) => setTableColumns(event.target.value)} className="max-w-14 bg-transparent text-xs outline-none" disabled={disabled}>
+                        {[1, 2, 3, 4, 5, 6, 8, 10, 12].map((columns) => <option key={columns} value={columns}>{columns}c</option>)}
+                    </select>
+                    <button type="button" onClick={insertTable} disabled={disabled} aria-label="Insert table"><Table2 size={15} /></button>
+                </label>
+                <button type="button" className={toolButton} onClick={() => run('insertHTML', '<div style="page-break-before:always;break-before:page"></div><p><br></p>')} disabled={disabled} aria-label="Insert page break">Page break</button>
                 <button type="button" className={toolButton} onClick={() => imageInputRef.current?.click()} disabled={disabled} aria-label="Insert image"><ImagePlus size={16} /></button>
                 <input ref={imageInputRef} type="file" accept="image/*" onChange={(event) => void insertImage(event)} className="hidden" />
             </div>
@@ -154,10 +211,14 @@ export default function RichTextEditor({ value = '', onChange, disabled = false,
                     setSelectedImage(id);
                 }}
                 className="lesson-rich-editor prose prose-slate max-w-none overflow-y-auto px-4 py-3 text-sm leading-7 text-slate-700 outline-none focus:ring-2 focus:ring-inset focus:ring-cyan-100 [&_img]:my-2 [&_img]:h-auto [&_img]:max-w-full [&_table]:my-3 [&_table]:w-full [&_td]:border [&_td]:border-slate-300 [&_td]:p-2 [&_th]:border [&_th]:border-slate-300 [&_th]:bg-slate-50 [&_th]:p-2 [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6"
-                style={{ minHeight }}
-                data-placeholder="Write the lesson here. Format text, add lists, insert a table or image..."
+                style={{
+                    minHeight,
+                    backgroundColor: pageBackground,
+                    padding: pageMargin === 'wide' ? '72px 76px' : pageMargin === 'narrow' ? '24px 28px' : '48px 52px',
+                }}
+                data-placeholder="Write here. Format text, add lists, insert a table or image..."
             />
-            <div className="border-t border-slate-100 px-3 py-2 text-[10px] text-slate-400">Formatting, tables, lists, aligned text, and resizable images are supported.</div>
+            <div className="border-t border-slate-100 px-3 py-2 text-[10px] text-slate-400">Headings, fonts, text and highlight colors, tables, lists, alignment, links, and resizable images are supported.</div>
         </section>
     );
 }

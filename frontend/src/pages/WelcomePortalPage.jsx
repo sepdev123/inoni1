@@ -1,8 +1,9 @@
-import { ArrowRight, Briefcase, ChevronDown, CreditCard, GraduationCap, LogIn, School, ShieldCheck } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowRight, Briefcase, ChevronDown, CreditCard, GraduationCap, LogIn, School, Search, ShieldCheck, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import BrandLogo from '../components/BrandLogo';
 import api from '../lib/api';
 import PublicApplicationForm from './clientView/PublicApplicationForm';
+import { SchoolProfileProvider } from './clientView/SchoolProfileProvider';
 
 export default function WelcomePortalPage({ onOpenSchool, onAddSchool, onLogin, onPaySchool, onRecruitment }) {
   const [email, setEmail] = useState('');
@@ -10,10 +11,41 @@ export default function WelcomePortalPage({ onOpenSchool, onAddSchool, onLogin, 
   const [error, setError] = useState('');
   const [applyMenuOpen, setApplyMenuOpen] = useState(false);
   const [applyPanel, setApplyPanel] = useState('');
+  const [schools, setSchools] = useState([]);
+  const [schoolSearch, setSchoolSearch] = useState('');
+  const [schoolLoading, setSchoolLoading] = useState(false);
+  const [selectedSchool, setSelectedSchool] = useState(null);
+
+  useEffect(() => {
+    if (applyPanel !== 'student') return;
+    let cancelled = false;
+    const loadSchools = async () => {
+      setSchoolLoading(true);
+      try {
+        const { data } = await api.get('/public/schools');
+        if (!cancelled) setSchools(data.schools || []);
+      } catch {
+        if (!cancelled) setSchools([]);
+      } finally {
+        if (!cancelled) setSchoolLoading(false);
+      }
+    };
+    loadSchools();
+    return () => { cancelled = true; };
+  }, [applyPanel]);
+
+  const filteredSchools = schools.filter((school) => {
+    const query = schoolSearch.trim().toLowerCase();
+    if (!query) return true;
+    const haystack = [school.schoolName, school.schoolCode, school.district, school.province, school.sector].filter(Boolean).join(' ').toLowerCase();
+    return haystack.includes(query);
+  });
 
   function openApplyPanel(panel) {
     setApplyMenuOpen(false);
     setApplyPanel(panel);
+    setSelectedSchool(null);
+    setSchoolSearch('');
   }
 
   function openSchoolSignup() {
@@ -49,20 +81,86 @@ export default function WelcomePortalPage({ onOpenSchool, onAddSchool, onLogin, 
         <a href="#about-system" className="hover:text-teal-200">About system</a>
         <a href="#packages" className="hover:text-teal-200">Packages</a>
         <a href="#contact" className="hover:text-teal-200">Contact us</a>
-        <ApplyMenu open={applyMenuOpen} onToggle={() => setApplyMenuOpen((open) => !open)} onRecruitment={() => { setApplyMenuOpen(false); onRecruitment(); }} onStudentApply={() => openApplyPanel('student')} onAddSchool={openSchoolSignup} />
-        <button type="button" onClick={onPaySchool} className="inline-flex items-center gap-2 rounded-xl bg-teal-200 px-4 py-2.5 text-xs font-extrabold text-[#075194] hover:bg-white"><CreditCard size={15} />PAY OUR SCHOOL</button>
+        <ApplyMenu open={applyMenuOpen} onToggle={() => setApplyMenuOpen((open) => !open)} onRecruitment={() => { setApplyMenuOpen(false); onRecruitment(); }} onStudentApply={() => openApplyPanel('student')} onAddSchool={openSchoolSignup} onPaySchool={() => { setApplyMenuOpen(false); onPaySchool(); }} />
         <button type="button" onClick={onLogin} className="rounded-xl border-2 border-sky-300 px-5 py-2.5 text-xs font-extrabold hover:bg-white/10">PARENTS PORTAL</button>
       </nav>
       <div className="flex items-center gap-2 md:hidden">
-        <ApplyMenu mobile open={applyMenuOpen} onToggle={() => setApplyMenuOpen((open) => !open)} onRecruitment={() => { setApplyMenuOpen(false); onRecruitment(); }} onStudentApply={() => openApplyPanel('student')} onAddSchool={openSchoolSignup} />
-        <button type="button" onClick={onPaySchool} className="inline-flex items-center gap-1 rounded-xl bg-teal-200 px-3 py-2 text-[10px] font-extrabold text-[#075194]"><CreditCard size={13} />PAY</button>
+        <ApplyMenu mobile open={applyMenuOpen} onToggle={() => setApplyMenuOpen((open) => !open)} onRecruitment={() => { setApplyMenuOpen(false); onRecruitment(); }} onStudentApply={() => openApplyPanel('student')} onAddSchool={openSchoolSignup} onPaySchool={() => { setApplyMenuOpen(false); onPaySchool(); }} />
         <button type="button" onClick={onLogin} className="rounded-xl border-2 border-sky-300 px-3 py-2 text-[10px] font-extrabold">PORTAL</button>
       </div>
     </header>
 
     <main>
       {applyPanel === 'student' && <div className="fixed inset-0 z-[70] overflow-y-auto bg-slate-950/65 px-4 py-8 backdrop-blur-sm" onClick={() => setApplyPanel('')}>
-        <div role="dialog" aria-modal="true" aria-label="Student application" className="mx-auto my-4 w-full max-w-3xl" onClick={(event) => event.stopPropagation()}><PublicApplicationForm onClose={() => setApplyPanel('')} /></div>
+        <div role="dialog" aria-modal="true" aria-label="Student application" className="mx-auto my-4 w-full max-w-[1280px] rounded-[28px] border border-white/15 bg-[#f2f2f1] p-5 text-slate-800 shadow-[0_28px_90px_rgba(2,20,33,0.38)] sm:p-7" onClick={(event) => event.stopPropagation()}>
+          {!selectedSchool ? (
+            <>
+              <div className="mb-5 flex items-start justify-between gap-4">
+                <div>
+                  <p className="text-[0.7rem] font-black uppercase tracking-[0.28em] text-[#19a4d8]">STUDENT APPLY</p>
+                  <h2 className="mt-3 font-display text-[3rem] font-black leading-[0.82] tracking-[-0.06em] text-slate-900 sm:text-[4.2rem]">Choose your school</h2>
+                </div>
+                <button type="button" onClick={() => setApplyPanel('')} className="mt-1 flex h-12 w-12 items-center justify-center rounded-full bg-white text-slate-700 shadow-[0_6px_16px_rgba(15,23,42,0.12)] transition hover:bg-slate-100"><X size={22} /></button>
+              </div>
+
+              <label className="relative mb-6 block">
+                <span className="sr-only">Search schools</span>
+                <Search className="pointer-events-none absolute left-5 top-1/2 -translate-y-1/2 text-slate-400" size={22} />
+                <input value={schoolSearch} onChange={(event) => setSchoolSearch(event.target.value)} placeholder="Search by school name, district or province" className="w-full rounded-[18px] border border-[#bfd5e4] bg-[#f6f9fb] py-4 pl-12 pr-4 text-lg text-slate-700 outline-none placeholder:text-slate-400 focus:border-sky-300 focus:ring-4 focus:ring-cyan-100" />
+              </label>
+
+              {schoolLoading ? (
+                <div className="rounded-[18px] bg-slate-100 px-5 py-14 text-center text-base text-slate-600">Loading schools...</div>
+              ) : filteredSchools.length ? (
+                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                  {filteredSchools.map((school) => (
+                    <button type="button" key={school.schoolCode || school.id} onClick={() => setSelectedSchool(school)} className="group flex h-full flex-col overflow-hidden rounded-[20px] border border-slate-200 bg-slate-50 text-left transition hover:-translate-y-0.5 hover:border-cyan-300 hover:shadow-lg">
+                      <div className="flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-4">
+                        <div className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-2xl border border-slate-200 bg-slate-100">
+                          {school.logoUrl ? <img src={school.logoUrl} alt={school.schoolName} className="h-full w-full object-cover" /> : <School size={24} className="text-cyan-700" />}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate font-display text-lg font-bold text-slate-800">{school.schoolName}</p>
+                          <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500">{school.schoolCode}</p>
+                        </div>
+                      </div>
+                      <div className="flex flex-1 flex-col gap-3 p-4">
+                        <p className="line-clamp-3 text-sm leading-6 text-slate-600">{school.aboutText || 'Quality education in a caring and safe learning environment.'}</p>
+                        <div className="mt-auto text-xs text-slate-500">
+                          <p>{school.district || 'District'} · {school.province || 'Province'}</p>
+                          {school.sector && <p>{school.sector}</p>}
+                        </div>
+                        <span className="mt-3 inline-flex items-center justify-center rounded-xl bg-cyan-700 px-3 py-2 text-xs font-bold text-white transition group-hover:bg-cyan-800">Select this school</span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-[18px] bg-[#efe4cb] px-5 py-12 text-center shadow-inner">
+                  <p className="text-[1.15rem] font-medium italic text-[#c77c30]">No schools match your search right now.</p>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="rounded-[30px] border border-white/10 bg-white p-4 text-slate-800 shadow-2xl sm:p-6">
+              <div className="mb-4 flex items-center justify-between gap-4 border-b border-slate-200 pb-4">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+                    {selectedSchool.logoUrl ? <img src={selectedSchool.logoUrl} alt={selectedSchool.schoolName} className="h-full w-full object-cover" /> : <School size={22} className="text-cyan-700" />}
+                  </div>
+                  <div>
+                    <p className="font-display text-xl font-bold text-slate-800">{selectedSchool.schoolName}</p>
+                    <p className="text-xs uppercase tracking-[0.18em] text-slate-500">{selectedSchool.schoolCode}</p>
+                  </div>
+                </div>
+                <button type="button" onClick={() => setSelectedSchool(null)} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100">Back to schools</button>
+              </div>
+              <SchoolProfileProvider value={{ school: selectedSchool, onBackToPortal: () => setSelectedSchool(null) }}>
+                <PublicApplicationForm onClose={() => setApplyPanel('')} />
+              </SchoolProfileProvider>
+            </div>
+          )}
+        </div>
       </div>}
       <section id="home" className="mx-auto grid min-h-[640px] max-w-7xl items-center gap-10 px-5 pb-12 pt-8 sm:px-8 lg:grid-cols-[1fr_1fr] lg:pb-20">
         <div className="max-w-2xl">
@@ -107,10 +205,11 @@ export default function WelcomePortalPage({ onOpenSchool, onAddSchool, onLogin, 
   </div>;
 }
 
-function ApplyMenu({ open, onToggle, onRecruitment, onStudentApply, onAddSchool, mobile = false }) {
+function ApplyMenu({ open, onToggle, onRecruitment, onStudentApply, onAddSchool, onPaySchool, mobile = false }) {
   const items = [
     { label: 'Recruitment', icon: Briefcase, onClick: onRecruitment },
     { label: 'Student apply', icon: GraduationCap, onClick: onStudentApply },
+    { label: 'Pay our school', icon: CreditCard, onClick: onPaySchool },
     { label: 'Add your school', icon: School, onClick: onAddSchool },
   ];
 

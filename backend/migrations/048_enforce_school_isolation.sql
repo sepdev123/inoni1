@@ -24,9 +24,11 @@ DECLARE
   policy_access TEXT;
   index_name TEXT;
 BEGIN
-  SELECT id INTO default_school_id FROM schools WHERE school_code = 'DEFAULT';
+  SELECT id INTO default_school_id FROM schools
+  WHERE school_code = 'DEFAULT' OR school_name = 'Forever King Academy'
+  ORDER BY CASE WHEN school_code = 'DEFAULT' THEN 0 ELSE 1 END, id LIMIT 1;
   IF default_school_id IS NULL THEN
-    RAISE EXCEPTION 'The DEFAULT school must exist before enabling school isolation.';
+    RAISE EXCEPTION 'A school must exist before enabling school isolation.';
   END IF;
 
   FOR app_table IN
@@ -91,7 +93,9 @@ BEGIN
   context_school_id := NULLIF(current_setting('fkams.school_id', true), '')::INTEGER;
   IF current_setting('fkams.platform_admin', true) = 'true' THEN
     IF NEW.school_id IS NULL THEN
-      SELECT id INTO context_school_id FROM schools WHERE school_code = 'DEFAULT';
+      SELECT id INTO context_school_id FROM schools
+      WHERE school_code = 'DEFAULT' OR school_name = 'Forever King Academy'
+      ORDER BY CASE WHEN school_code = 'DEFAULT' THEN 0 ELSE 1 END, id LIMIT 1;
       NEW.school_id := context_school_id;
     END IF;
     RETURN NEW;
@@ -101,7 +105,9 @@ BEGIN
     IF current_setting('fkams.authenticated', true) = 'true' THEN
       RAISE EXCEPTION 'Authenticated users must belong to a school before writing school data.';
     END IF;
-    SELECT id INTO context_school_id FROM schools WHERE school_code = 'DEFAULT';
+    SELECT id INTO context_school_id FROM schools
+    WHERE school_code = 'DEFAULT' OR school_name = 'Forever King Academy'
+    ORDER BY CASE WHEN school_code = 'DEFAULT' THEN 0 ELSE 1 END, id LIMIT 1;
   END IF;
   IF context_school_id IS NULL THEN
     RAISE EXCEPTION 'A school must exist before school data can be written.';

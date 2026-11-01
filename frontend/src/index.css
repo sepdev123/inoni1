@@ -11,13 +11,25 @@
 }
 
 @keyframes toast-slide-in {
-    from { opacity: 0; transform: translate3d(24px, -8px, 0) scale(.98); }
-    to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    from {
+        opacity: 0;
+        transform: translate3d(24px, -8px, 0) scale(.98);
+    }
+
+    to {
+        opacity: 1;
+        transform: translate3d(0, 0, 0) scale(1);
+    }
 }
 
 @keyframes toast-progress {
-    from { transform: scaleX(1); }
-    to { transform: scaleX(0); }
+    from {
+        transform: scaleX(1);
+    }
+
+    to {
+        transform: scaleX(0);
+    }
 }
 
 .animate-toast-in {
@@ -44,7 +56,7 @@ body {
     align-content: center;
     justify-items: center;
     overflow: hidden;
-    background: #03042d;
+    background: #0d4f98;
     color: #e8e8ef;
 }
 
@@ -66,7 +78,7 @@ body {
 }
 
 .africa-globe-shade {
-    fill: #080a3b;
+    fill: #0b478a;
 }
 
 .africa-globe-grid ellipse,
@@ -152,16 +164,32 @@ body {
 }
 
 @keyframes africa-globe-rotate {
-    from { transform: rotateY(0deg); }
-    to { transform: rotateY(360deg); }
+    from {
+        transform: rotateY(0deg);
+    }
+
+    to {
+        transform: rotateY(360deg);
+    }
 }
 
 @keyframes africa-loading-pulse {
-    0%, 80%, 100% { opacity: .28; transform: translateY(0); }
-    40% { opacity: 1; transform: translateY(-4px); }
+
+    0%,
+    80%,
+    100% {
+        opacity: .28;
+        transform: translateY(0);
+    }
+
+    40% {
+        opacity: 1;
+        transform: translateY(-4px);
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {
+
     .africa-loading-map,
     .africa-loading-dots i {
         animation: none;
@@ -388,7 +416,7 @@ input {
     }
 }
 
-#department-directory > section:first-of-type {
+#department-directory>section:first-of-type {
     position: relative;
     overflow: hidden;
     border: 1px solid rgb(14 116 144 / 20%);
@@ -397,7 +425,7 @@ input {
         linear-gradient(120deg, #12323d 0%, #174b5b 58%, #126b7b 100%);
 }
 
-#department-directory > section:nth-of-type(2) > button {
+#department-directory>section:nth-of-type(2)>button {
     position: relative;
     display: flex;
     min-height: 164px;
@@ -411,7 +439,7 @@ input {
     transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
 }
 
-#department-directory > section:nth-of-type(2) > button::after {
+#department-directory>section:nth-of-type(2)>button::after {
     margin-top: auto;
     padding-top: .8rem;
     color: #0e728b;
@@ -420,22 +448,22 @@ input {
     font-weight: 700;
 }
 
-#department-directory > section:nth-of-type(2) > button:hover {
+#department-directory>section:nth-of-type(2)>button:hover {
     transform: translateY(-3px);
     border-color: #a5dce5;
     box-shadow: 0 12px 25px rgb(15 23 42 / 9%);
 }
 
-#department-directory > section:nth-of-type(2) > button:focus-visible {
+#department-directory>section:nth-of-type(2)>button:focus-visible {
     outline: 3px solid rgb(14 116 144 / 35%);
     outline-offset: 2px;
 }
 
-#department-directory > section:nth-of-type(2) > button > div {
+#department-directory>section:nth-of-type(2)>button>div {
     width: 100%;
 }
 
-#department-directory > section:nth-of-type(2) > button > div > span {
+#department-directory>section:nth-of-type(2)>button>div>span {
     border-radius: 999px;
     padding: .4rem .7rem;
     font-size: .65rem;
@@ -443,30 +471,30 @@ input {
     text-transform: uppercase;
 }
 
-#department-directory > section:nth-of-type(2) > button > div > svg {
+#department-directory>section:nth-of-type(2)>button>div>svg {
     display: none;
 }
 
-#department-directory > section:nth-of-type(2) > button > strong {
+#department-directory>section:nth-of-type(2)>button>strong {
     margin-top: 1rem;
     font-size: .9rem;
 }
 
-#department-directory > section:nth-of-type(2) > button > span {
+#department-directory>section:nth-of-type(2)>button>span {
     margin-top: .35rem;
     font-size: .68rem;
 }
 
-#department-directory > section:nth-of-type(3),
-#department-directory > section:nth-of-type(4) {
+#department-directory>section:nth-of-type(3),
+#department-directory>section:nth-of-type(4) {
     border-color: #e2e8f0;
     border-radius: 1.25rem;
     box-shadow: 0 3px 14px rgb(15 23 42 / 4%);
 }
 
-#department-directory > section:nth-of-type(3) input,
-#department-directory > section:nth-of-type(3) select,
-#department-directory > section:nth-of-type(4) input {
+#department-directory>section:nth-of-type(3) input,
+#department-directory>section:nth-of-type(3) select,
+#department-directory>section:nth-of-type(4) input {
     min-height: 2.8rem;
     border-radius: .8rem;
     border-color: #dbe4ea;
@@ -474,23 +502,23 @@ input {
     transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
 }
 
-#department-directory > section:nth-of-type(3) input:focus,
-#department-directory > section:nth-of-type(3) select:focus,
-#department-directory > section:nth-of-type(4) input:focus {
+#department-directory>section:nth-of-type(3) input:focus,
+#department-directory>section:nth-of-type(3) select:focus,
+#department-directory>section:nth-of-type(4) input:focus {
     border-color: #0e879e;
     background-color: white;
     box-shadow: 0 0 0 3px rgb(14 135 158 / 12%);
 }
 
-#department-directory > section:nth-of-type(4) table thead {
+#department-directory>section:nth-of-type(4) table thead {
     background: #f5f9fa;
 }
 
-#department-directory > section:nth-of-type(4) tbody tr {
+#department-directory>section:nth-of-type(4) tbody tr {
     transition: background-color 150ms ease;
 }
 
-#department-directory > section:nth-of-type(4) > div:nth-of-type(2) {
+#department-directory>section:nth-of-type(4)>div:nth-of-type(2) {
     align-items: center;
     gap: .65rem;
     border-radius: .9rem;
@@ -498,7 +526,7 @@ input {
     background: #f6f9fa;
 }
 
-#department-directory > section:nth-of-type(4) > div:nth-of-type(2) > button {
+#department-directory>section:nth-of-type(4)>div:nth-of-type(2)>button {
     min-height: 2.35rem;
     border: 1px solid transparent;
     border-radius: .7rem;
@@ -506,33 +534,33 @@ input {
     transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
 }
 
-#department-directory > section:nth-of-type(4) > div:nth-of-type(2) > button:not([class*="bg-slate-800"]):not([class*="bg-cyan-700"]) {
+#department-directory>section:nth-of-type(4)>div:nth-of-type(2)>button:not([class*="bg-slate-800"]):not([class*="bg-cyan-700"]) {
     background: white;
     color: #526273;
 }
 
-#department-directory > section:nth-of-type(4) > div:nth-of-type(2) > button:hover {
+#department-directory>section:nth-of-type(4)>div:nth-of-type(2)>button:hover {
     box-shadow: 0 2px 7px rgb(15 23 42 / 8%);
 }
 
-#department-directory > section:nth-of-type(4) > div:nth-of-type(3) {
+#department-directory>section:nth-of-type(4)>div:nth-of-type(3) {
     border-color: #e2e8f0;
     border-radius: 1rem;
 }
 
-#department-directory > section:nth-of-type(4) table {
+#department-directory>section:nth-of-type(4) table {
     min-width: 760px;
     border-collapse: separate;
     border-spacing: 0;
 }
 
-#department-directory > section:nth-of-type(4) table thead {
+#department-directory>section:nth-of-type(4) table thead {
     position: sticky;
     top: 0;
     z-index: 1;
 }
 
-#department-directory > section:nth-of-type(4) table thead th {
+#department-directory>section:nth-of-type(4) table thead th {
     padding: .9rem 1.15rem;
     color: #526273;
     font-size: .65rem;
@@ -540,49 +568,49 @@ input {
     letter-spacing: .08em;
 }
 
-#department-directory > section:nth-of-type(4) table tbody tr:nth-child(even) {
+#department-directory>section:nth-of-type(4) table tbody tr:nth-child(even) {
     background: #fbfdfe;
 }
 
-#department-directory > section:nth-of-type(4) table tbody tr:hover {
+#department-directory>section:nth-of-type(4) table tbody tr:hover {
     background: #f0f9fb;
 }
 
-#department-directory > section:nth-of-type(4) table tbody td {
+#department-directory>section:nth-of-type(4) table tbody td {
     padding: .95rem 1.15rem;
     vertical-align: middle;
 }
 
-#department-directory > section:nth-of-type(4) table tbody td:first-child {
+#department-directory>section:nth-of-type(4) table tbody td:first-child {
     width: 4.5rem;
     text-align: center;
 }
 
-#department-directory > section:nth-of-type(4) table tbody td:first-child span {
+#department-directory>section:nth-of-type(4) table tbody td:first-child span {
     max-width: none;
     overflow: visible;
     text-overflow: clip;
     white-space: normal;
 }
 
-#department-directory > section:nth-of-type(4) table tbody td:nth-child(2) {
+#department-directory>section:nth-of-type(4) table tbody td:nth-child(2) {
     color: #26394a;
     font-weight: 700;
 }
 
-#department-directory > section:nth-of-type(4) table tbody td:nth-child(2) span {
+#department-directory>section:nth-of-type(4) table tbody td:nth-child(2) span {
     max-width: 19rem;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-#department-directory > section:nth-of-type(4) table tbody td:nth-child(3) {
+#department-directory>section:nth-of-type(4) table tbody td:nth-child(3) {
     color: #526273;
     font-weight: 600;
 }
 
-#department-directory > section:nth-of-type(4) table tbody td:nth-child(4) span {
+#department-directory>section:nth-of-type(4) table tbody td:nth-child(4) span {
     display: inline-flex;
     border: 1px solid #d8edf0;
     background: #f0fafb;
@@ -591,11 +619,11 @@ input {
     letter-spacing: .035em;
 }
 
-#department-directory > section:nth-of-type(4) table tbody td:last-child > div {
+#department-directory>section:nth-of-type(4) table tbody td:last-child>div {
     gap: .35rem;
 }
 
-#department-directory > section:nth-of-type(4) table tbody td:last-child button {
+#department-directory>section:nth-of-type(4) table tbody td:last-child button {
     display: grid;
     width: 2.25rem;
     height: 2.25rem;
@@ -605,19 +633,19 @@ input {
     transition: transform 150ms ease, background-color 150ms ease, border-color 150ms ease;
 }
 
-#department-directory > section:nth-of-type(4) table tbody td:last-child button:hover {
+#department-directory>section:nth-of-type(4) table tbody td:last-child button:hover {
     transform: translateY(-1px);
     border-color: #e2e8f0;
     background: white;
 }
 
-#department-directory > section:nth-of-type(4) table tbody td:last-child button:focus-visible,
-#department-directory > section:nth-of-type(4) > div:nth-of-type(2) > button:focus-visible {
+#department-directory>section:nth-of-type(4) table tbody td:last-child button:focus-visible,
+#department-directory>section:nth-of-type(4)>div:nth-of-type(2)>button:focus-visible {
     outline: 3px solid rgb(14 116 144 / 28%);
     outline-offset: 2px;
 }
 
-#department-directory > section.register-person-panel {
+#department-directory>section.register-person-panel {
     position: relative;
     overflow: hidden;
     border: 1px solid #bfdbfe;
@@ -629,7 +657,7 @@ input {
     box-shadow: 0 8px 28px rgb(15 55 70 / 6%);
 }
 
-#department-directory > section.register-person-panel::before {
+#department-directory>section.register-person-panel::before {
     content: none;
 }
 
@@ -718,7 +746,7 @@ input {
     align-items: start;
 }
 
-.register-person-form > label,
+.register-person-form>label,
 .register-role-field {
     align-content: start;
     color: #405265;
@@ -726,8 +754,8 @@ input {
     font-weight: 700;
 }
 
-.register-person-form > label input,
-.register-person-form > label select,
+.register-person-form>label input,
+.register-person-form>label select,
 .register-role-field select {
     width: 100%;
     min-height: 3rem;
@@ -742,31 +770,31 @@ input {
     transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
 }
 
-.register-person-form > label input::placeholder {
+.register-person-form>label input::placeholder {
     color: #9aa9b5;
 }
 
-.register-person-form > label input:hover,
-.register-person-form > label select:hover,
+.register-person-form>label input:hover,
+.register-person-form>label select:hover,
 .register-role-field select:hover {
     border-color: #9dbfc8;
 }
 
-.register-person-form > label input:focus,
-.register-person-form > label select:focus,
+.register-person-form>label input:focus,
+.register-person-form>label select:focus,
 .register-role-field select:focus {
     border-color: #0e879e;
     background: #ffffff;
     box-shadow: 0 0 0 3px rgb(14 135 158 / 12%);
 }
 
-.register-person-form > label input:read-only {
+.register-person-form>label input:read-only {
     background: #f2f6f8;
     color: #637381;
 }
 
-.register-person-form > label input:disabled,
-.register-person-form > label select:disabled,
+.register-person-form>label input:disabled,
+.register-person-form>label select:disabled,
 .register-role-field select:disabled {
     cursor: not-allowed;
     background: #f2f6f8;
@@ -791,20 +819,21 @@ input {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    #department-directory > section:nth-of-type(2) > button,
-    #department-directory > section:nth-of-type(3) input,
-    #department-directory > section:nth-of-type(3) select,
-    #department-directory > section:nth-of-type(4) input {
+
+    #department-directory>section:nth-of-type(2)>button,
+    #department-directory>section:nth-of-type(3) input,
+    #department-directory>section:nth-of-type(3) select,
+    #department-directory>section:nth-of-type(4) input {
         transition: none;
     }
 
-    #department-directory > section:nth-of-type(4) table tbody td:last-child button,
-    #department-directory > section:nth-of-type(4) > div:nth-of-type(2) > button {
+    #department-directory>section:nth-of-type(4) table tbody td:last-child button,
+    #department-directory>section:nth-of-type(4)>div:nth-of-type(2)>button {
         transition: none;
     }
 
-    .register-person-form > label input,
-    .register-person-form > label select,
+    .register-person-form>label input,
+    .register-person-form>label select,
     .register-role-field select {
         transition: none;
     }
@@ -844,7 +873,7 @@ input {
 }
 
 .student-sidebar .student-welcome-card img,
-.student-sidebar .student-welcome-card > span:first-child {
+.student-sidebar .student-welcome-card>span:first-child {
     width: 2.65rem;
     height: 2.65rem;
     flex: 0 0 auto;
@@ -867,8 +896,8 @@ input {
     padding: .35rem .15rem .35rem 0;
 }
 
-.student-sidebar nav > button,
-.student-sidebar nav > div > div > button:first-child {
+.student-sidebar nav>button,
+.student-sidebar nav>div>div>button:first-child {
     min-height: 2.75rem;
     border: 1px solid transparent;
     border-radius: .9rem;
@@ -897,25 +926,26 @@ input {
     color: white;
 }
 
-.student-sidebar nav > div > div > button:not(:first-child) {
+.student-sidebar nav>div>div>button:not(:first-child) {
     border-radius: .7rem;
     padding-block: .6rem;
 }
 
-.student-sidebar > div.mt-auto {
+.student-sidebar>div.mt-auto {
     margin-top: auto;
     border-color: #deebf0;
     padding-top: 1rem;
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .student-sidebar nav > button,
-    .student-sidebar nav > div > div > button {
+
+    .student-sidebar nav>button,
+    .student-sidebar nav>div>div>button {
         transition: none;
     }
 }
 
-.department-attendance-page > section:not(.department-attendance-hero) {
+.department-attendance-page>section:not(.department-attendance-hero) {
     border-color: #dce7eb;
     box-shadow: 0 8px 24px rgb(15 51 61 / 5%);
 }
@@ -931,8 +961,8 @@ input {
     line-height: 1.5;
 }
 
-.department-attendance-page section .mt-5.grid > div,
-.department-attendance-page section .mt-4.grid > div {
+.department-attendance-page section .mt-5.grid>div,
+.department-attendance-page section .mt-4.grid>div {
     border: 1px solid #dcebf0;
     border-radius: 1rem;
     background: linear-gradient(145deg, #f0fbfd, #ffffff);
@@ -940,14 +970,14 @@ input {
     box-shadow: 0 2px 8px rgb(15 51 61 / 4%);
 }
 
-.department-attendance-page section .mt-5.grid > div p:first-child {
+.department-attendance-page section .mt-5.grid>div p:first-child {
     color: #526779;
     font-size: .72rem;
     font-weight: 700;
     letter-spacing: .08em;
 }
 
-.department-attendance-page section .mt-5.grid > div p + p {
+.department-attendance-page section .mt-5.grid>div p+p {
     color: #0f6a8a;
 }
 
@@ -958,7 +988,7 @@ input {
     }
 }
 
-.attendance-page > section {
+.attendance-page>section {
     border-color: #dce7eb;
     box-shadow: 0 8px 24px rgb(15 51 61 / 5%);
 }
@@ -975,14 +1005,15 @@ input {
 }
 
 @media (prefers-reduced-motion: reduce) {
+
     .attendance-page button,
     .attendance-page a {
         transition: none;
     }
 }
 
-.inventory-page > section,
-.inventory-page > div > section {
+.inventory-page>section,
+.inventory-page>div>section {
     border-color: #dce7eb;
     box-shadow: 0 8px 24px rgb(15 51 61 / 5%);
 }
@@ -998,8 +1029,8 @@ input {
     line-height: 1.5;
 }
 
-.finance-page > section,
-.finance-page > form {
+.finance-page>section,
+.finance-page>form {
     border-color: #dce7eb;
     box-shadow: 0 8px 24px rgb(15 51 61 / 5%);
 }
@@ -1033,8 +1064,8 @@ input {
     color: #17333d;
 }
 
-.feeding-page > button:first-child,
-.transport-page > button:first-child {
+.feeding-page>button:first-child,
+.transport-page>button:first-child {
     min-height: 2.75rem;
     font-size: 0.875rem;
 }
@@ -1047,7 +1078,7 @@ input {
 
 .feeding-page section:not(.feeding-hero),
 .transport-page section:not(.transport-hero),
-.transport-finance > section {
+.transport-finance>section {
     border-color: #dce7eb;
 }
 
@@ -1096,7 +1127,7 @@ input {
 }
 
 .transport-page .transport-hero button,
-.transport-page > div button,
+.transport-page>div button,
 .feeding-page button {
     transition-duration: 160ms;
 }
@@ -1110,14 +1141,14 @@ input {
     color: #17333d;
 }
 
-.school-supply-page > section,
-.school-supply-page > form,
+.school-supply-page>section,
+.school-supply-page>form,
 .school-supply-page section {
     border-color: #dce7eb;
 }
 
 .school-supply-page article,
-.school-supply-page section > div.rounded-2xl {
+.school-supply-page section>div.rounded-2xl {
     box-shadow: 0 8px 24px rgb(15 51 61 / 5%);
 }
 
@@ -1190,7 +1221,7 @@ input {
     line-height: 1.5;
 }
 
-.news-admin-page > section:not(.news-admin-hero) {
+.news-admin-page>section:not(.news-admin-hero) {
     border-color: #dce7eb;
 }
 
@@ -1212,7 +1243,7 @@ input {
     color: #164e63;
 }
 
-.document-admin-page > form {
+.document-admin-page>form {
     border-color: #cde7ed;
     box-shadow: 0 10px 30px rgb(15 51 61 / 7%);
 }
@@ -1331,18 +1362,18 @@ input {
     --workspace-card-tint: #f8f6ff;
 }
 
-.teacher-workspace-page .grid > .teacher-workspace-card {
+.teacher-workspace-page .grid>.teacher-workspace-card {
     min-height: 10rem;
 }
 
-.teacher-workspace-page .teacher-workspace-card > div:first-child > div:first-child {
+.teacher-workspace-page .teacher-workspace-card>div:first-child>div:first-child {
     border: 1px solid var(--workspace-card-border);
     border-radius: 1rem;
     background: #fff;
     color: var(--workspace-card-accent);
 }
 
-.teacher-workspace-page .teacher-workspace-card > span:first-child {
+.teacher-workspace-page .teacher-workspace-card>span:first-child {
     width: 3rem;
     height: 3rem;
     border: 1px solid var(--workspace-card-border);
@@ -1381,12 +1412,12 @@ input {
     --workspace-card-tint: #f8f5ff;
 }
 
-.dos-workspace-page .grid > .dos-workspace-card {
+.dos-workspace-page .grid>.dos-workspace-card {
     min-height: 11rem;
 }
 
-.dos-workspace-page .dos-workspace-card > div:first-child > div:first-child,
-.dos-workspace-page .dos-workspace-card > span:first-child {
+.dos-workspace-page .dos-workspace-card>div:first-child>div:first-child,
+.dos-workspace-page .dos-workspace-card>span:first-child {
     width: 3rem;
     height: 3rem;
     border: 1px solid var(--workspace-card-border);
@@ -1395,11 +1426,11 @@ input {
     color: var(--workspace-card-accent);
 }
 
-.dos-workspace-page .dos-workspace-card > span:last-child > b {
+.dos-workspace-page .dos-workspace-card>span:last-child>b {
     font-size: 0.875rem;
 }
 
-.dos-workspace-page .dos-workspace-card > span:last-child > span {
+.dos-workspace-page .dos-workspace-card>span:last-child>span {
     margin-top: 0.375rem;
     color: #64748b;
     font-size: 0.75rem;
@@ -1446,18 +1477,18 @@ input {
     box-shadow: 0 14px 30px rgb(23 51 61 / 10%);
 }
 
-.teacher-dashboard-page .grid > .teacher-dashboard-card {
+.teacher-dashboard-page .grid>.teacher-dashboard-card {
     min-height: 10rem;
 }
 
-.teacher-dashboard-page article.teacher-dashboard-card > div:first-child > div:first-child {
+.teacher-dashboard-page article.teacher-dashboard-card>div:first-child>div:first-child {
     border: 1px solid var(--teacher-dashboard-border);
     border-radius: 1rem;
     background: #fff;
     color: var(--teacher-dashboard-accent);
 }
 
-.teacher-dashboard-page button.teacher-dashboard-card > span:first-child {
+.teacher-dashboard-page button.teacher-dashboard-card>span:first-child {
     width: 3rem;
     height: 3rem;
     border: 1px solid var(--teacher-dashboard-border);
@@ -1766,7 +1797,7 @@ input {
     --learning-card-tint: #f8f6ff;
 }
 
-.child-learning-report-card .grid > div {
+.child-learning-report-card .grid>div {
     border-color: var(--learning-card-border);
     border-radius: 0.75rem;
     background: #fff;
@@ -1916,7 +1947,7 @@ input {
     border-color: #dce3e8;
 }
 
-.publications-page .document-publication > div:first-child {
+.publications-page .document-publication>div:first-child {
     box-shadow: 0 4px 14px rgb(6 75 145 / 14%);
 }
 
@@ -2190,7 +2221,7 @@ input {
     outline-offset: 2px;
 }
 
-.permission-requests-panel > div:first-child h2 {
+.permission-requests-panel>div:first-child h2 {
     font-size: 1.375rem;
     line-height: 1.35;
 }
@@ -2208,18 +2239,18 @@ input {
     font-size: 0.875rem;
 }
 
-.permission-requests-table tbody td:first-child > p:first-child,
-.permission-requests-table tbody td:nth-child(2) > p:first-child {
+.permission-requests-table tbody td:first-child>p:first-child,
+.permission-requests-table tbody td:nth-child(2)>p:first-child {
     font-size: 1rem;
 }
 
-.permission-requests-table tbody td:first-child > p:not(:first-child),
-.permission-requests-table tbody td:nth-child(2) > p:not(:first-child),
-.permission-requests-table tbody td:nth-child(5) > p {
+.permission-requests-table tbody td:first-child>p:not(:first-child),
+.permission-requests-table tbody td:nth-child(2)>p:not(:first-child),
+.permission-requests-table tbody td:nth-child(5)>p {
     font-size: 0.8125rem;
 }
 
-.permission-requests-table tbody td:nth-child(5) > span {
+.permission-requests-table tbody td:nth-child(5)>span {
     font-size: 0.75rem;
 }
 
@@ -2333,6 +2364,7 @@ input {
 }
 
 @media print {
+
     .inventory-page button,
     .inventory-page input,
     .inventory-page select {
@@ -2341,9 +2373,14 @@ input {
 }
 
 @media (prefers-reduced-motion: reduce) {
+
     .inventory-page button,
     .inventory-page a,
     .inventory-page article {
         transition: none;
     }
+}
+
+.dos-class-management-register-only>.grid.gap-5 {
+    display: none;
 }

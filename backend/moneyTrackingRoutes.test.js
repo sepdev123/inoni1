@@ -72,6 +72,9 @@ test('finance summary aggregates all tracked categories and returns a school-sco
   };
   const pool = {
     query: async (sql, params = []) => {
+      if (sql.includes('FROM academic_years WHERE is_current')) {
+        return [[{ id: 2, name: '2025/2026', start_date: '2025-09-01', end_date: '2026-07-15' }]];
+      }
       if (sql.includes('SELECT student.id AS "studentId"')) {
         assert.ok(params.includes(4), 'student balance query is scoped to the school');
         const category = Object.keys(CATEGORIES).find((key) => sql.includes(`FROM ${CATEGORIES[key].invoices}`));
@@ -80,13 +83,15 @@ test('finance summary aggregates all tracked categories and returns a school-sco
           assert.match(sql, /LEFT JOIN school_fee_class_settings class_setting/);
           assert.match(sql, /class_setting\.academic_year = \?/);
           assert.match(sql, /COALESCE\(class_setting\.amount, invoice_total\.total, 0\)/);
-          assert.equal(params.length, 4);
+          assert.equal(params.length, 15);
         }
         return [balancesByCategory[category]];
       }
       const invoiceTable = Object.keys(overdueByCategory).find((table) => sql.includes(`FROM ${table}`));
       assert.ok(invoiceTable, 'overdue query uses a known invoice table');
-      assert.deepEqual(params, invoiceTable === 'invoices' ? [4, 4] : [4, 4, 4]);
+      assert.deepEqual(params, invoiceTable === 'invoices'
+        ? [4, 4, '2025-09-01', '2026-07-15', 4, '2025-09-01', '2026-07-15']
+        : [4, 4, '2025-09-01', '2026-07-15', 4, 4, '2025-09-01', '2026-07-15']);
       assert.match(sql, /overdue\.student_id AS "studentId"/);
       return [overdueByCategory[invoiceTable]];
     },
@@ -120,6 +125,7 @@ test('finance summary aggregates all tracked categories and returns a school-sco
     overdue: 20_000,
     predict: 60_000,
     credit: 50_000,
+    academicYear: '2025/2026',
     categories: [
       { category: 'school-fees', label: 'School Fees', expected: 200_000, paid: 120_000, overdue: 20_000, predict: 60_000, credit: 20_000 },
       { category: 'school-feeding', label: 'School Feeding', expected: 50_000, paid: 60_000, overdue: 0, predict: 0, credit: 10_000 },
@@ -148,6 +154,9 @@ test('parent finance summary only aggregates linked students across tracked cate
   };
   const pool = {
     query: async (sql, params = []) => {
+      if (sql.includes('FROM academic_years WHERE is_current')) {
+        return [[{ id: 2, name: '2025/2026', start_date: '2025-09-01', end_date: '2026-07-15' }]];
+      }
       if (sql.includes('FROM parent_students link')) {
         assert.deepEqual(params, [9, 4]);
         return [[{ id: 17 }]];
@@ -170,6 +179,8 @@ test('parent finance summary only aggregates linked students across tracked cate
       assert.match(sql, /student\.id = ANY\(\?::INTEGER\[\]\)/);
       assert.ok(params.some((value) => Array.isArray(value) && value.includes(17)));
       assert.ok(!params.some((value) => Array.isArray(value) && value.includes(99)));
+      assert.ok(params.includes('2025-09-01'));
+      assert.ok(params.includes('2026-07-15'));
       assert.match(sql, /overdue\.student_id AS "studentId"/);
       return [[{ studentId: 17, amount: overdueByCategory[invoiceTable] }]];
     },
@@ -210,6 +221,7 @@ test('parent finance summary only aggregates linked students across tracked cate
     overdue: 38_000,
     predict: 120_000,
     credit: 0,
+    academicYear: '2025/2026',
     categories: [
       { category: 'school-fees', label: 'School Fees', expected: 100_000, paid: 30_000, overdue: 20_000, predict: 50_000, credit: 0 },
       { category: 'school-feeding', label: 'School Feeding', expected: 50_000, paid: 10_000, overdue: 12_000, predict: 28_000, credit: 0 },
@@ -292,14 +304,14 @@ test('money tracking settings upsert returns a real column instead of assuming a
   const queries = [];
   let committed = false;
   const connection = {
-    async beginTransaction() {},
+    async beginTransaction() { },
     async query(sql, params) {
       queries.push({ sql, params });
       return [{ affectedRows: 1 }, [{ school_id: 4 }]];
     },
     async commit() { committed = true; },
     async rollback() { throw new Error('valid settings must not roll back'); },
-    release() {},
+    release() { },
   };
   const router = createMoneyTrackingRouter({
     pool: {
@@ -389,6 +401,9 @@ test('money tracking overview binds every student balance query parameter', asyn
   const balanceParameterCounts = [];
   const pool = {
     query: async (query, params = []) => {
+      if (query.includes('FROM academic_years WHERE is_current')) {
+        return [[{ id: 2, name: '2025/2026', start_date: '2025-09-01', end_date: '2026-07-15' }]];
+      }
       if (query.includes('FROM money_tracking_settings')) return [[]];
       if (query.includes('SELECT school_code AS "schoolCode"')) return [[{ schoolCode: 'TEST' }]];
       if (query.includes('SELECT student.id AS "studentId"')) {
@@ -421,7 +436,7 @@ test('money tracking overview binds every student balance query parameter', asyn
     query: { page: '1' },
   }, response);
 
-  assert.deepEqual(balanceParameterCounts, [4, 5, 5, 5, 5]);
+  assert.deepEqual(balanceParameterCounts, [15, 16, 16, 16, 16]);
   assert.equal(response.statusCode, 200);
   assert.equal(response.body.dashboard.atRiskTotal, 0);
 });

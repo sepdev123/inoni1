@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Activity, BookOpen, CalendarCheck2, CalendarDays, CheckCircle2, ClipboardCheck, FileText, MessageSquare, School, ShieldCheck, Users } from 'lucide-react';
 import ActionCard from '../components/ActionCard';
+import TeacherAcademicResultsDashboard from '../components/TeacherAcademicResultsDashboard';
 import api from '../lib/api';
 
 const emptyData = {
@@ -179,6 +180,7 @@ export default function TeacherDashboardPage({ t, onNavigate }) {
             <LiveList title="School notices" icon={MessageSquare} empty="No teacher notices yet." rows={data.notices} render={(item) => <><p className="text-sm font-semibold text-slate-700">{item.title}</p><p className="mt-1 text-xs leading-5 text-slate-500">{item.body || item.message}</p></>} />
             <LiveList title="My timetable" icon={CalendarDays} empty="No timetable entries yet." rows={data.timetable} render={(item) => <div className="flex items-start justify-between gap-3"><div><p className="text-sm font-semibold text-slate-700">{item.className}</p><p className="mt-1 text-xs text-slate-500">{item.dayOfWeek} · {item.startsAt}–{item.endsAt} · Room {item.room || '—'}</p></div><p className="text-right text-xs font-semibold text-blue-700">{item.subjectName}</p></div>} />
         </section> : <>
+            <TeacherAcademicResultsDashboard />
             <section aria-label="Teacher summary cards" className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-6">
                 {cards.map(({ title, value, icon: Icon, tone, detail }) => <article key={title} className={`rounded-2xl border p-4 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${cardTone[tone]}`}>
                     <div className="flex items-center justify-between gap-3">

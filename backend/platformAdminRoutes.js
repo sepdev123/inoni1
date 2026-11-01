@@ -1,4 +1,72 @@
 const express = require('express');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const sanitizeHtml = require('sanitize-html');
+const { normalizeSdmsConfiguration, buildSdmsClasses } = require('./sdmsStructure');
+const { createSchoolSettlementRouter } = require('./schoolSettlementRoutes');
+const {
+  BYTES_PER_GB,
+  calculateStorageCharge,
+  calculateSchoolStorage,
+  extractUploadFilename,
+  getAllSchoolUsage,
+  getSchoolFileReferences,
+  getSchoolTableMetadata,
+  inspectReferencedFiles,
+  summarizeStorage,
+} = require('./storageMonitoring');
+
+const storageCategories = new Set(['data', 'pdf', 'documents', 'images', 'video', 'other']);
+const formatNumber = (value) => Number(value || 0).toLocaleString();
+const supportHtmlOptions = {
+  allowedTags: [
+    'a', 'b', 'blockquote', 'br', 'caption', 'col', 'colgroup', 'div', 'em',
+    'font', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'i', 'img', 'li',
+    'ol', 'p', 'span', 'strong', 'sub', 'sup', 'table', 'tbody', 'td', 'tfoot',
+    'th', 'thead', 'tr', 'u', 'ul',
+  ],
+  allowedAttributes: {
+    a: ['href', 'target', 'rel', 'style'],
+    '*': ['style'],
+    col: ['span', 'width'],
+    font: ['color', 'face', 'size'],
+    img: ['src', 'alt', 'width', 'height'],
+    td: ['colspan', 'rowspan'],
+    th: ['colspan', 'rowspan'],
+  },
+  allowedSchemes: ['https', 'mailto', 'tel'],
+  allowedSchemesByTag: { img: ['https', 'data'] },
+  allowProtocolRelative: false,
+  allowedStyles: {
+    '*': {
+      'background-color': [/^#[\da-f]{3,8}$/i, /^rgb(a)?\([\d.,%\s]+\)$/i, /^transparent$/i],
+      'border': [/^[\w\s#.,()-]+$/i],
+      'border-collapse': [/^(collapse|separate)$/i],
+      'color': [/^#[\da-f]{3,8}$/i, /^rgb(a)?\([\d.,%\s]+\)$/i],
+      'font-family': [/^[\w\s,"'-]+$/i],
+      'font-size': [/^\d{1,3}(px|pt|em|rem|%)$/i],
+      'height': [/^\d{1,4}(px|%)?$/i],
+      'padding': [/^[\d.]+(px|em|rem|%)?(\s+[\d.]+(px|em|rem|%)?){0,3}$/i],
+      'text-align': [/^(left|right|center|justify)$/i],
+      'width': [/^\d{1,4}(px|%)?$/i],
+    },
+  },
+};
+
+function sanitizeSupportHtml(value) {
+  return sanitizeHtml(String(value || ''), { ...supportHtmlOptions, allowedSchemesAppliedToAttributes: ['href', 'src'] });
+}
+
+function hasSupportContent(value) {
+  const sanitized = sanitizeSupportHtml(value);
+  return /<img\b/i.test(sanitized)
+    || sanitized.replace(/<[^>]*>/g, '').replace(/&nbsp;|&#160;/g, ' ').trim().length > 0;
+}
+
+function isValidSupportHtmlSize(value) {
+  return Buffer.byteLength(String(value || ''), 'utf8') <= 900_000;
+}
 
 const editableSchoolFields = {
   schoolName: ['school_name', 180],
@@ -143,8 +211,12 @@ const financeRowsCte = `
     UNION ALL SELECT * FROM cancelled_rows
   )`;
 
-function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser) {
+function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, storagePaths = {}) {
   const router = express.Router();
+  const uploadDirectory = storagePaths.uploadDirectory || path.join(__dirname, 'uploads');
+  const quarantineDirectory = storagePaths.quarantineDirectory || path.join(__dirname, '.storage-quarantine');
+  let storageRefreshPromise = null;
+  let lastStorageRefreshAt = 0;
   router.use(requireAuth, async (req, res, next) => {
     if (req.user.role !== 'super_admin') return res.status(403).json({ error: 'Super Admin access is required.' });
     try {
@@ -156,9 +228,10 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser) {
       return res.status(503).json({ error: 'Unable to verify platform administrator access.' });
     }
   });
+  router.use('/settlements', createSchoolSettlementRouter(pool, sendNotificationToUser));
 
-  async function audit(req, action, resourceType, resourceId, schoolId, metadata = {}) {
-    await pool.query(`INSERT INTO platform_admin_audit_logs
+  async function audit(req, action, resourceType, resourceId, schoolId, metadata = {}, database = pool) {
+    await database.query(`INSERT INTO platform_admin_audit_logs
       (actor_id, actor_role, action, resource_type, resource_id, school_id, ip_address, metadata)
       VALUES (?, 'super_admin', ?, ?, ?, ?, ?, ?::jsonb)`, [
       req.user.sub, action, resourceType, resourceId == null ? null : String(resourceId),
@@ -166,6 +239,821 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser) {
       JSON.stringify(metadata),
     ]);
   }
+
+  async function getIncludedStorageCategories() {
+    const [[setting]] = await pool.query("SELECT setting_value AS value FROM platform_settings WHERE setting_key = 'storage_included_categories' LIMIT 1");
+    const configured = setting?.value;
+    const values = typeof configured === 'string' ? JSON.parse(configured) : configured;
+    return Array.isArray(values) && values.length && values.every((category) => storageCategories.has(category))
+      ? values : [...storageCategories];
+  }
+
+  async function refreshStorageSnapshots() {
+    if (storageRefreshPromise) return storageRefreshPromise;
+    if (Date.now() - lastStorageRefreshAt < 5 * 60_000) return;
+    storageRefreshPromise = (async () => {
+      const [schools, policies, includedCategories] = await Promise.all([
+        pool.query('SELECT id, school_name AS "schoolName" FROM schools'),
+        pool.query('SELECT school_id AS "schoolId", limit_bytes AS "limitBytes", price_per_gb AS "pricePerGb", included_categories AS "includedCategories", is_active AS "isActive" FROM school_storage_policies'),
+        getIncludedStorageCategories(),
+      ]);
+      const tableNames = await getSchoolTableMetadata(pool);
+      const measured = await getAllSchoolUsage(pool, tableNames);
+      const policyBySchool = new Map(policies[0].map((item) => [Number(item.schoolId), item]));
+      const currentMonth = new Date();
+      currentMonth.setUTCDate(1);
+      const billingPeriod = currentMonth.toISOString().slice(0, 10);
+      for (const school of schools[0]) {
+        const schoolId = Number(school.id);
+        const database = measured.usageBySchool.get(schoolId) || { bytes: 0, rows: 0 };
+        const filenames = [...(measured.filesBySchool.get(schoolId) || [])];
+        const files = await inspectReferencedFiles(filenames, uploadDirectory);
+        const policy = policyBySchool.get(schoolId);
+        const summary = summarizeStorage({ database, files, includedCategories });
+        await pool.query(`INSERT INTO school_storage_snapshots
+          (school_id, snapshot_date, used_bytes, breakdown, file_count)
+          VALUES (?, CURRENT_DATE, ?, ?::jsonb, ?)
+          ON CONFLICT (school_id, snapshot_date) DO UPDATE SET used_bytes = EXCLUDED.used_bytes,
+            breakdown = EXCLUDED.breakdown, file_count = EXCLUDED.file_count, created_at = CURRENT_TIMESTAMP`,
+        [schoolId, summary.usedBytes, JSON.stringify(summary.breakdown), summary.fileCount]);
+        if (!policy?.isActive) continue;
+
+        const limitBytes = Number(policy.limitBytes);
+        const pricePerGb = Number(policy.pricePerGb);
+        const { overageGb, amountDue } = calculateStorageCharge(summary.usedBytes, limitBytes, pricePerGb);
+        await pool.query(`INSERT INTO school_storage_invoices
+          (school_id, billing_period, included_limit_bytes, peak_used_bytes, overage_gb, price_per_gb, amount_due)
+          VALUES (?, ?::DATE, ?, ?, ?, ?, ?)
+          ON CONFLICT (school_id, billing_period) DO UPDATE SET
+            included_limit_bytes = EXCLUDED.included_limit_bytes,
+            peak_used_bytes = GREATEST(school_storage_invoices.peak_used_bytes, EXCLUDED.peak_used_bytes),
+            overage_gb = GREATEST(school_storage_invoices.overage_gb, EXCLUDED.overage_gb),
+            price_per_gb = EXCLUDED.price_per_gb,
+            amount_due = GREATEST(school_storage_invoices.amount_due, EXCLUDED.amount_due),
+            payment_status = CASE
+              WHEN school_storage_invoices.amount_paid >= GREATEST(school_storage_invoices.amount_due, EXCLUDED.amount_due) THEN 'paid'
+              WHEN school_storage_invoices.amount_paid > 0 THEN 'partial'
+              ELSE 'unpaid' END,
+            updated_at = CURRENT_TIMESTAMP`,
+        [schoolId, billingPeriod, limitBytes, summary.usedBytes, overageGb, pricePerGb, amountDue]);
+
+        if (summary.usedBytes >= limitBytes * 0.8) {
+          const alertType = summary.usedBytes > limitBytes ? 'over_limit' : 'threshold_80';
+          const [, inserted] = await pool.query(`INSERT INTO school_storage_alerts
+            (school_id, alert_type, alert_month, used_bytes, limit_bytes)
+            VALUES (?, ?, ?::DATE, ?, ?) ON CONFLICT (school_id, alert_type, alert_month) DO NOTHING
+            RETURNING id`, [schoolId, alertType, billingPeriod, summary.usedBytes, limitBytes]);
+          if (inserted.length) {
+            const percent = Math.round(summary.usedBytes * 100 / limitBytes);
+            const message = alertType === 'over_limit'
+              ? `Your school is using ${percent}% of its storage limit. Additional storage is estimated at ${formatNumber(overageGb)} GB × ${formatNumber(pricePerGb)} RWF per GB.`
+              : `Your school has used ${percent}% of its storage limit. Please review storage or contact the platform administrator.`;
+            const title = alertType === 'over_limit' ? 'School storage limit exceeded' : 'School storage is at least 80%';
+            await pool.query(`INSERT INTO notifications (recipient_id, school_id, channel, source, title, message, sent_at)
+              SELECT id, school_id, 'in_app', 'platform', ?, ?, NOW()
+              FROM users WHERE school_id = ? AND role IN ('school_admin', 'school_director') AND is_active = TRUE`,
+            [title, message, schoolId]);
+            const [recipients] = await pool.query(`SELECT id, full_name AS "fullName", email, phone
+              FROM users WHERE school_id = ? AND role IN ('school_admin', 'school_director') AND is_active = TRUE`, [schoolId]);
+            if (typeof sendNotificationToUser === 'function') await Promise.allSettled(recipients.map((recipient) => sendNotificationToUser({
+              recipientId: recipient.id, user: recipient, title, message, context: 'FKAMS storage alert',
+            })));
+          }
+        }
+      }
+      lastStorageRefreshAt = Date.now();
+    })();
+    try {
+      await storageRefreshPromise;
+    } finally {
+      storageRefreshPromise = null;
+    }
+  }
+
+  router.refreshStorageSnapshots = refreshStorageSnapshots;
+
+  router.get('/storage/overview', async (_req, res) => {
+          try {
+            await refreshStorageSnapshots();
+            const [summary, alerts, policies, analytics] = await Promise.all([
+              pool.query(`SELECT COUNT(*) FILTER (WHERE policy.school_id IS NOT NULL
+                    AND policy.is_active = TRUE AND snapshot.used_bytes < policy.limit_bytes) AS "belowLimit",
+                  COUNT(*) FILTER (WHERE policy.school_id IS NOT NULL
+                    AND policy.is_active = TRUE AND snapshot.used_bytes > policy.limit_bytes) AS "aboveLimit",
+                  COUNT(DISTINCT policy.school_id) AS "configuredLimits",
+                  COUNT(*) FILTER (WHERE policy.is_active = TRUE
+                    AND snapshot.used_bytes >= policy.limit_bytes * 0.8) AS "nearLimit",
+                  COUNT(DISTINCT school.id) AS "totalSchools",
+                  COALESCE(SUM(snapshot.used_bytes), 0)::BIGINT AS "totalUsedBytes"
+                FROM schools school
+                LEFT JOIN school_storage_policies policy ON policy.school_id = school.id
+                LEFT JOIN school_storage_snapshots snapshot ON snapshot.school_id = school.id
+                  AND snapshot.snapshot_date = CURRENT_DATE
+                `),
+              pool.query(`SELECT alert.id, alert.alert_type AS "alertType", alert.used_bytes AS "usedBytes",
+                  alert.limit_bytes AS "limitBytes", alert.created_at AS "createdAt",
+                  school.id AS "schoolId", school.school_name AS "schoolName"
+                FROM school_storage_alerts alert JOIN schools school ON school.id = alert.school_id
+                ORDER BY alert.created_at DESC LIMIT 20`),
+              pool.query(`SELECT school.id AS "schoolId", school.school_name AS "schoolName",
+                  policy.limit_bytes AS "limitBytes", policy.price_per_gb AS "pricePerGb",
+                  policy.is_active AS "isActive"
+                FROM school_storage_policies policy JOIN schools school ON school.id = policy.school_id
+                ORDER BY school.school_name`),
+              Promise.all([
+                ['daily', "CURRENT_DATE"],
+                ['weekly', "CURRENT_DATE - INTERVAL '6 days'"],
+                ['monthly', "CURRENT_DATE - INTERVAL '29 days'"],
+                ['yearly', "CURRENT_DATE - INTERVAL '364 days'"],
+              ].map(async ([period, startDate]) => {
+                const [rows] = await pool.query(`SELECT school.id AS "schoolId",
+                    school.school_name AS "schoolName", MAX(snapshot.used_bytes)::BIGINT AS "usedBytes",
+                    policy.limit_bytes AS "limitBytes", policy.is_active AS "isActive",
+                    MAX(snapshot.snapshot_date) AS "measuredAt"
+                  FROM school_storage_snapshots snapshot
+                  JOIN schools school ON school.id = snapshot.school_id
+                  LEFT JOIN school_storage_policies policy ON policy.school_id = school.id
+                  WHERE snapshot.snapshot_date >= ${startDate}
+                  GROUP BY school.id, school.school_name, policy.limit_bytes, policy.is_active
+                  ORDER BY "usedBytes" DESC LIMIT 10`);
+                return [period, rows];
+              })),
+            ]);
+            return res.json({
+              summary: summary[0][0],
+              alerts: alerts[0],
+              policies: policies[0],
+              analytics: Object.fromEntries(analytics),
+              includedCategories: await getIncludedStorageCategories(),
+            });
+          } catch (error) {
+            console.error('GET /api/platform-admin/storage/overview failed:', error);
+            return res.status(503).json({ error: 'Unable to load storage monitoring data.' });
+          }
+        });
+
+        router.get('/storage/included-categories', async (_req, res) => {
+          try {
+            return res.json({ categories: await getIncludedStorageCategories() });
+          } catch (error) {
+            console.error('GET /api/platform-admin/storage/included-categories failed:', error);
+            return res.status(503).json({ error: 'Unable to load storage inclusion settings.' });
+          }
+        });
+
+        router.put('/storage/included-categories', async (req, res) => {
+          const categories = req.body?.categories;
+          if (!Array.isArray(categories) || !categories.length
+            || categories.some((category) => !storageCategories.has(category))
+            || new Set(categories).size !== categories.length) {
+            return res.status(400).json({ error: 'Select at least one supported storage information category.' });
+          }
+          try {
+            await pool.query(`INSERT INTO platform_settings (setting_key, setting_value, updated_by, updated_at)
+              VALUES ('storage_included_categories', ?::jsonb, ?, CURRENT_TIMESTAMP)
+              ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value,
+                updated_by = EXCLUDED.updated_by, updated_at = CURRENT_TIMESTAMP`,
+            [JSON.stringify(categories), req.user.sub]);
+            await pool.query('UPDATE school_storage_policies SET included_categories = ?::jsonb, updated_at = CURRENT_TIMESTAMP', [JSON.stringify(categories)]);
+            await audit(req, 'storage_included_categories_updated', 'platform_settings', 'storage_included_categories', null, { categories });
+            lastStorageRefreshAt = 0;
+            await refreshStorageSnapshots();
+            return res.json({ message: 'Storage information inclusion settings saved.', categories });
+          } catch (error) {
+            console.error('PUT /api/platform-admin/storage/included-categories failed:', error);
+            return res.status(503).json({ error: 'Unable to save storage inclusion settings.' });
+          }
+        });
+
+        router.get('/storage/support', async (_req, res) => {
+          try {
+            const [items] = await pool.query(`SELECT id, title, video_url AS "videoUrl",
+                support_phone AS "supportPhone", resource_type AS "resourceType",
+                content_html AS "contentHtml", is_published AS "isPublished",
+                created_at AS "createdAt"
+              FROM school_storage_support ORDER BY created_at DESC`);
+            return res.json({ support: items });
+          } catch (error) {
+            console.error('GET /api/platform-admin/storage/support failed:', error);
+            return res.status(503).json({ error: 'Unable to load storage support resources.' });
+          }
+        });
+
+        router.post('/storage/support', async (req, res) => {
+          const title = String(req.body?.title || '').trim();
+          const videoUrl = String(req.body?.videoUrl || '').trim();
+          const supportPhone = String(req.body?.supportPhone || '').trim();
+          const resourceType = req.body?.resourceType === 'article' ? 'article' : 'video';
+          const contentHtml = resourceType === 'article' ? sanitizeSupportHtml(req.body?.contentHtml) : '';
+          const isPublished = req.body?.isPublished !== false;
+          if (!title || title.length > 180
+            || (resourceType === 'video' && !/^https:\/\/\S{1,990}$/i.test(videoUrl))
+            || (resourceType === 'article' && (!hasSupportContent(contentHtml) || !isValidSupportHtmlSize(contentHtml)))
+            || supportPhone.length > 30 || !/^[+0-9 ()-]*$/.test(supportPhone)) {
+            return res.status(400).json({ error: 'Enter a title and valid support content, and use a secure HTTPS video URL and valid support phone number.' });
+          }
+          try {
+            const [, insertedRows] = await pool.query(`INSERT INTO school_storage_support
+              (title, video_url, support_phone, resource_type, content_html, is_published, created_by, updated_by)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+              RETURNING id, title, video_url AS "videoUrl", support_phone AS "supportPhone",
+                resource_type AS "resourceType", content_html AS "contentHtml",
+                is_published AS "isPublished", created_at AS "createdAt"`,
+            [title, resourceType === 'video' ? videoUrl : null, supportPhone, resourceType, contentHtml, isPublished, req.user.sub, req.user.sub]);
+            const [item] = insertedRows;
+            if (!item) throw new Error('Storage support insert returned no row.');
+            await audit(req, 'storage_support_created', 'school_storage_support', item.id, null, { title, resourceType, isPublished });
+            return res.status(201).json({ message: 'Storage support resource added.', support: item });
+          } catch (error) {
+            console.error('POST /api/platform-admin/storage/support failed:', error);
+            return res.status(503).json({ error: 'Unable to save the storage support resource.' });
+          }
+        });
+
+        router.put('/storage/support/:id', async (req, res) => {
+          const id = Number(req.params.id);
+          const title = String(req.body?.title || '').trim();
+          const resourceType = req.body?.resourceType === 'article' ? 'article' : 'video';
+          const videoUrl = String(req.body?.videoUrl || '').trim();
+          const supportPhone = String(req.body?.supportPhone || '').trim();
+          const contentHtml = resourceType === 'article' ? sanitizeSupportHtml(req.body?.contentHtml) : '';
+          if (!Number.isSafeInteger(id) || id < 1 || !title || title.length > 180
+            || (resourceType === 'video' && !/^https:\/\/\S{1,990}$/i.test(videoUrl))
+            || (resourceType === 'article' && (!hasSupportContent(contentHtml) || !isValidSupportHtmlSize(contentHtml)))
+            || supportPhone.length > 30 || !/^[+0-9 ()-]*$/.test(supportPhone)) {
+            return res.status(400).json({ error: 'Enter a title and valid support content, and use a secure HTTPS video URL and valid support phone number.' });
+          }
+          try {
+            const [, rows] = await pool.query(`UPDATE school_storage_support
+              SET title = ?, video_url = ?, support_phone = ?, resource_type = ?, content_html = ?,
+                updated_by = ?, updated_at = CURRENT_TIMESTAMP
+              WHERE id = ?
+              RETURNING id, title, video_url AS "videoUrl", support_phone AS "supportPhone",
+                resource_type AS "resourceType", content_html AS "contentHtml",
+                is_published AS "isPublished", created_at AS "createdAt"`,
+            [title, resourceType === 'video' ? videoUrl : null, supportPhone, resourceType, contentHtml, req.user.sub, id]);
+            if (!rows.length) return res.status(404).json({ error: 'Storage support resource not found.' });
+            await audit(req, 'storage_support_updated', 'school_storage_support', id, null, { title, resourceType });
+            return res.json({ message: 'Storage support resource updated.', support: rows[0] });
+          } catch (error) {
+            console.error(`PUT /api/platform-admin/storage/support/${id} failed:`, error);
+            return res.status(503).json({ error: 'Unable to update the storage support resource.' });
+          }
+        });
+
+        router.patch('/storage/support/:id', async (req, res) => {
+          const id = Number(req.params.id);
+          const isPublished = req.body?.isPublished;
+          if (!Number.isSafeInteger(id) || id < 1 || typeof isPublished !== 'boolean') {
+            return res.status(400).json({ error: 'Choose a valid support item and published status.' });
+          }
+          try {
+            const [, rows] = await pool.query(`UPDATE school_storage_support
+              SET is_published = ?, updated_by = ?, updated_at = CURRENT_TIMESTAMP
+              WHERE id = ? RETURNING id, title, is_published AS "isPublished"`,
+            [isPublished, req.user.sub, id]);
+            if (!rows.length) return res.status(404).json({ error: 'Storage support resource not found.' });
+            await audit(req, 'storage_support_visibility_updated', 'school_storage_support', id, null, { isPublished });
+            return res.json({ message: 'Storage support visibility updated.', support: rows[0] });
+          } catch (error) {
+            console.error(`PATCH /api/platform-admin/storage/support/${id} failed:`, error);
+            return res.status(503).json({ error: 'Unable to update storage support visibility.' });
+          }
+        });
+
+        router.delete('/storage/support/:id', async (req, res) => {
+          const id = Number(req.params.id);
+          if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'A valid support resource is required.' });
+          try {
+            const [, rows] = await pool.query(`DELETE FROM school_storage_support
+              WHERE id = ? RETURNING id, title`, [id]);
+            if (!rows.length) return res.status(404).json({ error: 'Storage support resource not found.' });
+            await audit(req, 'storage_support_deleted', 'school_storage_support', id, null, { title: rows[0].title });
+            return res.json({ message: 'Storage support resource deleted.' });
+          } catch (error) {
+            console.error(`DELETE /api/platform-admin/storage/support/${id} failed:`, error);
+            return res.status(503).json({ error: 'Unable to delete the storage support resource.' });
+          }
+        });
+
+        router.get('/storage/support-requests', async (_req, res) => {
+          try {
+            const [requests] = await pool.query(`SELECT request.id, request.school_id AS "schoolId",
+                school.school_name AS "schoolName", request.user_id AS "userId",
+                requester.full_name AS "requesterName", requester.email AS "requesterEmail",
+                request.subject, request.message, request.status,
+                request.admin_reply AS "adminReply", request.created_at AS "createdAt",
+                request.updated_at AS "updatedAt", request.replied_at AS "repliedAt"
+              FROM school_storage_support_requests request
+              JOIN schools school ON school.id = request.school_id
+              JOIN users requester ON requester.id = request.user_id
+              ORDER BY CASE request.status WHEN 'open' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END,
+                request.created_at DESC LIMIT 200`);
+            return res.json({ requests });
+          } catch (error) {
+            console.error('GET /api/platform-admin/storage/support-requests failed:', error);
+            return res.status(503).json({ error: 'Unable to load storage support requests.' });
+          }
+        });
+
+        router.patch('/storage/support-requests/:id', async (req, res) => {
+          const id = Number(req.params.id);
+          const status = String(req.body?.status || '').trim();
+          const adminReply = String(req.body?.adminReply || '').trim();
+          if (!Number.isSafeInteger(id) || id < 1
+            || !['open', 'in_progress', 'answered', 'closed'].includes(status)
+            || adminReply.length > 10_000
+            || (status === 'answered' && !adminReply)) {
+            return res.status(400).json({ error: 'Choose a valid request status and provide a reply before marking the request answered.' });
+          }
+          try {
+            const [, rows] = await pool.query(`UPDATE school_storage_support_requests
+              SET status = ?, admin_reply = CASE WHEN ? <> '' THEN ? ELSE admin_reply END,
+                replied_by = CASE WHEN ? <> '' THEN ? ELSE replied_by END,
+                replied_at = CASE WHEN ? <> '' THEN CURRENT_TIMESTAMP ELSE replied_at END,
+                updated_at = CURRENT_TIMESTAMP
+              WHERE id = ?
+              RETURNING id, status, admin_reply AS "adminReply",
+                school_id AS "schoolId", updated_at AS "updatedAt", replied_at AS "repliedAt"`,
+            [status, adminReply, adminReply, adminReply, req.user.sub, adminReply, id]);
+            if (!rows.length) return res.status(404).json({ error: 'Storage support request not found.' });
+            await audit(req, 'storage_support_request_replied', 'school_storage_support_request', id, rows[0].schoolId, { status });
+            return res.json({ message: 'Storage support request updated.', request: rows[0] });
+          } catch (error) {
+            console.error(`PATCH /api/platform-admin/storage/support-requests/${id} failed:`, error);
+            return res.status(503).json({ error: 'Unable to update the storage support request.' });
+          }
+        });
+
+        router.get('/storage/schools', async (req, res) => {
+          const { page, pageSize, offset } = pagination(req);
+          const search = String(req.query.search || '').trim().slice(0, 120);
+          const values = [];
+          let where = 'WHERE TRUE';
+          if (search) {
+            where += ' AND (school.school_name ILIKE ? OR school.school_code ILIKE ? OR school.email ILIKE ?)';
+            values.push(...Array(3).fill(`%${search}%`));
+          }
+          try {
+            const [schools, count] = await Promise.all([
+              pool.query(`SELECT school.id AS "schoolId", school.school_name AS "schoolName",
+                  school.school_code AS "schoolCode", school.email, school.district,
+                  policy.limit_bytes AS "limitBytes", policy.price_per_gb AS "pricePerGb",
+                  policy.is_active AS "isActive",
+                  policy.included_categories AS "includedCategories",
+                  snapshot.used_bytes AS "usedBytes", snapshot.snapshot_date AS "measuredAt",
+                  snapshot.breakdown, snapshot.file_count AS "fileCount"
+                FROM schools school
+                LEFT JOIN school_storage_policies policy ON policy.school_id = school.id
+                LEFT JOIN school_storage_snapshots snapshot ON snapshot.school_id = school.id
+                  AND snapshot.snapshot_date = CURRENT_DATE
+                ${where} ORDER BY school.school_name LIMIT ? OFFSET ?`,
+              [...values, pageSize, offset]),
+              pool.query(`SELECT COUNT(*) AS total FROM schools school ${where}`, values),
+            ]);
+            return res.json({ schools: schools[0], total: Number(count[0][0].total), page, pageSize });
+          } catch (error) {
+            console.error('GET /api/platform-admin/storage/schools failed:', error);
+            return res.status(503).json({ error: 'Unable to load school storage usage.' });
+          }
+        });
+
+        router.get('/storage/schools/:id', async (req, res) => {
+          const schoolId = Number(req.params.id);
+          if (!Number.isSafeInteger(schoolId) || schoolId < 1) return res.status(400).json({ error: 'A valid school id is required.' });
+          try {
+            await refreshStorageSnapshots();
+            const [[school]] = await pool.query(`SELECT school.id AS "schoolId",
+                school.school_name AS "schoolName", school.school_code AS "schoolCode",
+                policy.limit_bytes AS "limitBytes", policy.price_per_gb AS "pricePerGb",
+                policy.is_active AS "isActive",
+                policy.included_categories AS "includedCategories",
+                snapshot.used_bytes AS "usedBytes", snapshot.breakdown,
+                snapshot.file_count AS "fileCount", snapshot.snapshot_date AS "measuredAt"
+              FROM schools school
+              LEFT JOIN school_storage_policies policy ON policy.school_id = school.id
+              LEFT JOIN school_storage_snapshots snapshot ON snapshot.school_id = school.id
+                AND snapshot.snapshot_date = CURRENT_DATE
+              WHERE school.id = ?`, [schoolId]);
+            if (!school) return res.status(404).json({ error: 'School not found.' });
+            const [history, invoices] = await Promise.all([
+              pool.query(`SELECT snapshot_date AS date, used_bytes AS "usedBytes", breakdown, file_count AS "fileCount"
+                FROM school_storage_snapshots WHERE school_id = ?
+                ORDER BY snapshot_date DESC LIMIT 400`, [schoolId]),
+              pool.query(`SELECT id, billing_period AS "billingPeriod", included_limit_bytes AS "limitBytes",
+                  peak_used_bytes AS "peakUsedBytes", overage_gb AS "overageGb",
+                  price_per_gb AS "pricePerGb", amount_due AS "amountDue", amount_paid AS "amountPaid",
+                  payment_status AS "paymentStatus", payment_reference AS "paymentReference", paid_at AS "paidAt"
+                FROM school_storage_invoices WHERE school_id = ?
+                ORDER BY billing_period DESC LIMIT 24`, [schoolId]),
+            ]);
+            return res.json({ school, history: history[0], invoices: invoices[0] });
+          } catch (error) {
+            console.error(`GET /api/platform-admin/storage/schools/${schoolId} failed:`, error);
+            return res.status(503).json({ error: 'Unable to load this school storage profile.' });
+          }
+        });
+
+        router.get('/storage/schools/:id/optimization', async (req, res) => {
+          const schoolId = Number(req.params.id);
+          if (!Number.isSafeInteger(schoolId) || schoolId < 1) return res.status(400).json({ error: 'A valid school id is required.' });
+          try {
+            const [[policy]] = await pool.query('SELECT included_categories AS "includedCategories" FROM school_storage_policies WHERE school_id = ?', [schoolId]);
+            const categories = Array.isArray(policy?.includedCategories) ? policy.includedCategories : [...storageCategories];
+            const [storage, tables] = await Promise.all([
+              calculateSchoolStorage(pool, schoolId, uploadDirectory, categories, true),
+              getSchoolTableMetadata(pool),
+            ]);
+            const [allSchoolUsage, quarantinedFiles] = await Promise.all([
+              getAllSchoolUsage(pool, tables),
+              pool.query(`SELECT id, original_filename AS "originalFilename", file_size AS "fileSize",
+                  file_category AS category, quarantined_at AS "quarantinedAt"
+                FROM school_storage_quarantine WHERE school_id = ? AND restored_at IS NULL
+                ORDER BY quarantined_at DESC`, [schoolId]),
+            ]);
+            const sharedFiles = new Set();
+            for (const [otherSchoolId, filenames] of allSchoolUsage.filesBySchool) {
+              if (otherSchoolId === schoolId) continue;
+              for (const filename of filenames) sharedFiles.add(filename);
+            }
+            const canQuarantine = (file) => !sharedFiles.has(file.filename);
+            return res.json({
+              optimization: {
+                ...storage.optimization,
+                largestFiles: storage.optimization.largestFiles.map((file) => ({
+                  ...file, canQuarantine: canQuarantine(file),
+                })),
+                duplicateFiles: storage.optimization.duplicateFiles.map((file) => ({
+                  ...file, canQuarantine: file.isRedundantDuplicate && canQuarantine(file),
+                })),
+              },
+              quarantinedFiles: quarantinedFiles[0],
+              breakdown: storage.breakdown,
+            });
+          } catch (error) {
+            console.error(`GET /api/platform-admin/storage/schools/${schoolId}/optimization failed:`, error);
+            return res.status(503).json({ error: 'Unable to analyze storage optimization for this school.' });
+          }
+        });
+
+        router.post('/storage/schools/:id/optimization/quarantine', async (req, res) => {
+          const schoolId = Number(req.params.id);
+          const filename = extractUploadFilename(`/uploads/${String(req.body?.filename || '')}`);
+          const kind = String(req.body?.kind || '');
+          if (!Number.isSafeInteger(schoolId) || schoolId < 1 || !filename
+            || !['large', 'duplicate'].includes(kind)) {
+            return res.status(400).json({ error: 'Choose a valid school and eligible optimization file.' });
+          }
+
+          let connection;
+          let sourcePath;
+          let destinationPath;
+          let moved = false;
+          try {
+            const [[policy]] = await pool.query('SELECT included_categories AS "includedCategories" FROM school_storage_policies WHERE school_id = ?', [schoolId]);
+            const categories = Array.isArray(policy?.includedCategories) ? policy.includedCategories : [...storageCategories];
+            const tables = await getSchoolTableMetadata(pool);
+            const schoolReferences = await getSchoolFileReferences(pool, schoolId, tables);
+            if (!schoolReferences.includes(filename)) {
+              return res.status(404).json({ error: 'This file is no longer referenced by the selected school.' });
+            }
+            const allSchoolUsage = await getAllSchoolUsage(pool, tables);
+            const shared = [...allSchoolUsage.filesBySchool.entries()]
+              .some(([otherSchoolId, filenames]) => otherSchoolId !== schoolId && filenames.has(filename));
+            if (shared) {
+              return res.status(409).json({ error: 'This file is referenced by another school and cannot be moved to quarantine.' });
+            }
+            const storage = await calculateSchoolStorage(pool, schoolId, uploadDirectory, categories, true);
+            const isEligible = kind === 'large'
+              ? storage.optimization.largestFiles.some((file) => file.filename === filename)
+              : storage.optimization.duplicateFiles.some((file) => file.filename === filename && file.isRedundantDuplicate);
+            if (!isEligible) {
+              return res.status(409).json({ error: 'Refresh Storage Optimization and select a currently eligible file.' });
+            }
+            const [file] = await inspectReferencedFiles([filename], uploadDirectory, true);
+            if (!file) return res.status(404).json({ error: 'The referenced upload file was not found on the server.' });
+            sourcePath = path.resolve(uploadDirectory, filename);
+            if (path.dirname(sourcePath) !== path.resolve(uploadDirectory)) {
+              return res.status(400).json({ error: 'The selected upload path is invalid.' });
+            }
+            const fileStat = await fs.promises.lstat(sourcePath);
+            if (!fileStat.isFile() || fileStat.isSymbolicLink()) {
+              return res.status(409).json({ error: 'Only regular upload files can be moved to quarantine.' });
+            }
+
+            await fs.promises.mkdir(quarantineDirectory, { recursive: true });
+            const quarantineFilename = `${crypto.randomUUID()}${path.extname(filename)}`;
+            destinationPath = path.resolve(quarantineDirectory, quarantineFilename);
+            if (path.dirname(destinationPath) !== path.resolve(quarantineDirectory)) {
+              return res.status(400).json({ error: 'The quarantine destination is invalid.' });
+            }
+
+            connection = await pool.getConnection();
+            await connection.beginTransaction();
+            const [record] = await connection.query(`INSERT INTO school_storage_quarantine
+              (school_id, original_filename, quarantine_filename, file_size, file_category, sha256, quarantined_by)
+              VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`, [
+              schoolId, filename, quarantineFilename, file.bytes, file.category, file.hash, req.user.sub,
+            ]);
+            await fs.promises.rename(sourcePath, destinationPath);
+            moved = true;
+            await audit(req, 'storage_file_quarantined', 'school_storage_file', record.insertId, schoolId, {
+              filename, bytes: file.bytes, category: file.category, kind,
+            }, connection);
+            await connection.commit();
+            lastStorageRefreshAt = 0;
+            return res.status(201).json({ message: 'File moved to quarantine. School database records were preserved.' });
+          } catch (error) {
+            if (connection) {
+              try { await connection.rollback(); } catch (rollbackError) {
+                console.error('Unable to roll back storage file quarantine:', rollbackError);
+              }
+            }
+            if (moved && sourcePath && destinationPath) {
+              try { await fs.promises.rename(destinationPath, sourcePath); } catch (restoreError) {
+                console.error('Unable to restore the upload after failed quarantine:', restoreError);
+              }
+            }
+            if (error.code === '23505') {
+              return res.status(409).json({ error: 'This file has already been moved to quarantine.' });
+            }
+            console.error(`POST /api/platform-admin/storage/schools/${schoolId}/optimization/quarantine failed:`, error);
+            return res.status(503).json({ error: 'Unable to move this file to quarantine.' });
+          } finally {
+            connection?.release();
+          }
+        });
+
+        router.post('/storage/schools/:id/optimization/quarantine/:recordId/restore', async (req, res) => {
+          const schoolId = Number(req.params.id);
+          const recordId = Number(req.params.recordId);
+          if (!Number.isSafeInteger(schoolId) || schoolId < 1 || !Number.isSafeInteger(recordId) || recordId < 1) {
+            return res.status(400).json({ error: 'Choose a valid school and quarantined file.' });
+          }
+          let connection;
+          let restoredPath;
+          let quarantinedPath;
+          let copied = false;
+          let sourceRemoved = false;
+          try {
+            connection = await pool.getConnection();
+            await connection.beginTransaction();
+            const [[record]] = await connection.query(`SELECT id, original_filename AS "originalFilename",
+                quarantine_filename AS "quarantineFilename", file_size AS "fileSize", file_category AS category,
+                sha256 FROM school_storage_quarantine
+              WHERE id = ? AND school_id = ? AND restored_at IS NULL FOR UPDATE`, [recordId, schoolId]);
+            if (!record) {
+              await connection.rollback();
+              return res.status(404).json({ error: 'Quarantined file not found.' });
+            }
+            const safeOriginal = extractUploadFilename(`/uploads/${record.originalFilename}`);
+            const safeQuarantined = path.basename(record.quarantineFilename);
+            if (safeOriginal !== record.originalFilename || safeQuarantined !== record.quarantineFilename) {
+              await connection.rollback();
+              return res.status(409).json({ error: 'The stored file path is invalid; contact platform support.' });
+            }
+            quarantinedPath = path.resolve(quarantineDirectory, safeQuarantined);
+            restoredPath = path.resolve(uploadDirectory, safeOriginal);
+            if (path.dirname(quarantinedPath) !== path.resolve(quarantineDirectory)
+              || path.dirname(restoredPath) !== path.resolve(uploadDirectory)) {
+              await connection.rollback();
+              return res.status(409).json({ error: 'The stored file path is invalid; contact platform support.' });
+            }
+            const [file] = await inspectReferencedFiles([safeQuarantined], quarantineDirectory, true);
+            if (!file || file.hash !== record.sha256 || file.bytes !== Number(record.fileSize)) {
+              await connection.rollback();
+              return res.status(409).json({ error: 'The quarantined file is missing or has changed; it cannot be restored safely.' });
+            }
+            try {
+              await fs.promises.copyFile(quarantinedPath, restoredPath, fs.constants.COPYFILE_EXCL);
+              copied = true;
+            } catch (error) {
+              if (error.code === 'EEXIST') {
+                await connection.rollback();
+                return res.status(409).json({ error: 'A file with the original name already exists. Rename or move it before restoring this file.' });
+              }
+              throw error;
+            }
+            await fs.promises.unlink(quarantinedPath);
+            sourceRemoved = true;
+            await connection.query(`UPDATE school_storage_quarantine SET restored_at = CURRENT_TIMESTAMP
+              WHERE id = ? AND school_id = ?`, [recordId, schoolId]);
+            await audit(req, 'storage_file_restored', 'school_storage_file', recordId, schoolId, {
+              filename: safeOriginal,
+            }, connection);
+            await connection.commit();
+            lastStorageRefreshAt = 0;
+            return res.json({ message: 'File restored. School database records remain unchanged.' });
+          } catch (error) {
+            if (connection) {
+              try { await connection.rollback(); } catch (rollbackError) {
+                console.error('Unable to roll back storage file restore:', rollbackError);
+              }
+            }
+            if (copied && restoredPath) {
+              try {
+                if (sourceRemoved && quarantinedPath) await fs.promises.rename(restoredPath, quarantinedPath);
+                else await fs.promises.unlink(restoredPath);
+              } catch (restoreError) {
+                console.error('Unable to restore the quarantined file after failed database update:', restoreError);
+              }
+            }
+            console.error(`POST /api/platform-admin/storage/schools/${schoolId}/optimization/quarantine/${recordId}/restore failed:`, error);
+            return res.status(503).json({ error: 'Unable to restore this quarantined file.' });
+          } finally {
+            connection?.release();
+          }
+        });
+
+        router.get('/storage/schools/:id/history', async (req, res) => {
+          const schoolId = Number(req.params.id);
+          if (!Number.isSafeInteger(schoolId) || schoolId < 1) return res.status(400).json({ error: 'A valid school id is required.' });
+          const period = String(req.query.period || 'daily');
+          const periods = {
+            daily: { interval: "INTERVAL '30 days'", trunc: 'day' },
+            weekly: { interval: "INTERVAL '12 weeks'", trunc: 'week' },
+            monthly: { interval: "INTERVAL '12 months'", trunc: 'month' },
+            yearly: { interval: "INTERVAL '5 years'", trunc: 'year' },
+          };
+          if (!periods[period]) return res.status(400).json({ error: 'Choose daily, weekly, monthly or yearly storage history.' });
+          try {
+            const selected = periods[period];
+            const [rows] = await pool.query(`SELECT date_trunc('${selected.trunc}', snapshot_date)::DATE AS date,
+                MAX(used_bytes)::BIGINT AS "usedBytes"
+              FROM school_storage_snapshots WHERE school_id = ?
+                AND snapshot_date >= CURRENT_DATE - ${selected.interval}
+              GROUP BY date ORDER BY date`, [schoolId]);
+            return res.json({ period, history: rows });
+          } catch (error) {
+            console.error(`GET /api/platform-admin/storage/schools/${schoolId}/history failed:`, error);
+            return res.status(503).json({ error: 'Unable to load storage history.' });
+          }
+        });
+
+        router.get('/storage/income', async (req, res) => {
+          const period = String(req.query.period || 'monthly');
+          const periods = {
+            daily: "CURRENT_DATE - INTERVAL '30 days'",
+            weekly: "CURRENT_DATE - INTERVAL '12 weeks'",
+            monthly: "CURRENT_DATE - INTERVAL '12 months'",
+            yearly: "CURRENT_DATE - INTERVAL '5 years'",
+          };
+          if (!periods[period]) return res.status(400).json({ error: 'Choose daily, weekly, monthly or yearly income history.' });
+          try {
+            const [received, due, schools] = await Promise.all([
+              pool.query(`SELECT date_trunc('${period === 'daily' ? 'day' : period === 'weekly' ? 'week' : period === 'monthly' ? 'month' : 'year'}', paid_at)::DATE AS date,
+                  COALESCE(SUM(amount), 0) AS amount
+                FROM school_storage_payments WHERE paid_at >= ${periods[period]}
+                GROUP BY date ORDER BY date`),
+              pool.query(`SELECT date_trunc('${period === 'daily' ? 'day' : period === 'weekly' ? 'week' : period === 'monthly' ? 'month' : 'year'}', billing_period)::DATE AS date,
+                  COALESCE(SUM(GREATEST(amount_due - amount_paid, 0)), 0) AS amountDue
+                FROM school_storage_invoices WHERE billing_period >= ${periods[period]}
+                GROUP BY date ORDER BY date`),
+              pool.query(`SELECT school.id AS "schoolId", school.school_name AS "schoolName",
+                  COALESCE(SUM(payment.amount), 0) AS "amountReceived",
+                  COALESCE(MAX(invoice.amount_due - invoice.amount_paid), 0) AS "amountDue"
+                FROM schools school
+                LEFT JOIN school_storage_payments payment ON payment.school_id = school.id
+                  AND payment.paid_at >= ${periods[period]}
+                LEFT JOIN school_storage_invoices invoice ON invoice.school_id = school.id
+                  AND invoice.billing_period = date_trunc('month', CURRENT_DATE)::DATE
+                GROUP BY school.id, school.school_name
+                ORDER BY "amountReceived" DESC, "amountDue" DESC LIMIT 20`),
+            ]);
+            const [[totals]] = await pool.query(`SELECT
+                COALESCE(SUM(amount), 0) AS "amountReceived",
+                COUNT(DISTINCT school_id) AS "payingSchools",
+                (SELECT COALESCE(SUM(GREATEST(amount_due - amount_paid, 0)), 0)
+                  FROM school_storage_invoices WHERE billing_period >= ${periods[period]}) AS "amountDue"
+              FROM school_storage_payments WHERE paid_at >= ${periods[period]}`);
+            return res.json({
+              period,
+              received: received[0],
+              outstanding: due[0],
+              schools: schools[0],
+              totals,
+            });
+          } catch (error) {
+            console.error('GET /api/platform-admin/storage/income failed:', error);
+            return res.status(503).json({ error: 'Unable to load storage billing and income.' });
+          }
+        });
+
+        router.get('/storage/payments', async (req, res) => {
+          const { page, pageSize, offset } = pagination(req);
+          const search = String(req.query.search || '').trim().slice(0, 120);
+          const values = [];
+          let where = 'WHERE TRUE';
+          if (search) {
+            where += ' AND (school.school_name ILIKE ? OR payment.payment_reference ILIKE ?)';
+            values.push(`%${search}%`, `%${search}%`);
+          }
+          try {
+            const [payments, count] = await Promise.all([
+              pool.query(`SELECT payment.id, payment.school_id AS "schoolId",
+                  school.school_name AS "schoolName", payment.invoice_id AS "invoiceId",
+                  payment.amount, payment.payment_reference AS reference,
+                  payment.paid_at AS "paidAt", payment.mobile_payment_id AS "mobilePaymentId",
+                  transaction.phone_number AS "phoneNumber",
+                  transaction.provider_transaction_id AS "providerTransactionId"
+                FROM school_storage_payments payment
+                JOIN schools school ON school.id = payment.school_id
+                LEFT JOIN mobile_payment_transactions transaction ON transaction.id = payment.mobile_payment_id
+                ${where}
+                ORDER BY payment.paid_at DESC LIMIT ? OFFSET ?`,
+              [...values, pageSize, offset]),
+              pool.query(`SELECT COUNT(*) AS total FROM school_storage_payments payment
+                JOIN schools school ON school.id = payment.school_id ${where}`, values),
+            ]);
+            return res.json({ payments: payments[0], total: Number(count[0][0].total), page, pageSize });
+          } catch (error) {
+            console.error('GET /api/platform-admin/storage/payments failed:', error);
+            return res.status(503).json({ error: 'Unable to load storage payment records.' });
+          }
+        });
+
+              router.put('/storage/schools/:id/policy', async (req, res) => {
+                const schoolId = Number(req.params.id);
+                const limitGb = Number(req.body?.limitGb);
+                const pricePerGb = Number(req.body?.pricePerGb);
+                const isActive = req.body?.isActive !== false;
+          if (!Number.isSafeInteger(schoolId) || schoolId < 1
+            || !Number.isFinite(limitGb) || limitGb <= 0 || limitGb > 1_000_000
+            || !Number.isFinite(pricePerGb) || pricePerGb < 0 || pricePerGb > 1_000_000_000) {
+            return res.status(400).json({ error: 'Enter a valid storage limit and per-GB price.' });
+          }
+          try {
+            const [[school]] = await pool.query('SELECT id FROM schools WHERE id = ?', [schoolId]);
+            if (!school) return res.status(404).json({ error: 'School not found.' });
+            const includedCategories = await getIncludedStorageCategories();
+            const limitBytes = Math.round(limitGb * BYTES_PER_GB);
+            await pool.query(`INSERT INTO school_storage_policies
+                (school_id, limit_bytes, price_per_gb, included_categories, is_active, updated_by, updated_at)
+              VALUES (?, ?, ?, ?::jsonb, ?, ?, CURRENT_TIMESTAMP)
+              ON CONFLICT (school_id) DO UPDATE SET limit_bytes = EXCLUDED.limit_bytes,
+                price_per_gb = EXCLUDED.price_per_gb, included_categories = EXCLUDED.included_categories,
+                is_active = EXCLUDED.is_active, updated_by = EXCLUDED.updated_by, updated_at = CURRENT_TIMESTAMP`,
+            [schoolId, limitBytes, pricePerGb, JSON.stringify(includedCategories), isActive, req.user.sub]);
+            await audit(req, 'storage_policy_updated', 'school_storage_policy', schoolId, schoolId, {
+              limitGb, pricePerGb, includedCategories, isActive,
+            });
+            lastStorageRefreshAt = 0;
+            await refreshStorageSnapshots();
+            return res.json({ message: 'Storage limit, pricing and monitoring status saved.', limitBytes, limitGb, pricePerGb, includedCategories, isActive });
+          } catch (error) {
+            console.error(`PUT /api/platform-admin/storage/schools/${schoolId}/policy failed:`, error);
+            return res.status(503).json({ error: 'Unable to save the school storage policy.' });
+          }
+        });
+
+        router.post('/storage/invoices/:id/payments', async (req, res) => {
+          const invoiceId = Number(req.params.id);
+          const amount = Number(req.body?.amount);
+          const reference = String(req.body?.reference || '').trim();
+          if (!Number.isSafeInteger(invoiceId) || invoiceId < 1
+            || !Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000_000
+            || reference.length > 180) {
+            return res.status(400).json({ error: 'Enter a valid invoice, positive payment amount and payment reference.' });
+          }
+          const connection = await pool.getConnection();
+          try {
+            await connection.beginTransaction();
+            const [[invoice]] = await connection.query(`SELECT id, school_id AS "schoolId",
+                amount_due AS "amountDue", amount_paid AS "amountPaid"
+              FROM school_storage_invoices WHERE id = ? FOR UPDATE`, [invoiceId]);
+            if (!invoice) {
+              await connection.rollback();
+              return res.status(404).json({ error: 'Storage invoice not found.' });
+            }
+            const remaining = Math.max(0, Number(invoice.amountDue) - Number(invoice.amountPaid));
+            if (amount > remaining + 0.005) {
+              await connection.rollback();
+              return res.status(400).json({ error: `Payment exceeds the outstanding balance of ${formatNumber(remaining)} RWF.` });
+            }
+            const paymentReference = reference || null;
+            await connection.query(`INSERT INTO school_storage_payments
+              (invoice_id, school_id, amount, payment_reference, recorded_by)
+              VALUES (?, ?, ?, ?, ?)`, [invoiceId, invoice.schoolId, amount, paymentReference, req.user.sub]);
+            await connection.query(`UPDATE school_storage_invoices SET amount_paid = amount_paid + ?,
+                payment_status = CASE WHEN amount_paid + ? >= amount_due THEN 'paid' ELSE 'partial' END,
+                payment_reference = COALESCE(?, payment_reference),
+                paid_at = CURRENT_TIMESTAMP, updated_by = ?, updated_at = CURRENT_TIMESTAMP
+              WHERE id = ?`, [amount, amount, paymentReference, req.user.sub, invoiceId]);
+            await audit(req, 'storage_payment_recorded', 'school_storage_invoice', invoiceId, invoice.schoolId, {
+              amount, reference: paymentReference,
+            });
+            await connection.commit();
+            return res.status(201).json({ message: 'Storage payment recorded.', amount, remaining: Math.max(0, remaining - amount) });
+          } catch (error) {
+            try { await connection.rollback(); } catch (rollbackError) {
+              console.error('Unable to roll back storage payment:', rollbackError);
+            }
+            console.error(`POST /api/platform-admin/storage/invoices/${invoiceId}/payments failed:`, error);
+            return res.status(503).json({ error: 'Unable to record this storage payment.' });
+          } finally {
+            connection.release();
+          }
+  });
 
   function pagination(req) {
     const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
@@ -225,6 +1113,610 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser) {
     } catch (error) {
       console.error('GET /api/platform-admin/dashboard failed:', error);
       return res.status(503).json({ error: 'Unable to load platform statistics.' });
+    }
+  });
+
+  router.get('/sdms/overview', async (_req, res) => {
+    try {
+      const [categories, schoolsByCategoryCount, studentsByCategory, schoolsByClassCount, totalSchools] = await Promise.all([
+        pool.query(`SELECT d.category_code AS "categoryCode", d.category_name AS "categoryName",
+          COUNT(DISTINCT d.school_id) FILTER (WHERE c.is_active = TRUE AND d.status = 'active') AS schools,
+          COUNT(DISTINCT c.id) FILTER (WHERE c.is_active = TRUE AND d.status = 'active') AS classes,
+          COUNT(DISTINCT student.id) FILTER (WHERE c.is_active = TRUE AND d.status = 'active') AS students
+          FROM sdms d
+          LEFT JOIN classes c ON c.id = d.class_id
+          LEFT JOIN students student ON student.school_id = c.school_id AND student.class_name = c.name
+          WHERE d.entry_type = 'class' AND d.category_code <> 'other'
+          GROUP BY d.category_code, d.category_name
+          ORDER BY schools DESC, students DESC, d.category_name`),
+        pool.query(`SELECT COUNT(DISTINCT d.category_code) FILTER (WHERE c.id IS NOT NULL) AS "categoryCount", s.id AS "schoolId",
+          s.school_name AS "schoolName"
+          FROM schools s LEFT JOIN sdms d ON d.school_id = s.id AND d.entry_type = 'class'
+            AND d.category_code <> 'other' AND d.status = 'active'
+          LEFT JOIN classes c ON c.id = d.class_id AND c.is_active = TRUE
+          WHERE s.status IN ('active', 'approved', 'pending')
+          GROUP BY s.id, s.school_name
+          ORDER BY "categoryCount" DESC, s.school_name LIMIT 10`),
+        pool.query(`SELECT d.category_code AS "categoryCode", d.category_name AS "categoryName",
+          COUNT(DISTINCT student.id) AS students
+          FROM sdms d
+          JOIN classes c ON c.id = d.class_id AND c.is_active = TRUE
+          JOIN students student ON student.school_id = c.school_id AND student.class_name = c.name
+          WHERE d.entry_type = 'class' AND d.status = 'active' AND d.category_code <> 'other'
+          GROUP BY d.category_code, d.category_name
+          ORDER BY students DESC, d.category_name`),
+        pool.query(`SELECT s.id AS "schoolId", s.school_name AS "schoolName",
+          COUNT(DISTINCT c.id) FILTER (WHERE c.is_active = TRUE AND d.status = 'active') AS classes
+          FROM schools s
+          LEFT JOIN sdms d ON d.school_id = s.id AND d.entry_type = 'class'
+          LEFT JOIN classes c ON c.id = d.class_id
+          WHERE s.status IN ('active', 'approved', 'pending')
+          GROUP BY s.id, s.school_name
+          ORDER BY classes DESC, s.school_name LIMIT 10`),
+        pool.query("SELECT COUNT(*) AS total FROM schools WHERE status IN ('active', 'approved', 'pending')"),
+      ]);
+      return res.json({
+        totalSchools: Number(totalSchools[0][0].total),
+        categories: categories[0],
+        schoolsByCategoryCount: schoolsByCategoryCount[0],
+        studentsByCategory: studentsByCategory[0],
+        schoolsByClassCount: schoolsByClassCount[0],
+      });
+    } catch (error) {
+      console.error('GET /api/platform-admin/sdms/overview failed:', error);
+      return res.status(503).json({ error: 'Unable to load SDMS platform statistics.' });
+    }
+  });
+
+  router.get('/sdms/schools', async (req, res) => {
+    const search = String(req.query.search || '').trim().slice(0, 120);
+    const { page, pageSize, offset } = pagination(req);
+    const values = [];
+    let where = "WHERE s.status IN ('active', 'approved', 'pending')";
+    if (search) {
+      where += ' AND (s.school_name ILIKE ? OR s.school_code ILIKE ? OR s.email ILIKE ?)';
+      values.push(...Array(3).fill(`%${search}%`));
+    }
+    try {
+      const [schools, counts] = await Promise.all([
+        pool.query(`SELECT s.id, s.school_name AS "schoolName",
+          s.school_code AS "schoolCode", s.email, s.district, s.province, s.status,
+          COUNT(DISTINCT d.category_code) FILTER (WHERE d.entry_type = 'class'
+            AND d.category_code <> 'other' AND d.status = 'active' AND c.is_active = TRUE) AS categories,
+          COUNT(DISTINCT c.id) FILTER (WHERE c.is_active = TRUE AND d.status = 'active') AS classes,
+          COUNT(DISTINCT student.id) FILTER (WHERE c.is_active = TRUE AND d.status = 'active') AS students
+          FROM schools s
+          LEFT JOIN sdms d ON d.school_id = s.id AND d.entry_type = 'class'
+          LEFT JOIN classes c ON c.id = d.class_id
+          LEFT JOIN students student ON student.school_id = c.school_id AND student.class_name = c.name
+          ${where}
+          GROUP BY s.id, s.school_name, s.school_code, s.email, s.district, s.province, s.status
+          ORDER BY s.school_name LIMIT ? OFFSET ?`, [...values, pageSize, offset]),
+        pool.query(`SELECT COUNT(*) AS total FROM schools s ${where}`, values),
+      ]);
+      return res.json({ schools: schools[0], total: Number(counts[0][0].total), page, pageSize });
+    } catch (error) {
+      console.error('GET /api/platform-admin/sdms/schools failed:', error);
+      return res.status(503).json({ error: 'Unable to load schools for SDMS management.' });
+    }
+  });
+
+  router.get('/sdms/schools/:id', async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'A valid school id is required.' });
+    try {
+      const [[school]] = await pool.query(`SELECT id, school_name AS "schoolName",
+        school_code AS "schoolCode", school_type AS "schoolType", education_levels AS "educationLevels",
+        status FROM schools WHERE id = ? AND status IN ('active', 'approved', 'pending')`, [id]);
+      if (!school) return res.status(404).json({ error: 'School not found.' });
+      const [[structure]] = await pool.query(`SELECT school_type AS "schoolType", configuration
+        FROM sdms WHERE school_id = ? AND entry_type = 'school' LIMIT 1`, [id]);
+      const [classes] = await pool.query(`SELECT c.id, c.name, c.academic_year AS "academicYear",
+        c.is_active AS "isActive", d.id AS "sdmsId", d.category_code AS "categoryCode",
+        d.category_name AS "categoryName", d.program_code AS "programCode",
+        d.program_name AS "programName", d.level_code AS "levelCode", d.base_class AS "baseClass",
+        d.suffix, d.status AS "sdmsStatus", COUNT(DISTINCT student.id) AS students,
+        ARRAY_REMOVE(ARRAY_AGG(DISTINCT subject.name), NULL) AS subjects
+        FROM classes c
+        LEFT JOIN sdms d ON d.class_id = c.id AND d.entry_type = 'class'
+        LEFT JOIN students student ON student.school_id = c.school_id AND student.class_name = c.name
+        LEFT JOIN class_subjects class_subject ON class_subject.class_id = c.id
+        LEFT JOIN subjects subject ON subject.id = class_subject.subject_id
+        WHERE c.school_id = ?
+        GROUP BY c.id, d.id, d.category_code, d.category_name, d.program_code,
+          d.program_name, d.level_code, d.base_class, d.suffix, d.status
+        ORDER BY d.category_name, d.program_name, d.base_class, d.suffix, c.name`, [id]);
+      return res.json({ school, configuration: structure?.configuration || null, classes });
+    } catch (error) {
+      console.error(`GET /api/platform-admin/sdms/schools/${id} failed:`, error);
+      return res.status(503).json({ error: 'Unable to load this school SDMS workspace.' });
+    }
+  });
+
+  router.get('/sdms/categories', async (_req, res) => {
+    try {
+      const [categories] = await pool.query(`SELECT category_code AS "categoryCode",
+        category_name AS "categoryName", is_active AS "isActive"
+        FROM sdms_category_catalog ORDER BY is_active DESC, category_name`);
+      return res.json({ categories });
+    } catch (error) {
+      console.error('GET /api/platform-admin/sdms/categories failed:', error);
+      return res.status(503).json({ error: 'Unable to load SDMS categories.' });
+    }
+  });
+
+  router.post('/sdms/categories', async (req, res) => {
+    const categoryName = String(req.body?.categoryName || '').trim();
+    const categoryCode = String(req.body?.categoryCode || categoryName)
+      .toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);
+    if (!categoryName || categoryName.length > 100) {
+      return res.status(400).json({ error: 'Enter a category name of 1 to 100 characters.' });
+    }
+    if (!/^[a-z][a-z0-9_]{1,39}$/.test(categoryCode) || categoryCode === 'other') {
+      return res.status(400).json({ error: 'Use a category name that produces a valid, non-reserved category code.' });
+    }
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      await connection.query(`INSERT INTO sdms_category_catalog (category_code, category_name)
+        VALUES (?, ?) RETURNING category_code`, [categoryCode, categoryName]);
+      await audit(req, 'sdms_category_created', 'sdms_category', categoryCode, null, { categoryName }, connection);
+      await connection.commit();
+      return res.status(201).json({ category: { categoryCode, categoryName, isActive: true } });
+    } catch (error) {
+      try { await connection.rollback(); } catch (rollbackError) {
+        console.error('Unable to roll back SDMS category creation:', rollbackError);
+      }
+      if (error.code === '23505') {
+        return res.status(409).json({ error: 'A category with this name or code already exists.' });
+      }
+      console.error('POST /api/platform-admin/sdms/categories failed:', error);
+      return res.status(503).json({ error: 'Unable to create the SDMS category.' });
+    } finally {
+      connection.release();
+    }
+  });
+
+  router.put('/sdms/categories/:code', async (req, res) => {
+    const categoryCode = String(req.params.code || '').trim();
+    const categoryName = String(req.body?.categoryName || '').trim();
+    if (!/^[a-z][a-z0-9_]{1,39}$/.test(categoryCode)) {
+      return res.status(400).json({ error: 'A valid category is required.' });
+    }
+    if (!categoryName || categoryName.length > 100) {
+      return res.status(400).json({ error: 'Enter a category name of 1 to 100 characters.' });
+    }
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [[category]] = await connection.query(`SELECT category_name AS "categoryName"
+        FROM sdms_category_catalog WHERE category_code = ? FOR UPDATE`, [categoryCode]);
+      if (!category) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'SDMS category not found.' });
+      }
+      await connection.query(`UPDATE sdms_category_catalog
+        SET category_name = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE category_code = ?`, [categoryName, categoryCode]);
+      await connection.query(`UPDATE sdms SET category_name = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE entry_type = 'class' AND category_code = ?`, [categoryName, categoryCode]);
+      await audit(req, 'sdms_category_renamed', 'sdms_category', categoryCode, null, {
+        previousName: category.categoryName, categoryName,
+      }, connection);
+      await connection.commit();
+      return res.json({ category: { categoryCode, categoryName } });
+    } catch (error) {
+      try { await connection.rollback(); } catch (rollbackError) {
+        console.error('Unable to roll back SDMS category rename:', rollbackError);
+      }
+      if (error.code === '23505') {
+        return res.status(409).json({ error: 'A category with this name already exists.' });
+      }
+      console.error(`PUT /api/platform-admin/sdms/categories/${categoryCode} failed:`, error);
+      return res.status(503).json({ error: 'Unable to rename the SDMS category.' });
+    } finally {
+      connection.release();
+    }
+  });
+
+  router.patch('/sdms/categories/:code', async (req, res) => {
+    const categoryCode = String(req.params.code || '').trim();
+    const isActive = req.body?.isActive;
+    if (!/^[a-z][a-z0-9_]{1,39}$/.test(categoryCode) || typeof isActive !== 'boolean') {
+      return res.status(400).json({ error: 'A valid category and active status are required.' });
+    }
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [[category]] = await connection.query(`SELECT category_name AS "categoryName"
+        FROM sdms_category_catalog WHERE category_code = ? FOR UPDATE`, [categoryCode]);
+      if (!category) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'SDMS category not found.' });
+      }
+      await connection.query(`UPDATE sdms_category_catalog
+        SET is_active = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE category_code = ?`, [isActive, categoryCode]);
+      let archivedClasses = 0;
+      if (!isActive) {
+        const [result] = await connection.query(`UPDATE classes c SET is_active = FALSE
+          FROM sdms d
+          WHERE d.class_id = c.id AND d.entry_type = 'class'
+            AND d.category_code = ? AND c.is_active = TRUE`, [categoryCode]);
+        archivedClasses = result.affectedRows;
+      }
+      await audit(req, isActive ? 'sdms_category_restored' : 'sdms_category_archived', 'sdms_category', categoryCode, null, {
+        isActive, archivedClasses,
+      }, connection);
+      await connection.commit();
+      return res.json({
+        message: isActive ? 'Category restored.' : 'Category archived.',
+        archivedClasses,
+      });
+    } catch (error) {
+      try { await connection.rollback(); } catch (rollbackError) {
+        console.error('Unable to roll back SDMS category update:', rollbackError);
+      }
+      console.error(`PATCH /api/platform-admin/sdms/categories/${categoryCode} failed:`, error);
+      return res.status(503).json({ error: 'Unable to update the SDMS category.' });
+    } finally {
+      connection.release();
+    }
+  });
+
+  router.post('/sdms/schools/:id/classes', async (req, res) => {
+    const schoolId = Number(req.params.id);
+    const className = String(req.body?.className || '').trim();
+    const categoryCode = String(req.body?.categoryCode || '').trim();
+    const programCode = String(req.body?.programCode || '').trim();
+    const programName = String(req.body?.programName || '').trim();
+    const levelCode = String(req.body?.levelCode || '').trim();
+    if (!Number.isSafeInteger(schoolId) || schoolId < 1) return res.status(400).json({ error: 'A valid school id is required.' });
+    if (!className || className.length > 80) return res.status(400).json({ error: 'Enter a class name of 1 to 80 characters.' });
+    if (!/^[a-z][a-z0-9_]{1,39}$/.test(categoryCode)) return res.status(400).json({ error: 'Choose a valid SDMS category.' });
+    if (programCode.length > 40 || programName.length > 180 || levelCode.length > 20) {
+      return res.status(400).json({ error: 'Program or level information is too long.' });
+    }
+
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [[school]] = await connection.query(`SELECT id FROM schools
+        WHERE id = ? AND status IN ('active', 'approved', 'pending')`, [schoolId]);
+      if (!school) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'School not found.' });
+      }
+      const [[category]] = await connection.query(`SELECT category_code AS "categoryCode",
+        category_name AS "categoryName" FROM sdms_category_catalog
+        WHERE category_code = ? AND is_active = TRUE FOR SHARE`, [categoryCode]);
+      if (!category) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'This category is inactive. Restore it before adding classes.' });
+      }
+      const [[currentYear]] = await connection.query(`SELECT name FROM academic_years
+        WHERE status = 'active' AND is_current = TRUE ORDER BY start_date DESC LIMIT 1`);
+      if (!currentYear) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'Configure the current academic year before adding classes.' });
+      }
+      const [[existing]] = await connection.query(`SELECT id, is_active AS "isActive"
+        FROM classes WHERE school_id = ? AND LOWER(name) = LOWER(?) LIMIT 1 FOR UPDATE`, [schoolId, className]);
+      if (existing?.isActive) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'A class with this name already exists in this school.' });
+      }
+
+      let classId = existing?.id;
+      if (existing) {
+        await connection.query(`UPDATE classes SET is_active = TRUE, academic_year = ? WHERE id = ?`, [currentYear.name, classId]);
+      } else {
+        const [created] = await connection.query(`INSERT INTO classes (name, academic_year, school_id, is_active)
+          VALUES (?, ?, ?, TRUE)`, [className, currentYear.name, schoolId]);
+        classId = created.insertId;
+      }
+      const [[existingSdms]] = await connection.query(`SELECT id FROM sdms
+        WHERE class_id = ? AND entry_type = 'class' LIMIT 1`, [classId]);
+      if (existingSdms) {
+        await connection.query(`UPDATE sdms SET category_code = ?, category_name = ?, program_code = ?,
+          program_name = ?, level_code = ?, class_name = ?, base_class = ?, status = 'active',
+          updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [
+          category.categoryCode, category.categoryName, programCode || null, programName || null,
+          levelCode || null, className, className, existingSdms.id,
+        ]);
+      } else {
+        await connection.query(`INSERT INTO sdms (school_id, entry_type, category_code, category_name,
+          program_code, program_name, level_code, class_id, class_name, base_class, status)
+          VALUES (?, 'class', ?, ?, ?, ?, ?, ?, ?, ?, 'active')`, [
+          schoolId, category.categoryCode, category.categoryName, programCode || null,
+          programName || null, levelCode || null, classId, className, className,
+        ]);
+      }
+      await audit(req, 'sdms_class_added', 'class', classId, schoolId, {
+        className, categoryCode, programCode: programCode || null, levelCode: levelCode || null,
+        restored: Boolean(existing),
+      }, connection);
+      await connection.commit();
+      return res.status(existing ? 200 : 201).json({
+        message: existing ? 'Archived class restored.' : 'Class added to the school.',
+        class: { id: classId, className, categoryCode, categoryName: category.categoryName, programCode: programCode || null, programName: programName || null, levelCode: levelCode || null, isActive: true },
+      });
+    } catch (error) {
+      try { await connection.rollback(); } catch (rollbackError) {
+        console.error('Unable to roll back SDMS class creation:', rollbackError);
+      }
+      if (error.code === '23505') return res.status(409).json({ error: 'A class with this name already exists in this school.' });
+      console.error(`POST /api/platform-admin/sdms/schools/${schoolId}/classes failed:`, error);
+      return res.status(503).json({ error: 'Unable to add this class.' });
+    } finally {
+      connection.release();
+    }
+  });
+
+  router.patch('/sdms/schools/:id/classes/:classId', async (req, res) => {
+    const schoolId = Number(req.params.id);
+    const classId = Number(req.params.classId);
+    const isActive = req.body?.isActive;
+    if (!Number.isSafeInteger(schoolId) || schoolId < 1 || !Number.isSafeInteger(classId) || classId < 1 || typeof isActive !== 'boolean') {
+      return res.status(400).json({ error: 'A valid school, class, and active status are required.' });
+    }
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [[classRecord]] = await connection.query(`SELECT c.id, c.name,
+        d.category_code AS "categoryCode", d.category_name AS "categoryName"
+        FROM classes c LEFT JOIN sdms d ON d.class_id = c.id AND d.entry_type = 'class'
+        WHERE c.id = ? AND c.school_id = ? LIMIT 1 FOR UPDATE OF c`, [classId, schoolId]);
+      if (!classRecord) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Class not found in this school.' });
+      }
+      if (isActive) {
+        const [[category]] = await connection.query(`SELECT is_active AS "isActive"
+          FROM sdms_category_catalog WHERE category_code = ? FOR SHARE`, [classRecord.categoryCode]);
+        if (!category?.isActive) {
+          await connection.rollback();
+          return res.status(409).json({ error: 'Restore this category before restoring its class.' });
+        }
+      }
+      await connection.query(`UPDATE classes SET is_active = ? WHERE id = ? AND school_id = ?`, [isActive, classId, schoolId]);
+      await audit(req, isActive ? 'sdms_class_restored' : 'sdms_class_archived', 'class', classId, schoolId, {
+        className: classRecord.name, categoryCode: classRecord.categoryCode, isActive,
+      }, connection);
+      await connection.commit();
+      return res.json({ message: isActive ? 'Class restored.' : 'Class archived.' });
+    } catch (error) {
+      try { await connection.rollback(); } catch (rollbackError) {
+        console.error('Unable to roll back SDMS class update:', rollbackError);
+      }
+      console.error(`PATCH /api/platform-admin/sdms/schools/${schoolId}/classes/${classId} failed:`, error);
+      return res.status(503).json({ error: 'Unable to update this class.' });
+    } finally {
+      connection.release();
+    }
+  });
+
+  router.put('/sdms/schools/:id/classes/:classId', async (req, res) => {
+    const schoolId = Number(req.params.id);
+    const classId = Number(req.params.classId);
+    const className = String(req.body?.className || '').trim();
+    const categoryCode = String(req.body?.categoryCode || '').trim();
+    const programCode = String(req.body?.programCode || '').trim();
+    const programName = String(req.body?.programName || '').trim();
+    const levelCode = String(req.body?.levelCode || '').trim();
+    if (!Number.isSafeInteger(schoolId) || schoolId < 1 || !Number.isSafeInteger(classId) || classId < 1) {
+      return res.status(400).json({ error: 'A valid school and class are required.' });
+    }
+    if (!className || className.length > 80) {
+      return res.status(400).json({ error: 'Enter a class name of 1 to 80 characters.' });
+    }
+    if (!/^[a-z][a-z0-9_]{1,39}$/.test(categoryCode)) {
+      return res.status(400).json({ error: 'Choose a valid SDMS category.' });
+    }
+    if (programCode.length > 40 || programName.length > 180 || levelCode.length > 20) {
+      return res.status(400).json({ error: 'Program or level information is too long.' });
+    }
+
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [[classRecord]] = await connection.query(`SELECT id, name, is_active AS "isActive"
+        FROM classes WHERE id = ? AND school_id = ? FOR UPDATE`, [classId, schoolId]);
+      if (!classRecord) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Class not found in this school.' });
+      }
+      const [[category]] = await connection.query(`SELECT category_code AS "categoryCode",
+        category_name AS "categoryName" FROM sdms_category_catalog
+        WHERE category_code = ? AND is_active = TRUE FOR SHARE`, [categoryCode]);
+      if (!category) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'Choose an active category before saving this class.' });
+      }
+      const [[duplicate]] = await connection.query(`SELECT id FROM classes
+        WHERE school_id = ? AND LOWER(name) = LOWER(?) AND id <> ? LIMIT 1`, [schoolId, className, classId]);
+      if (duplicate) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'A class with this name already exists in this school.' });
+      }
+
+      await connection.query(`UPDATE classes SET name = ? WHERE id = ? AND school_id = ?`, [className, classId, schoolId]);
+      if (classRecord.name !== className) {
+        await connection.query(`UPDATE students SET class_name = ?
+          WHERE school_id = ? AND class_name = ?`, [className, schoolId, classRecord.name]);
+      }
+      await connection.query(`UPDATE sdms SET category_code = ?, category_name = ?, program_code = ?,
+        program_name = ?, level_code = ?, class_name = ?,
+        base_class = CASE WHEN base_class = ? THEN ? ELSE base_class END,
+        updated_at = CURRENT_TIMESTAMP WHERE class_id = ? AND entry_type = 'class'`, [
+        category.categoryCode, category.categoryName, programCode || null, programName || null,
+        levelCode || null, className, classRecord.name, className, classId,
+      ]);
+      await audit(req, 'sdms_class_edited', 'class', classId, schoolId, {
+        previousClassName: classRecord.name, className, categoryCode,
+        programCode: programCode || null, programName: programName || null, levelCode: levelCode || null,
+      }, connection);
+      await connection.commit();
+      return res.json({
+        message: 'Class changes saved.',
+        class: {
+          id: classId, className, categoryCode, categoryName: category.categoryName,
+          programCode: programCode || null, programName: programName || null, levelCode: levelCode || null,
+          isActive: classRecord.isActive,
+        },
+      });
+    } catch (error) {
+      try { await connection.rollback(); } catch (rollbackError) {
+        console.error('Unable to roll back SDMS class edit:', rollbackError);
+      }
+      if (error.code === '23505') {
+        return res.status(409).json({ error: 'A class with this name already exists in this school.' });
+      }
+      console.error(`PUT /api/platform-admin/sdms/schools/${schoolId}/classes/${classId} failed:`, error);
+      return res.status(503).json({ error: 'Unable to save class changes.' });
+    } finally {
+      connection.release();
+    }
+  });
+
+  router.put('/sdms/schools/:id', async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'A valid school id is required.' });
+    const schoolType = String(req.body?.schoolType || '');
+    const normalized = normalizeSdmsConfiguration(req.body?.configuration, schoolType);
+    if (normalized.error) return res.status(400).json({ error: normalized.error });
+
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [[school]] = await connection.query('SELECT id FROM schools WHERE id = ? FOR UPDATE', [id]);
+      if (!school) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'School not found.' });
+      }
+      const [[currentYear]] = await connection.query("SELECT name FROM academic_years WHERE status = 'active' AND is_current = TRUE ORDER BY start_date DESC LIMIT 1");
+      if (!currentYear) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'Configure the current academic year before changing school categories.' });
+      }
+
+      const configuration = normalized.configuration;
+      const desiredClasses = buildSdmsClasses(configuration);
+      const desiredCategoryCodes = [...new Set(desiredClasses.map((item) => item.categoryCode))];
+      if (desiredCategoryCodes.length) {
+        const [activeCategories] = await connection.query(`SELECT category_code AS "categoryCode"
+          FROM sdms_category_catalog WHERE is_active = TRUE AND category_code IN (?) FOR SHARE`, [desiredCategoryCodes]);
+        const activeCodes = new Set(activeCategories.map((item) => item.categoryCode));
+        if (desiredCategoryCodes.some((code) => !activeCodes.has(code))) {
+          await connection.rollback();
+          return res.status(409).json({ error: 'A selected category is archived. Restore it before adding its classes.' });
+        }
+      }
+      const desiredNames = new Set(desiredClasses.map((item) => item.className));
+      const [existingClasses] = await connection.query(`SELECT c.id, c.name, c.is_active AS "isActive",
+        d.id AS "sdmsId", d.category_code AS "categoryCode", d.base_class AS "baseClass",
+        d.suffix, d.status AS "sdmsStatus"
+        FROM classes c LEFT JOIN sdms d ON d.class_id = c.id AND d.entry_type = 'class'
+        WHERE c.school_id = ? FOR UPDATE OF c`, [id]);
+      const nameMap = new Map(existingClasses.map((item) => [item.name, item]));
+      const oldBaseNames = new Set(existingClasses
+        .filter((item) => item.categoryCode && item.categoryCode !== 'other' && !item.suffix)
+        .map((item) => item.baseClass || item.name));
+
+      for (const item of existingClasses) {
+        const isManaged = item.categoryCode && item.categoryCode !== 'other'
+          && Object.hasOwn(configuration.enabledCategories, item.categoryCode);
+        const belongsToRemovedCategory = isManaged && !configuration.enabledCategories[item.categoryCode];
+        const belongsToRemovedProgram = isManaged && !desiredNames.has(item.baseClass || item.name);
+        if (belongsToRemovedCategory || belongsToRemovedProgram) {
+          await connection.query('UPDATE classes SET is_active = FALSE WHERE id = ?', [item.id]);
+        } else if (item.categoryCode === 'other' && desiredNames.has(item.name)) {
+          await connection.query(`UPDATE sdms SET category_code = ?, category_name = ?, program_code = ?,
+            program_name = ?, level_code = ?, class_name = ?, base_class = ?, status = 'active',
+            updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [
+            desiredClasses.find((desired) => desired.className === item.name).categoryCode,
+            desiredClasses.find((desired) => desired.className === item.name).categoryName,
+            desiredClasses.find((desired) => desired.className === item.name).programCode,
+            desiredClasses.find((desired) => desired.className === item.name).programName,
+            desiredClasses.find((desired) => desired.className === item.name).levelCode,
+            item.name, item.name, item.sdmsId,
+          ]);
+          await connection.query('UPDATE classes SET is_active = TRUE WHERE id = ?', [item.id]);
+        }
+      }
+
+      for (const item of desiredClasses) {
+        const existing = nameMap.get(item.className);
+        if (existing?.categoryCode && existing.categoryCode !== 'other'
+          && !configuration.enabledCategories[existing.categoryCode]) continue;
+        if (existing?.sdmsId && existing.categoryCode !== 'other') {
+          const suffixStillWanted = desiredNames.has(existing.baseClass || existing.name);
+          if (suffixStillWanted) {
+            await connection.query('UPDATE classes SET is_active = ? WHERE id = ?', [existing.sdmsStatus !== 'pending', existing.id]);
+            await connection.query("UPDATE sdms SET status = CASE WHEN suffix IS NOT NULL AND status = 'pending' THEN status ELSE 'active' END, updated_at = CURRENT_TIMESTAMP WHERE id = ?", [existing.sdmsId]);
+          }
+          continue;
+        }
+        if (existing) {
+          await connection.query('UPDATE classes SET is_active = TRUE WHERE id = ?', [existing.id]);
+          if (existing.sdmsId) {
+            await connection.query(`UPDATE sdms SET category_code = ?, category_name = ?, program_code = ?,
+              program_name = ?, level_code = ?, class_name = ?, base_class = ?, status = 'active',
+              updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [
+              item.categoryCode, item.categoryName, item.programCode, item.programName,
+              item.levelCode, item.className, item.baseClass, existing.sdmsId,
+            ]);
+          } else {
+            await connection.query(`INSERT INTO sdms (school_id, entry_type, category_code, category_name,
+              program_code, program_name, level_code, class_id, class_name, base_class, status)
+              VALUES (?, 'class', ?, ?, ?, ?, ?, ?, ?, ?, 'active')`, [
+              id, item.categoryCode, item.categoryName, item.programCode, item.programName,
+              item.levelCode, existing.id, item.className, item.baseClass,
+            ]);
+          }
+          continue;
+        }
+        const [createdClass] = await connection.query(`INSERT INTO classes (name, academic_year, school_id, is_active)
+          VALUES (?, ?, ?, TRUE)`, [item.className, currentYear.name, id]);
+        await connection.query(`INSERT INTO sdms (school_id, entry_type, category_code, category_name,
+          program_code, program_name, level_code, class_id, class_name, base_class, status)
+          VALUES (?, 'class', ?, ?, ?, ?, ?, ?, ?, ?, 'active')`, [
+          id, item.categoryCode, item.categoryName, item.programCode, item.programName,
+          item.levelCode, createdClass.insertId, item.className, item.baseClass,
+        ]);
+      }
+
+      const educationLevels = Object.entries(configuration.enabledCategories)
+        .filter(([, enabled]) => enabled)
+        .map(([category]) => ({
+          nursery: 'Nursery', lower_primary: 'Lower Primary', upper_primary: 'Upper Primary',
+          olevel: 'O Level', alevel: 'A Level', tvet: 'TVET', ttc: 'TTC',
+        })[category]);
+      const [schoolStructure] = await connection.query(`UPDATE sdms SET school_type = ?,
+        configuration = ?::jsonb, updated_at = CURRENT_TIMESTAMP
+        WHERE school_id = ? AND entry_type = 'school'`, [schoolType, JSON.stringify(configuration), id]);
+      if (!schoolStructure.affectedRows) {
+        await connection.query(`INSERT INTO sdms (school_id, entry_type, school_type, configuration)
+          VALUES (?, 'school', ?, ?::jsonb)`, [id, schoolType, JSON.stringify(configuration)]);
+      }
+      await connection.query('UPDATE schools SET school_type = ?, education_levels = ?::jsonb, updated_at = NOW() WHERE id = ?', [
+        schoolType, JSON.stringify(educationLevels), id,
+      ]);
+      await audit(req, 'school_sdms_updated', 'school', id, id, {
+        enabledCategories: Object.entries(configuration.enabledCategories).filter(([, enabled]) => enabled).map(([category]) => category),
+        addedClasses: desiredClasses.filter((item) => !oldBaseNames.has(item.className)).length,
+      }, connection);
+      await connection.commit();
+      return res.json({ message: 'School SDMS structure updated.', configuration });
+    } catch (error) {
+      try { await connection.rollback(); } catch (rollbackError) {
+        console.error('Unable to roll back school SDMS update:', rollbackError);
+      }
+      if (error.code === '23505') return res.status(409).json({ error: 'A class name already exists in this school. Review the school classes before adding this category.' });
+      console.error(`PUT /api/platform-admin/sdms/schools/${id} failed:`, error);
+      return res.status(503).json({ error: 'Unable to update school SDMS structure.' });
+    } finally {
+      connection.release();
     }
   });
 
@@ -458,9 +1950,14 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser) {
     const id = Number(req.params.id);
     if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'A valid school id is required.' });
     try {
-      const [[school]] = await pool.query(`SELECT ${schoolSelect} FROM schools WHERE id = ?`, [id]);
+      const [[school]] = await pool.query(`SELECT ${schoolSelect},
+        about_text AS "aboutText", youtube_url AS "youtubeUrl",
+        instagram_url AS "instagramUrl", facebook_url AS "facebookUrl",
+        tiktok_url AS "tiktokUrl", photo_one_url AS "photoOneUrl",
+        photo_two_url AS "photoTwoUrl"
+        FROM schools WHERE id = ?`, [id]);
       if (!school) return res.status(404).json({ error: 'School not found.' });
-      const [users, students, classes, subjects, teachers, parents, attendance, finance, activity] = await Promise.all([
+      const [users, students, classes, subjects, teachers, parents, attendance, finance, activity, structure, configuredClasses] = await Promise.all([
         pool.query(`SELECT id, full_name AS "fullName", username, email, phone, role,
           is_active AS "isActive", created_at AS "createdAt"
           FROM users WHERE school_id = ? AND role <> 'super_admin' ORDER BY role, full_name LIMIT 100`, [id]),
@@ -476,11 +1973,19 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser) {
         pool.query(`SELECT id, action, resource_type AS "resourceType", resource_id AS "resourceId",
           metadata, created_at AS "createdAt" FROM platform_admin_audit_logs
           WHERE school_id = ? ORDER BY created_at DESC LIMIT 20`, [id]),
+        pool.query(`SELECT school_type AS "schoolType", configuration
+          FROM sdms WHERE school_id = ? AND entry_type = 'school' LIMIT 1`, [id]),
+        pool.query(`SELECT category_name AS "categoryName", program_name AS "programName",
+          level_code AS "levelCode", class_name AS "className"
+          FROM sdms WHERE school_id = ? AND entry_type = 'class' AND status = 'active'
+          ORDER BY category_name, program_name, level_code, class_name`, [id]),
       ]);
       await audit(req, 'school_profile_viewed', 'school', id, id);
       const attendanceTotal = Number(attendance[0][0].total);
       return res.json({
         school,
+        schoolStructure: structure[0][0] || null,
+        configuredClasses: configuredClasses[0],
         users: users[0],
         statistics: {
           users: users[0].length,
