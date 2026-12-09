@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Activity, BookOpen, CalendarCheck2, CalendarDays, CheckCircle2, ClipboardCheck, FileText, MessageSquare, School, ShieldCheck, Users } from 'lucide-react';
 import ActionCard from '../components/ActionCard';
+import ChartPair from '../components/ChartPair';
 import TeacherAcademicResultsDashboard from '../components/TeacherAcademicResultsDashboard';
 import api from '../lib/api';
 
@@ -133,18 +134,18 @@ export default function TeacherDashboardPage({ t, onNavigate }) {
     const todayLabel = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
     return <div className="space-y-4 rounded-2xl bg-[#f2f7fc] p-3 sm:p-4">
-        <header className="relative overflow-hidden rounded-2xl border border-blue-100 bg-gradient-to-r from-[#eef8ff] via-[#e7f4ff] to-[#f2fbff] px-4 py-4 shadow-sm sm:px-5">
+        <header className="inoni-page-heading relative overflow-hidden rounded-2xl border px-4 py-4 shadow-sm sm:px-5">
             <div className="relative flex flex-wrap items-center justify-between gap-4">
                 <div className="flex min-w-0 items-center gap-3">
-                    <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-emerald-500 to-emerald-600 text-white shadow-md shadow-emerald-900/15"><Activity size={24} strokeWidth={2.5} /></span>
+                    <span className="inoni-page-heading-icon grid h-12 w-12 shrink-0 place-items-center rounded-xl"><Activity size={24} strokeWidth={2.5} /></span>
                     <div className="min-w-0">
-                        <p className="text-[10px] font-semibold text-slate-500">{t.app} <span className="px-1 text-slate-300">›</span> Overview</p>
-                        <h1 className="mt-0.5 font-display text-xl font-extrabold tracking-tight text-[#102e58] sm:text-2xl">Dashboard (Overview)</h1>
-                        <p className="mt-0.5 text-xs text-slate-600">Welcome back! Here is a summary of your students, subjects and activities.</p>
+                        <p className="inoni-page-heading-eyebrow">{t.app} <span className="px-1 text-white/50">›</span> Overview</p>
+                        <h1 className="inoni-page-heading-title font-display">Dashboard (Overview)</h1>
+                        <p className="inoni-page-heading-description">Welcome back! Here is a summary of your students, subjects and activities.</p>
                     </div>
                 </div>
-                <div className="inline-flex items-center gap-2 rounded-xl border border-blue-100 bg-white/80 px-3 py-2 text-[11px] font-semibold text-slate-700 shadow-sm">
-                    <CalendarDays size={15} className="text-blue-600" />{todayLabel}
+                <div className="inoni-page-heading-control inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-[11px] font-semibold shadow-sm">
+                    <CalendarDays size={15} />{todayLabel}
                 </div>
             </div>
         </header>
@@ -192,7 +193,7 @@ export default function TeacherDashboardPage({ t, onNavigate }) {
                 </article>)}
             </section>
 
-            <section className="grid gap-3 xl:grid-cols-2">
+            <section className="grid gap-3">
                 <Panel title="Marks overview (my students)" description="Average score, pass rate and fail rate by subject" icon={Activity}>
                     <ColumnChart className="mt-2" rows={marks} series={markSeries} maxValue={100} emptyText="Marks will appear after your students receive grades." />
                 </Panel>
@@ -203,7 +204,7 @@ export default function TeacherDashboardPage({ t, onNavigate }) {
 
             <section>
                 <SectionHeading title="Student attendance" description="Attendance records for students in your assigned classes." />
-                <div className="grid gap-3 xl:grid-cols-3">
+                <div className="grid gap-3">
                     <Panel title="Daily attendance" description="Student attendance status today" icon={CalendarCheck2}><ColumnChart className="mt-2" rows={attendanceCharts.daily} series={attendanceSeries} maxValue={attendanceCharts.dailyMax} emptyText="No student attendance records today." /></Panel>
                     <Panel title="Weekly attendance" description="Daily totals · last 7 days" icon={CalendarCheck2}><ColumnChart className="mt-2" rows={attendanceCharts.weekly} series={attendanceSeries} maxValue={attendanceCharts.weeklyMax} emptyText="No student attendance this week." /></Panel>
                     <Panel title="Monthly attendance" description="Weekly totals · this month" icon={CalendarCheck2}><ColumnChart className="mt-2" rows={attendanceCharts.monthly} series={attendanceSeries} maxValue={attendanceCharts.monthlyMax} emptyText="No student attendance this month." /></Panel>
@@ -239,7 +240,7 @@ export default function TeacherDashboardPage({ t, onNavigate }) {
                 </div>
             </Panel>
 
-            <section className="grid gap-3 xl:grid-cols-3">
+            <section className="grid gap-3">
                 <Panel title="My attendance chart" description="Your personal attendance by status." icon={CalendarDays}>
                     <PeriodTabs className="mt-3" value={attendancePeriod} onChange={setAttendancePeriod} />
                     <ColumnChart className="mt-2" rows={myAttendanceCharts[attendancePeriod]} series={attendanceSeries} emptyText="No personal attendance records for this period." />
@@ -317,7 +318,7 @@ function ColumnChart({ rows, maxValue, series = null, palette = 'blue', emptyTex
     const validRows = Array.isArray(rows) ? rows.filter((row) => (
         series ? series.some((item) => Number.isFinite(Number(row.values?.[item.key]))) : Number.isFinite(Number(row.value))
     )) : [];
-    if (!validRows.length) return <div className={`grid min-h-48 place-items-center text-center text-xs text-slate-400 ${className}`}>{emptyText}</div>;
+    if (!validRows.length) return <ChartPair rows={[]} series={series || []} className={className}><div className="grid min-h-48 place-items-center text-center text-xs text-slate-400">{emptyText}</div></ChartPair>;
 
     const width = Math.max(360, validRows.length * 38 + 48);
     const height = 220;
@@ -331,7 +332,8 @@ function ColumnChart({ rows, maxValue, series = null, palette = 'blue', emptyTex
     const colors = palette === 'yellow' ? ['#eab308', '#d6a21d', '#f2c94c', '#c99216'] : chartColors;
     const labelEvery = Math.max(1, Math.ceil(validRows.length / 10));
 
-    return <div className={`overflow-x-auto ${className}`}>
+    return <ChartPair rows={validRows} series={series || []} className={className}>
+        <div className="overflow-x-auto">
         {series && <div className="mb-3 flex flex-wrap justify-end gap-x-4 gap-y-1.5">
             {series.map((item) => <span key={item.key} className="inline-flex items-center gap-1.5 text-[10px] text-slate-500"><span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: item.color }} />{item.label}</span>)}
         </div>}
@@ -365,7 +367,8 @@ function ColumnChart({ rows, maxValue, series = null, palette = 'blue', emptyTex
                 </g>;
             })}
         </svg>
-    </div>;
+        </div>
+    </ChartPair>;
 }
 
 function LiveList({ title, icon: Icon, empty, rows, render }) {

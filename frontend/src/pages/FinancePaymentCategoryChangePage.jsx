@@ -262,14 +262,14 @@ export default function FinancePaymentCategoryChangePage() {
   };
 
   return <div className="mx-auto w-full max-w-7xl space-y-6 p-4 sm:p-8">
-    <section className="relative isolate overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#102f3a] via-[#175365] to-[#168594] p-6 text-white shadow-xl sm:p-9">
+    <section className="inoni-page-heading relative isolate overflow-hidden rounded-[2rem] p-6 text-white shadow-xl sm:p-9">
       <div className="pointer-events-none absolute -right-12 -top-24 -z-10 h-72 w-72 rounded-full border-[36px] border-white/5" />
       <div className="pointer-events-none absolute -bottom-32 right-40 -z-10 h-64 w-64 rounded-full bg-cyan-300/10 blur-3xl" />
       <div className="flex flex-wrap items-start justify-between gap-5">
         <div>
-          <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-semibold text-teal-100"><Sparkles size={14} /> Payment management</span>
-          <h1 className="mt-4 font-display text-3xl font-bold tracking-tight sm:text-4xl">Change Payment Category</h1>
-          <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-200">Move all or part of a student payment to the correct category. Review the balance impact before confirming; every change is recorded with a verifiable report.</p>
+          <span className="inoni-page-heading-eyebrow inline-flex items-center gap-2"><Sparkles size={14} /> Payment management</span>
+          <h1 className="inoni-page-heading-title mt-2 font-display">Change Payment Category</h1>
+          <p className="inoni-page-heading-description max-w-2xl">Move all or part of a student payment to the correct category. Review the balance impact before confirming; every change is recorded with a verifiable report.</p>
         </div>
         <div className="hidden rounded-2xl border border-white/15 bg-white/10 p-4 sm:block">
           <ArrowRightLeft size={26} className="text-teal-200" />

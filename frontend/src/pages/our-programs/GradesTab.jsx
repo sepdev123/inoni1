@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import api from '../../lib/api';
+import TablePaginationControls from '../../components/TablePagination';
+import useTablePagination from '../../components/useTablePagination';
 
 function getGradeBand(percentage) {
     if (percentage >= 90) return 'A';
@@ -22,6 +24,8 @@ export default function GradesTab({ subject, user }) {
     const filteredGrades = useMemo(() => {
         return (grades || []).filter((grade) => grade.subject === subject?.subjectName || !subject?.subjectName || String(grade.subjectId || '') === String(subjectId));
     }, [grades, subject, subjectId]);
+    const gradesPagination = useTablePagination(filteredGrades.length);
+    const visibleGrades = filteredGrades.slice(gradesPagination.startIndex, gradesPagination.endIndex);
 
     useEffect(() => {
         let active = true;
@@ -181,7 +185,7 @@ export default function GradesTab({ subject, user }) {
                     <tbody>
                         {loading ? (
                             <tr><td colSpan={4} className="px-4 py-5 text-center text-slate-500">Loading grades...</td></tr>
-                        ) : filteredGrades.length ? filteredGrades.map((row) => {
+                        ) : filteredGrades.length ? visibleGrades.map((row) => {
                             const percentage = row.maxScore ? Math.round((Number(row.score || 0) / Number(row.maxScore || 1)) * 100) : 0;
                             return (
                                 <tr key={row.id} className="border-t border-slate-200">
@@ -196,6 +200,7 @@ export default function GradesTab({ subject, user }) {
                         )}
                     </tbody>
                 </table>
+                <TablePaginationControls pagination={gradesPagination} />
             </div>
         </div>
     );

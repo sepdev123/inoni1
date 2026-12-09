@@ -3,6 +3,8 @@ import { Download, RefreshCw, Save, Wifi, WifiOff } from 'lucide-react';
 import { io } from 'socket.io-client';
 import api, { API_ORIGIN } from '../lib/api';
 import { listPendingMarks, removePendingMark, savePendingMark } from '../lib/gradingOfflineStore';
+import TablePaginationControls from './TablePagination';
+import useTablePagination from './useTablePagination';
 
 const TERMS = [
     { value: 'TERM_1', label: 'Term 1' },
@@ -410,6 +412,10 @@ export default function AcademicYearGrading({ role }) {
         ]),
     ), [assessmentId, gradebook.students]);
     const visibleTermResults = termResultScope === `${yearId}:${classId}:${term}` ? termResults : [];
+    const termResultsPagination = useTablePagination(visibleTermResults.length);
+    const visibleTermResultRows = visibleTermResults.slice(termResultsPagination.startIndex, termResultsPagination.endIndex);
+    const annualResultsPagination = useTablePagination(annualResults.length);
+    const visibleAnnualResultRows = annualResults.slice(annualResultsPagination.startIndex, annualResultsPagination.endIndex);
 
     if (loading) return <div className="rounded-2xl border border-slate-200 bg-white p-8 text-sm text-slate-600">Loading academic grading...</div>;
     return <div className="space-y-5">
@@ -552,13 +558,14 @@ export default function AcademicYearGrading({ role }) {
                     <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr>
                         <th className="px-4 py-3">Rank</th><th className="px-4 py-3">Student</th><th className="px-4 py-3">Weighted total</th><th className="px-4 py-3">Average</th>
                     </tr></thead>
-                    <tbody className="divide-y divide-slate-100">{visibleTermResults.map((result) => <tr key={result.studentId}>
+                    <tbody className="divide-y divide-slate-100">{visibleTermResultRows.map((result) => <tr key={result.studentId}>
                         <td className="px-4 py-3 font-bold">{result.rank}</td><td className="px-4 py-3">{result.fullName}</td>
                         <td className="px-4 py-3">{Number(result.totalMarks).toFixed(2)}</td><td className="px-4 py-3 font-bold">{Number(result.average).toFixed(2)}%</td>
                     </tr>)}
                     {!visibleTermResults.length && <tr><td colSpan="4" className="px-4 py-8 text-center text-slate-500">Term rankings appear after approval.</td></tr>}</tbody>
                 </table>
             </div>
+            <TablePaginationControls pagination={termResultsPagination} />
         </section>}
 
         {dosRole && <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -578,7 +585,7 @@ export default function AcademicYearGrading({ role }) {
                         <th className="px-4 py-3">Rank</th><th className="px-4 py-3">Student</th><th className="px-4 py-3">Term 1</th>
                         <th className="px-4 py-3">Term 2</th><th className="px-4 py-3">Term 3</th><th className="px-4 py-3">Annual</th><th className="px-4 py-3">Outcome</th>
                     </tr></thead>
-                    <tbody className="divide-y divide-slate-100">{annualResults.map((result) => <tr key={result.studentId}>
+                    <tbody className="divide-y divide-slate-100">{visibleAnnualResultRows.map((result) => <tr key={result.studentId}>
                         <td className="px-4 py-3 font-bold">{result.annualRank}</td><td className="px-4 py-3">{result.fullName}</td>
                         <td className="px-4 py-3">{Number(result.term1Average).toFixed(2)}%</td>
                         <td className="px-4 py-3">{Number(result.term2Average).toFixed(2)}%</td>
@@ -589,6 +596,7 @@ export default function AcademicYearGrading({ role }) {
                     {!annualResults.length && <tr><td colSpan="7" className="px-4 py-8 text-center text-slate-500">Annual results appear after Term 3 is approved and annual processing is complete.</td></tr>}</tbody>
                 </table>
             </div>
+            <TablePaginationControls pagination={annualResultsPagination} />
         </section>}
     </div>;
 }

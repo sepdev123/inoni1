@@ -97,8 +97,8 @@ export default function LoginPage({ t, language, onLanguageChange, initialIdenti
               {notice && <p className="mt-5 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-xs text-teal-800">{notice}</p>}
               {error && <p className="mt-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">{error}</p>}
               {step === 'password' && <form onSubmit={submitPassword} className="mt-7 grid gap-4">
-                <Input label="Username or email" value={form.identifier} onChange={update('identifier')} />
-                <label className="grid gap-2 text-xs font-semibold text-slate-700">Password
+                <Input label="Username or email" value={form.identifier} onChange={update('identifier')} labelSize="text-sm" />
+                <label className="grid gap-2 text-sm font-semibold text-slate-700">Password
                   <div className="relative">
                     <input type={showPassword ? 'text' : 'password'} value={form.password} onChange={update('password')} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 pr-11 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:ring-2 focus:ring-blue-100" />
                     <button type="button" onClick={() => setShowPassword((value) => !value)} className="absolute right-3 top-3 text-slate-400">{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button>
@@ -133,4 +133,4 @@ export default function LoginPage({ t, language, onLanguageChange, initialIdenti
   );
 }
 
-function Input({ label, value, onChange, type = 'text', inputMode, maxLength }) { return <label className="grid gap-2 text-xs font-semibold text-slate-700">{label === 'Username or email' ? 'Email or student admission code' : label}<input required value={value} onChange={onChange} type={type} inputMode={inputMode} maxLength={maxLength} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:ring-2 focus:ring-blue-100" /></label>; }
+function Input({ label, value, onChange, type = 'text', inputMode, maxLength, labelSize = 'text-xs' }) { return <label className={`grid gap-2 ${labelSize} font-semibold text-slate-700`}>{label === 'Username or email' ? 'Email or student admission code' : label}<input required value={value} onChange={onChange} type={type} inputMode={inputMode} maxLength={maxLength} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:ring-2 focus:ring-blue-100" /></label>; }

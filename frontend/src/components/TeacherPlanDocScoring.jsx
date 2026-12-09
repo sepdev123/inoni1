@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BarChart3, CheckCircle2, Clock3, Download, Eye, Filter, Pencil, Printer, Share2, X } from 'lucide-react';
+import ChartPair from './ChartPair';
 import api from '../lib/api';
 
 function getScore(plan) {
@@ -38,13 +39,15 @@ function Metric({ title, value, detail, icon: Icon, color }) {
 }
 
 function BarChart({ rows, valueKey = 'percentage', labelKey = 'teacherName', max = 100, empty = 'No scores are available yet.' }) {
-  return rows.length ? <div className="mt-4 flex h-44 items-end gap-3 overflow-x-auto border-b border-slate-200 px-2">
-    {rows.map((row, index) => <div key={`${row.planId}-${row.teacherId}-${row.subjectId}`} className="flex h-full min-w-12 flex-1 flex-col items-center justify-end gap-2">
-      <span className="text-[10px] font-bold text-slate-700">{Math.round(row[valueKey])}</span>
-      <div className="flex h-[75%] w-full items-end justify-center"><div className={`w-7 rounded-t-md transition-all ${index % 3 === 0 ? 'bg-emerald-500' : index % 3 === 1 ? 'bg-blue-500' : 'bg-orange-400'}`} style={{ height: `${Math.max(3, Math.min(100, row[valueKey] / max * 100))}%` }} /></div>
-      <span title={row[labelKey]} className="w-full truncate text-center text-[9px] text-slate-500">{row[labelKey]}</span>
-    </div>)}
-  </div> : <p className="grid min-h-32 place-items-center text-sm text-slate-400">{empty}</p>;
+  return <ChartPair rows={rows.map((row, index) => ({ label: row[labelKey] || `Item ${index + 1}`, value: row[valueKey], color: ['#00b67a', '#00a6e8', '#ff9800'][index % 3] }))}>
+    {rows.length ? <div className="mt-4 flex h-44 items-end gap-3 overflow-x-auto border-b border-slate-200 px-2">
+      {rows.map((row, index) => <div key={`${row.planId}-${row.teacherId}-${row.subjectId}`} className="flex h-full min-w-12 flex-1 flex-col items-center justify-end gap-2">
+        <span className="text-[10px] font-bold text-slate-700">{Math.round(row[valueKey])}</span>
+        <div className="flex h-[75%] w-full items-end justify-center"><div className={`w-7 rounded-t-md transition-all ${index % 3 === 0 ? 'bg-emerald-500' : index % 3 === 1 ? 'bg-blue-500' : 'bg-orange-400'}`} style={{ height: `${Math.max(3, Math.min(100, row[valueKey] / max * 100))}%` }} /></div>
+        <span title={row[labelKey]} className="w-full truncate text-center text-[9px] text-slate-500">{row[labelKey]}</span>
+      </div>)}
+    </div> : <p className="grid min-h-32 place-items-center text-sm text-slate-400">{empty}</p>}
+  </ChartPair>;
 }
 
 function PlanDetails({ item, plan, history, loading, error, tab, onTabChange, onClose, onSave, savingSubtopic, onDownload }) {

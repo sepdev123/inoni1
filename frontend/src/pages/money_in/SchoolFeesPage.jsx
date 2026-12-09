@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, BarChart3, Building2, FileText, Landmark, Plus, Printer, RefreshCw, TrendingDown, TrendingUp, Users, WalletCards } from 'lucide-react';
 import DataTable from '../../components/DataTable';
+import TablePaginationControls from '../../components/TablePagination';
+import useTablePagination from '../../components/useTablePagination';
 import api from '../../lib/api';
 
 const managerRoles = ['admin', 'dos', 'accountant'];
@@ -179,10 +181,11 @@ export default function SchoolFeesPage({ user, t, onBack, initialTab = 'payments
                 ? { title: 'Expenses', columns: [{ key: 'category', label: 'Category' }, { key: 'description', label: 'Description' }, { key: 'amount', label: 'Amount' }, { key: 'spentAt', label: 'Date' }], rows: expenses }
                 : { title: 'Budgets', columns: [{ key: 'name', label: 'Budget' }, { key: 'fiscalYear', label: 'Fiscal year' }, { key: 'amount', label: 'Amount' }, { key: 'status', label: 'Status' }], rows: budgets };
 
-    if (selectedClass) {
-        const selectedSummary = classSummaries.find((item) => item.className === selectedClass) || classSummaries[0];
-        const selectedStudents = selectedSummary?.students || [];
+    const selectedSummary = classSummaries.find((item) => item.className === selectedClass) || classSummaries[0];
+    const selectedStudents = selectedSummary?.students || [];
+    const feeRecordsPagination = useTablePagination(selectedStudents.length);
 
+    if (selectedClass) {
         return (
             <div className="finance-page space-y-6">
                 <button onClick={() => setSelectedClass('')} className="flex items-center gap-2 text-sm font-bold text-cyan-700 transition hover:text-cyan-900"><ArrowLeft size={17} /> Back to finance</button>
@@ -238,7 +241,7 @@ export default function SchoolFeesPage({ user, t, onBack, initialTab = 'payments
                                     const isFeeConfigured = feeAmount > 0;
                                     const status = !isFeeConfigured ? 'Fee not set' : paidAmount >= feeAmount ? 'Paid' : paidAmount > 0 ? 'Partial' : 'Unpaid';
                                     return (
-                                        <tr key={student.id} className={`transition hover:bg-cyan-100/60 ${index % 2 === 0 ? 'bg-cyan-50/60' : ''}`}>
+                                        <tr key={student.id} className={`transition hover:bg-cyan-100/60 ${index % 2 === 0 ? 'bg-cyan-50/60' : ''} ${index < feeRecordsPagination.startIndex || index >= feeRecordsPagination.endIndex ? 'inoni-pagination-row-hidden' : ''}`}>
                                             <td className="px-5 py-4 font-bold text-cyan-800">{index + 1}</td>
                                             <td className="px-5 py-4 font-semibold text-slate-800">{student.fullName || student.name || 'Student'}</td>
                                             <td className="px-5 py-4 text-slate-700">{isFeeConfigured ? money(feeAmount) : 'Not configured'}</td>
@@ -256,6 +259,7 @@ export default function SchoolFeesPage({ user, t, onBack, initialTab = 'payments
                             </tbody>
                         </table>
                     </div>
+                    <TablePaginationControls pagination={feeRecordsPagination} />
                 </section>
             </div>
         );
@@ -265,15 +269,15 @@ export default function SchoolFeesPage({ user, t, onBack, initialTab = 'payments
         <div className="finance-page space-y-7">
             <button onClick={onBack} className="flex items-center gap-2 text-sm font-bold text-cyan-700 transition hover:text-cyan-900"><ArrowLeft size={17} />{t.overview}</button>
 
-            <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#17333d] via-[#175365] to-[#168594] p-6 text-white shadow-xl shadow-cyan-950/10 sm:p-8">
+            <section className="inoni-page-heading relative overflow-hidden rounded-3xl p-6 text-white shadow-xl sm:p-8">
                 <div className="pointer-events-none absolute -right-12 -top-16 h-60 w-60 rounded-full border-[36px] border-white/5" />
                 <div className="flex flex-col justify-between gap-5 md:flex-row md:items-end">
                     <div className="relative flex items-center gap-4">
                         <div className="grid h-16 w-16 place-items-center rounded-2xl border border-white/15 bg-white/10 text-teal-100"><Landmark size={30} /></div>
                         <div>
-                            <p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-200">{t.app}</p>
-                            <h1 className="mt-2 font-display text-3xl font-bold sm:text-4xl">{workspaceTitle}</h1>
-                            <p className="mt-3 max-w-2xl text-base leading-7 text-slate-200">{workspaceDescription}</p>
+                            <p className="inoni-page-heading-eyebrow">{t.app}</p>
+                            <h1 className="inoni-page-heading-title font-display">{workspaceTitle}</h1>
+                            <p className="inoni-page-heading-description max-w-2xl">{workspaceDescription}</p>
                         </div>
                     </div>
 

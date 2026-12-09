@@ -5,9 +5,10 @@ const path = require('node:path');
 const multer = require('multer');
 const PDFDocument = require('pdfkit');
 const QRCode = require('qrcode');
+const sharp = require('sharp');
 
-const MANAGER_ROLES = ['admin', 'super_admin', 'school_admin', 'school_director', 'dos', 'accountant'];
-const ADMIN_APPROVER_ROLES = ['admin', 'super_admin', 'school_admin'];
+const MANAGER_ROLES = ['admin', 'school_admin', 'school_director', 'accountant'];
+const ADMIN_APPROVER_ROLES = ['admin', 'school_admin'];
 const BUDGET_UPLOAD_DIRECTORY = path.join(__dirname, 'uploads', 'budget-management');
 const DOCUMENT_TYPES = {
   'application/pdf': '.pdf',
@@ -53,8 +54,17 @@ function cents(value) {
   return result <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(result) : null;
 }
 
+function signedCents(value) {
+  const normalized = String(value ?? '0').trim();
+  if (!normalized.startsWith('-')) return cents(normalized);
+  const absoluteCents = cents(normalized.slice(1));
+  return absoluteCents === null ? null : -absoluteCents;
+}
+
 function amountString(valueInCents) {
-  return `${Math.floor(valueInCents / 100)}.${String(valueInCents % 100).padStart(2, '0')}`;
+  const sign = valueInCents < 0 ? '-' : '';
+  const absoluteCents = Math.abs(valueInCents);
+  return `${sign}${Math.floor(absoluteCents / 100)}.${String(absoluteCents % 100).padStart(2, '0')}`;
 }
 
 function calendarMonthIndex(value) {
@@ -77,6 +87,42 @@ function dateOnly(value) {
     return `${year}-${month}-${day}`;
   }
   return String(value ?? '').slice(0, 10);
+}
+
+async function academicPeriodError(db, { academicYear, academicTerm, duration, startDate, endDate }) {
+  const [[year]] = await db.query(`
+    SELECT start_date::text AS startDate, end_date::text AS endDate
+    FROM academic_years WHERE name = ?`,
+  [academicYear]);
+  if (!year) return 'Choose an academic year configured in the school calendar.';
+
+  const yearStart = dateOnly(year.startDate);
+  const yearEnd = dateOnly(year.endDate);
+  if (duration === 'annual' && (academicTerm || startDate !== yearStart || endDate !== yearEnd)) {
+    return 'An annual budget must use the full selected academic-year dates and cannot be assigned to one term.';
+  }
+
+  if (!academicTerm) {
+    return duration === 'term' ? 'Choose an academic term for a term budget.' : null;
+  }
+
+  const [[term]] = await db.query(`
+    SELECT term.start_date::text AS startDate, term.end_date::text AS endDate
+    FROM academic_year_terms term
+    JOIN academic_years year ON year.id = term.academic_year_id
+    WHERE year.name = ? AND term.name = ?`,
+  [academicYear, academicTerm]);
+  if (!term) return 'Choose a term configured for the selected academic year.';
+
+  const termStart = dateOnly(term.startDate);
+  const termEnd = dateOnly(term.endDate);
+  if (duration === 'term' && (startDate !== termStart || endDate !== termEnd)) {
+    return 'A term budget must use the selected academic term dates.';
+  }
+  if (startDate < termStart || endDate > termEnd) {
+    return 'The budget dates must fall within the selected academic term.';
+  }
+  return null;
 }
 
 function reference(prefix) {
@@ -140,7 +186,13 @@ function generateOfficialPdf({
       }
     };
 
-    document.font('Helvetica-Bold').fontSize(17).fillColor('#17333d').text(String(school.school_name || 'School'));
+    if (school.logoBuffer) {
+      document.image(school.logoBuffer, 48, 38, { fit: [48, 48] });
+      document.font('Helvetica-Bold').fontSize(17).fillColor('#17333d')
+        .text(String(school.school_name || 'School'), 110, 45, { width: 435 });
+    } else {
+      document.font('Helvetica-Bold').fontSize(17).fillColor('#17333d').text(String(school.school_name || 'School'));
+    }
     for (const contact of [school.address, [school.phone, school.email].filter(Boolean).join(' · ')]) {
       if (contact) document.font('Helvetica').fontSize(9).fillColor('#52636b').text(String(contact));
     }
@@ -266,6 +318,110 @@ function createBudgetRouter({
     });
   }
 
+  async function notifyBudgetUtilization(db, { schoolId, budgetId }) {
+    const [[budget]] = await db.query(`
+      SELECT budget.budget_reference AS reference, budget.approved_amount AS approvedAmount,
+        COALESCE(settings.contingency_threshold, 85) AS threshold,
+        COALESCE((
+          SELECT SUM(expense.approved_amount)
+          FROM budget_expenses expense
+          WHERE expense.school_id = budget.school_id AND expense.budget_id = budget.id
+            AND expense.status = 'approved'
+            AND expense.expense_date >= budget.start_date AND expense.expense_date <= budget.end_date
+        ), 0) AS approvedExpenses,
+        COALESCE((
+          SELECT SUM(source_expense.amount)
+          FROM budget_source_expense_links source_link
+          JOIN feeding_expenses source_expense
+            ON source_expense.id = source_link.source_transaction_id
+            AND source_expense.school_id = source_link.school_id
+          WHERE source_link.school_id = budget.school_id AND source_link.budget_id = budget.id
+            AND source_link.source_module = 'feeding'
+            AND source_expense.expense_date >= budget.start_date
+            AND source_expense.expense_date <= budget.end_date
+        ), 0) AS feedingExpenses,
+        COALESCE((
+          SELECT SUM(source_expense.amount)
+          FROM budget_finance_expense_links source_link
+          JOIN expenses source_expense
+            ON source_expense.id = source_link.source_expense_id
+            AND source_expense.school_id = source_link.school_id
+          WHERE source_link.school_id = budget.school_id AND source_link.budget_id = budget.id
+            AND source_expense.spent_at::date >= budget.start_date
+            AND source_expense.spent_at::date <= budget.end_date
+        ), 0) AS financeExpenses
+      FROM school_budgets budget
+      LEFT JOIN school_budget_settings settings ON settings.school_id = budget.school_id
+      WHERE budget.id = ? AND budget.school_id = ? AND budget.status = 'active'`,
+    [budgetId, schoolId]);
+    if (!budget) return;
+
+    const approvedCents = cents(budget.approvedAmount);
+    const expensesCents = cents(budget.approvedExpenses);
+    const feedingCents = cents(budget.feedingExpenses);
+    const financeCents = cents(budget.financeExpenses);
+    const thresholdCents = cents(budget.threshold);
+    if (approvedCents === null || expensesCents === null || feedingCents === null || financeCents === null || thresholdCents === null) {
+      throw new Error('Could not calculate budget utilization for notifications.');
+    }
+    if (approvedCents <= 0) return;
+
+    const committedCents = BigInt(expensesCents) + BigInt(feedingCents) + BigInt(financeCents);
+    if (committedCents > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw new Error('Budget utilization exceeds the supported financial calculation range.');
+    }
+    const approvedBudgetCents = BigInt(approvedCents);
+    const thresholdBasisPoints = BigInt(thresholdCents);
+    const thresholdReached = committedCents * 10000n >= approvedBudgetCents * thresholdBasisPoints;
+    const thresholdExceeded = committedCents * 10000n > approvedBudgetCents * thresholdBasisPoints;
+    const limitExceeded = committedCents > approvedBudgetCents;
+    const events = [];
+    if (thresholdReached) {
+      events.push({
+        eventType: 'budget_approaching_limit',
+        message: `Budget ${budget.reference} has committed ${amountString(Number(committedCents))} RWF, reaching its configured ${Number(budget.threshold)}% warning threshold.`,
+      });
+    }
+    if (thresholdExceeded) {
+      events.push({
+        eventType: 'budget_threshold_exceeded',
+        message: `Budget ${budget.reference} has committed more than its configured ${Number(budget.threshold)}% warning threshold.`,
+      });
+    }
+    if (limitExceeded) {
+      events.push({
+        eventType: 'budget_limit_exceeded',
+        message: `Budget ${budget.reference} commitments of ${amountString(Number(committedCents))} RWF exceed its approved amount of ${amountString(approvedCents)} RWF.`,
+      });
+    }
+    if (!events.length) return;
+
+    const roles = ['accountant', 'school_admin', 'school_director'];
+    const recipientIds = new Set();
+    for (const role of roles) {
+      const [recipients] = await db.query(`
+        SELECT id FROM users WHERE school_id = ? AND role = ? AND is_active = TRUE`,
+      [schoolId, role]);
+      for (const recipient of recipients) recipientIds.add(recipient.id);
+    }
+
+    for (const event of events) {
+      for (const userId of recipientIds) {
+        const [existing] = await db.query(`
+          SELECT id FROM budget_notifications
+          WHERE school_id = ? AND recipient_id = ? AND record_type = 'budget'
+            AND record_id = ? AND event_type = ? AND channel = 'in_app'
+          LIMIT 1`,
+        [schoolId, userId, budgetId, event.eventType]);
+        if (existing.length) continue;
+        await recordBudgetNotification(db, {
+          schoolId, userId, recordType: 'budget', recordId: budgetId,
+          recordReference: budget.reference, ...event,
+        });
+      }
+    }
+  }
+
   async function deliverQueuedBudgetNotifications() {
     if (typeof sendNotificationToUser !== 'function' || deliveringBudgetNotifications) return;
     deliveringBudgetNotifications = true;
@@ -363,7 +519,7 @@ function createBudgetRouter({
         ? runWithSchoolContext({ platformAdmin: true }, processOutbox)
         : processOutbox();
       delivery.catch((error) => {
-        console.error(`[FKAMS budget notification] Outbox processing failed: ${error.message}`);
+        console.error('[FKAMS budget notification] Outbox processing failed:', error);
       });
     }, 5000);
     deliveryTimer.unref();
@@ -414,6 +570,50 @@ function createBudgetRouter({
       ${category.sourceModule === 'school_fees' ? 'JOIN students student ON student.id = payment.student_id' : ''}
       WHERE ${paymentConditions.join(' AND ')}`,
     paymentValues);
+    let netReceived = received.total;
+    let refunds = null;
+    if (category.sourceModule === 'school_fees') {
+      const refundConditions = ['school_id = ?'];
+      const refundValues = [schoolId];
+      if (period.startDate) {
+        refundConditions.push('refund_date >= ?');
+        refundValues.push(period.startDate);
+      }
+      if (period.endDate) {
+        refundConditions.push('refund_date <= ?');
+        refundValues.push(period.endDate);
+      }
+      const [[refundTotals]] = await db.query(`
+        SELECT COALESCE(SUM(amount), 0) AS total
+        FROM school_fee_refunds WHERE ${refundConditions.join(' AND ')}`,
+      refundValues);
+      const reversalConditions = ['reversal.school_id = ?'];
+      const reversalValues = [schoolId];
+      if (period.startDate) {
+        reversalConditions.push('reversal.reversal_date >= ?');
+        reversalValues.push(period.startDate);
+      }
+      if (period.endDate) {
+        reversalConditions.push('reversal.reversal_date <= ?');
+        reversalValues.push(period.endDate);
+      }
+      const [[reversalTotals]] = await db.query(`
+        SELECT COALESCE(SUM(refund.amount), 0) AS total
+        FROM school_fee_refund_reversals reversal
+        JOIN school_fee_refunds refund
+          ON refund.id = reversal.fee_refund_id AND refund.school_id = reversal.school_id
+        WHERE ${reversalConditions.join(' AND ')}`,
+      reversalValues);
+      const receivedCents = cents(received.total);
+      const refundAmountCents = cents(refundTotals?.total ?? '0');
+      const reversalCents = cents(reversalTotals?.total ?? '0');
+      if (receivedCents === null || refundAmountCents === null || reversalCents === null) {
+        throw new Error('Could not reconcile school-fee receipts and refunds.');
+      }
+      const refundCents = refundAmountCents - reversalCents;
+      netReceived = amountString(receivedCents - refundCents);
+      refunds = amountString(refundCents);
+    }
     const invoiceSchoolPredicate = category.sourceModule === 'school_fees'
       ? 'student.school_id = ?'
       : 'invoice.school_id = ?';
@@ -473,9 +673,9 @@ function createBudgetRouter({
     return {
       expected: invoices.total,
       invoiced: invoices.total,
-      received: received.total,
+      received: netReceived,
       outstanding: unpaid.total,
-      refunds: null,
+      refunds,
     };
   }
 
@@ -512,7 +712,7 @@ function createBudgetRouter({
         return res.status(409).json({ error: 'Only pending expenses can be cancelled. Approved or paid expenses require a correction workflow.' });
       }
       if (Number(expense.createdBy) !== Number(req.user.sub)
-        && !['admin', 'super_admin', 'school_admin'].includes(req.user.role)) {
+        && !['admin', 'school_admin'].includes(req.user.role)) {
         await connection.rollback();
         return res.status(403).json({ error: 'Only the requester or a school administrator can cancel this expense.' });
       }
@@ -572,15 +772,21 @@ function createBudgetRouter({
         budget.description,
         budget.created_by AS createdBy, creator.full_name AS creatorName,
         budget.created_at AS createdAt, budget.updated_at AS updatedAt,
-        COALESCE(expense_totals.commitments, 0) + COALESCE(expense_totals.source_paid, 0) AS commitments,
-        COALESCE(expense_totals.paid, 0) + COALESCE(expense_totals.source_paid, 0) AS paidExpenses
+        COALESCE(expense_totals.commitments, 0) + COALESCE(expense_totals.source_paid, 0)
+          + COALESCE(expense_totals.finance_paid, 0) AS commitments,
+        COALESCE(expense_totals.paid, 0) + COALESCE(expense_totals.source_paid, 0)
+          + COALESCE(expense_totals.finance_paid, 0) AS paidExpenses
       FROM school_budgets budget
       JOIN budget_finance_categories category ON category.id = budget.finance_category_id
       LEFT JOIN budget_financial_years financialYear
         ON financialYear.id = budget.financial_year_id AND financialYear.school_id = budget.school_id
       JOIN users creator ON creator.id = budget.created_by
       LEFT JOIN LATERAL (
-        SELECT SUM(CASE WHEN expense.status = 'approved' THEN expense.approved_amount ELSE 0 END) AS commitments,
+        SELECT SUM(CASE
+          WHEN expense.status = 'approved' THEN expense.approved_amount
+          WHEN expense.status = 'pending' THEN expense.requested_amount
+          ELSE 0
+        END) AS commitments,
           COALESCE((SELECT SUM(payment.amount)
             FROM budget_expense_payments payment
             JOIN budget_expenses paid_expense ON paid_expense.id = payment.expense_id
@@ -596,7 +802,17 @@ function createBudgetRouter({
             WHERE source_link.school_id = budget.school_id
               AND source_link.budget_id = budget.id
               AND source_link.source_module = 'feeding'
-          ), 0) AS source_paid
+          ), 0) AS source_paid,
+          COALESCE((SELECT SUM(source_expense.amount)
+            FROM budget_finance_expense_links source_link
+            JOIN expenses source_expense
+              ON source_expense.id = source_link.source_expense_id
+              AND source_expense.school_id = source_link.school_id
+            WHERE source_link.school_id = budget.school_id
+              AND source_link.budget_id = budget.id
+              AND source_expense.spent_at::date >= budget.start_date
+              AND source_expense.spent_at::date <= budget.end_date
+          ), 0) AS finance_paid
         FROM budget_expenses expense WHERE expense.budget_id = budget.id
       ) expense_totals ON TRUE
       WHERE budget.school_id = ?
@@ -662,6 +878,29 @@ function createBudgetRouter({
       ORDER BY expense.expense_date DESC, expense.id DESC
       LIMIT 500`,
     [schoolId]);
+    const [financeExpenses] = await pool.query(`
+      SELECT expense.id AS sourceExpenseId, expense.spent_at::date AS occurredAt,
+        expense.category, expense.description, expense.amount,
+        recorder.full_name AS recordedBy,
+        source_link.budget_id AS linkedBudgetId,
+        linked_budget.budget_reference AS linkedBudgetReference,
+        linked_budget.department AS linkedDepartment,
+        linked_category.name AS linkedFinanceCategory
+      FROM expenses expense
+      JOIN users recorder ON recorder.id = expense.recorded_by
+      LEFT JOIN budget_finance_expense_links source_link
+        ON source_link.school_id = expense.school_id
+        AND source_link.source_expense_id = expense.id
+      LEFT JOIN school_budgets linked_budget
+        ON linked_budget.school_id = source_link.school_id
+        AND linked_budget.id = source_link.budget_id
+      LEFT JOIN budget_finance_categories linked_category
+        ON linked_category.school_id = linked_budget.school_id
+        AND linked_category.id = linked_budget.finance_category_id
+      WHERE expense.school_id = ?
+      ORDER BY expense.spent_at DESC, expense.id DESC
+      LIMIT 500`,
+    [schoolId]);
 
     const income = [];
     for (const category of categories) {
@@ -685,33 +924,39 @@ function createBudgetRouter({
       .reduce((total, row) => total + (cents(row[key]) || 0), 0);
     const activeBudget = (budget) => budget.status === 'active';
     const approvedExpenses = (expense) => expense.status === 'approved';
-    const totalIncomeCents = income.reduce((total, row) => total + (cents(row.received) || 0), 0);
+    const totalIncomeCents = income.reduce((total, row) => total + (signedCents(row.received) || 0), 0);
     const outstandingIncomeCents = income.reduce((total, row) => total + (cents(row.outstanding) || 0), 0);
     const availableBudgetCents = income.reduce((total, row) => (
-      total + Math.max(0, (cents(row.received) || 0) - (allocationBySource.get(row.category) || 0))
+      total + Math.max(0, (signedCents(row.received) || 0) - (allocationBySource.get(row.category) || 0))
     ), 0);
     const plannedCents = sum(budgets, 'plannedAmount');
     const approvedCents = sum(budgets, 'approvedAmount', activeBudget);
     const linkedSourcePaidCents = sum(sourceExpenses.filter((expense) => expense.linkedBudgetId), 'amount');
-    const paidCents = sum(expenses, 'paidAmount') + linkedSourcePaidCents;
-    const commitmentsCents = sum(expenses, 'approvedAmount', approvedExpenses) + linkedSourcePaidCents;
-    const outstandingExpenseCents = Math.max(0, commitmentsCents - paidCents);
+    const linkedFinancePaidCents = sum(financeExpenses.filter((expense) => expense.linkedBudgetId), 'amount');
+    const paidExpenseCents = sum(expenses, 'paidAmount');
+    const paidCents = paidExpenseCents + linkedSourcePaidCents + linkedFinancePaidCents;
+    const approvedExpenseCommitmentsCents = sum(expenses, 'approvedAmount', approvedExpenses);
+    const pendingExpenseCommitmentsCents = sum(expenses, 'requestedAmount', (expense) => expense.status === 'pending');
+    const commitmentsCents = approvedExpenseCommitmentsCents + pendingExpenseCommitmentsCents
+      + linkedSourcePaidCents + linkedFinancePaidCents;
+    const outstandingApprovedExpenseCents = Math.max(0, approvedExpenseCommitmentsCents - paidExpenseCents);
+    const outstandingCommitmentsCents = Math.max(0, commitmentsCents - paidCents);
     const remainingCents = Math.max(0, approvedCents - commitmentsCents);
     const pendingBudgets = budgets.filter((budget) => budget.status.startsWith('pending_')).length;
     const pendingExpenses = expenses.filter((expense) => expense.status === 'pending').length;
     const overruns = budgets.filter((budget) => (
-      budget.status === 'active' && (cents(budget.paidExpenses) || 0) > (cents(budget.approvedAmount) || 0)
+      budget.status === 'active' && (cents(budget.commitments) || 0) > (cents(budget.approvedAmount) || 0)
     )).length;
     res.json({
-      categories, financialYears, academicYears, academicTerms, sourceExpenses,
+      categories, financialYears, academicYears, academicTerms, sourceExpenses, financeExpenses,
       budgets, expenses, income, manualIncome,
       settings: { contingencyThreshold: Number(budgetSettings?.contingencyThreshold ?? 85) },
       summary: {
         plannedBudget: amountString(plannedCents),
         approvedBudget: amountString(approvedCents),
         paidExpenses: amountString(paidCents),
-        outstandingApprovedExpenses: amountString(outstandingExpenseCents),
-        committedAmount: amountString(commitmentsCents),
+        outstandingApprovedExpenses: amountString(outstandingApprovedExpenseCents),
+        committedAmount: amountString(outstandingCommitmentsCents),
         availableBudget: amountString(availableBudgetCents),
         incomeReceived: amountString(totalIncomeCents),
         outstandingIncome: amountString(outstandingIncomeCents),
@@ -723,7 +968,7 @@ function createBudgetRouter({
     });
   });
 
-  router.post('/financial-years', authorize('admin', 'super_admin', 'school_admin'), async (req, res) => {
+  router.post('/financial-years', authorize('admin', 'school_admin'), async (req, res) => {
     const schoolId = schoolIdFor(req, res);
     if (!schoolId) return;
     const name = String(req.body?.name || '').trim();
@@ -908,7 +1153,7 @@ function createBudgetRouter({
     }
   });
 
-  router.patch('/financial-years/:id', authorize('admin', 'super_admin', 'school_admin'), async (req, res) => {
+  router.patch('/financial-years/:id', authorize('admin', 'school_admin'), async (req, res) => {
     const schoolId = schoolIdFor(req, res);
     if (!schoolId) return;
     const financialYearId = positiveInteger(req.params.id);
@@ -983,7 +1228,7 @@ function createBudgetRouter({
     }
   });
 
-  router.put('/settings', authorize('admin', 'super_admin', 'school_admin'), async (req, res) => {
+  router.put('/settings', authorize('admin', 'school_admin'), async (req, res) => {
     const schoolId = schoolIdFor(req, res);
     if (!schoolId) return;
     const threshold = Number(req.body?.contingencyThreshold);
@@ -1009,7 +1254,7 @@ function createBudgetRouter({
     res.json({ message: 'Budget contingency threshold updated.', contingencyThreshold: threshold });
   });
 
-  router.post('/categories', authorize('admin', 'super_admin', 'school_admin'), async (req, res) => {
+  router.post('/categories', authorize('admin', 'school_admin'), async (req, res) => {
     const schoolId = schoolIdFor(req, res);
     if (!schoolId) return;
     const name = String(req.body?.name || '').trim();
@@ -1029,6 +1274,101 @@ function createBudgetRouter({
       next: { name, categoryType },
     });
     res.status(201).json({ id: inserted.insertId, message: 'Finance category created.' });
+  });
+
+  router.post('/finance-expenses/:id/link', authorize(...MANAGER_ROLES), async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    if (!schoolId) return;
+    const sourceExpenseId = positiveInteger(req.params.id);
+    const budgetId = positiveInteger(req.body?.budgetId);
+    if (!sourceExpenseId || !budgetId || req.body?.confirmNoDuplicate !== true) {
+      return res.status(400).json({ error: 'Choose a budget and confirm that this expense is not recorded in another expense ledger.' });
+    }
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const lockIds = [sourceExpenseId, budgetId].sort((left, right) => left - right);
+      await connection.query(
+        'SELECT pg_advisory_xact_lock(?, ?), pg_advisory_xact_lock(?, ?)',
+        [schoolId, lockIds[0], schoolId, lockIds[1]],
+      );
+      const [[budget]] = await connection.query(`
+        SELECT budget.id, budget.budget_reference AS reference,
+          budget.start_date::text AS startDate, budget.end_date::text AS endDate
+        FROM school_budgets budget
+        JOIN budget_finance_categories category
+          ON category.id = budget.finance_category_id AND category.school_id = budget.school_id
+          AND category.category_type IN ('expense', 'mixed')
+        WHERE budget.id = ? AND budget.school_id = ? AND budget.status = 'active'
+        FOR UPDATE OF budget`,
+      [budgetId, schoolId]);
+      if (!budget) {
+        await connection.rollback();
+        return res.status(400).json({ error: 'Choose an active expense budget in this school.' });
+      }
+      const [[expense]] = await connection.query(`
+        SELECT id, category, description, amount, spent_at::date AS occurredAt
+        FROM expenses WHERE id = ? AND school_id = ? FOR SHARE`,
+      [sourceExpenseId, schoolId]);
+      if (!expense) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Finance source expense not found.' });
+      }
+      if (dateOnly(expense.occurredAt) < dateOnly(budget.startDate)
+        || dateOnly(expense.occurredAt) > dateOnly(budget.endDate)) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'The finance expense date is outside the selected budget period.' });
+      }
+      const [[duplicate]] = await connection.query(`
+        SELECT 'budget' AS source
+        FROM budget_expenses existing
+        WHERE existing.school_id = ? AND existing.expense_date = ?::date
+          AND existing.requested_amount = ? AND existing.status <> 'cancelled'
+          AND (LOWER(BTRIM(existing.title)) = LOWER(BTRIM(?))
+            OR LOWER(BTRIM(existing.description)) = LOWER(BTRIM(?)))
+        UNION ALL
+        SELECT 'feeding' AS source
+        FROM feeding_expenses existing
+        WHERE existing.school_id = ? AND existing.expense_date = ?::date
+          AND existing.amount = ? AND LOWER(BTRIM(existing.description)) = LOWER(BTRIM(?))
+        LIMIT 1`,
+      [schoolId, expense.occurredAt, expense.amount, expense.description, expense.description,
+        schoolId, expense.occurredAt, expense.amount, expense.description]);
+      if (duplicate) {
+        await connection.rollback();
+        return res.status(409).json({ error: `A matching ${duplicate.source} expense already exists for this date and amount. Resolve the duplicate before linking.` });
+      }
+      const [existing] = await connection.query(`
+        SELECT id FROM budget_finance_expense_links
+        WHERE school_id = ? AND source_expense_id = ?`,
+      [schoolId, sourceExpenseId]);
+      if (existing.length) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'This finance expense is already linked to a budget.' });
+      }
+      const [inserted] = await connection.query(`
+        INSERT INTO budget_finance_expense_links
+          (school_id, budget_id, source_expense_id, created_by)
+        VALUES (?, ?, ?, ?)`,
+      [schoolId, budgetId, sourceExpenseId, positiveInteger(req.user.sub)]);
+      await addAudit(connection, {
+        schoolId, recordType: 'finance_expense_link', recordId: inserted.insertId,
+        recordReference: `FIN-EXP-${sourceExpenseId}`, action: 'linked_to_budget', actor: req.user,
+        next: {
+          sourceExpenseId, category: expense.category, amount: expense.amount,
+          occurredAt: expense.occurredAt, budgetId, budgetReference: budget.reference,
+        },
+      });
+      await notifyBudgetUtilization(connection, { schoolId, budgetId });
+      await connection.commit();
+      res.status(201).json({ id: inserted.insertId, message: 'Finance expense linked to budget.' });
+    } catch (error) {
+      await connection.rollback();
+      if (error.code === '23505') return res.status(409).json({ error: 'This finance expense has already been linked to a budget.' });
+      throw error;
+    } finally {
+      connection.release();
+    }
   });
 
   router.post('/source-expenses/:id/link', authorize(...MANAGER_ROLES), async (req, res) => {
@@ -1098,6 +1438,7 @@ function createBudgetRouter({
           budgetReference: budget.reference, amount: expense.amount, occurredAt: expense.occurredAt,
         },
       });
+      await notifyBudgetUtilization(connection, { schoolId, budgetId });
       await connection.commit();
       res.status(201).json({ id: inserted.insertId, message: 'Existing feeding expense linked to the budget. Its stock movement was not counted as another cash expense.' });
     } catch (error) {
@@ -1174,6 +1515,13 @@ function createBudgetRouter({
         const [rows] = await pool.query(`
           SELECT payment.id AS "transactionId", payment.reference,
             payment.amount, payment.paid_at AS "occurredAt",
+            ${isSchoolFee ? `COALESCE((SELECT SUM(refund.amount)
+              FROM school_fee_refunds refund
+              WHERE refund.school_id = student.school_id AND refund.fee_payment_id = payment.id
+                AND NOT EXISTS (
+                  SELECT 1 FROM school_fee_refund_reversals reversal
+                  WHERE reversal.school_id = refund.school_id AND reversal.fee_refund_id = refund.id
+                )), 0)` : '0'} AS "refundedAmount",
             student.id AS "studentId", student.full_name AS "studentName",
             student.academic_year AS "academicYear",
             category.id AS "categoryId", category.name AS category,
@@ -1181,11 +1529,51 @@ function createBudgetRouter({
           FROM ${source[0]} payment
           JOIN students student ON student.id = payment.student_id
           JOIN budget_finance_categories category ON category.id = ? AND category.school_id = student.school_id
-          WHERE student.school_id = ? AND student.status = 'active'
-            AND ${isSchoolFee ? '(payment.school_id = student.school_id OR payment.school_id IS NULL)' : 'payment.school_id = student.school_id'}
+          WHERE student.school_id = ?
+            AND ${isSchoolFee
+              ? '(payment.school_id = student.school_id OR payment.school_id IS NULL)'
+              : "student.status = 'active' AND payment.school_id = student.school_id"}
           ORDER BY payment.paid_at DESC, payment.id DESC LIMIT 300`,
         [category.id, schoolId]);
         transactions.push(...rows.map((row) => ({ ...row, transactionType: 'source_payment' })));
+        if (isSchoolFee) {
+          const [refundRows] = await pool.query(`
+            SELECT refund.id AS "transactionId", refund.refund_reference AS reference,
+              -refund.amount AS amount, refund.refund_date AS "occurredAt",
+              fee.reference AS "feePaymentReference", fee.id AS "feePaymentId",
+              EXISTS (SELECT 1 FROM school_fee_refund_reversals reversal
+                WHERE reversal.school_id = refund.school_id AND reversal.fee_refund_id = refund.id) AS "isReversed",
+              student.id AS "studentId", student.full_name AS "studentName",
+              student.academic_year AS "academicYear",
+              category.id AS "categoryId", category.name AS category,
+              category.source_module AS "sourceModule"
+            FROM school_fee_refunds refund
+            JOIN fees fee ON fee.id = refund.fee_payment_id AND fee.school_id = refund.school_id
+            JOIN students student ON student.id = fee.student_id AND student.school_id = refund.school_id
+            JOIN budget_finance_categories category ON category.id = ? AND category.school_id = refund.school_id
+            WHERE refund.school_id = ?
+            ORDER BY refund.refund_date DESC, refund.id DESC LIMIT 300`,
+          [category.id, schoolId]);
+          transactions.push(...refundRows.map((row) => ({ ...row, transactionType: 'school_fee_refund' })));
+          const [reversalRows] = await pool.query(`
+            SELECT reversal.id AS "transactionId", reversal.reversal_reference AS reference,
+              refund.amount, reversal.reversal_date AS "occurredAt",
+              refund.refund_reference AS "refundReference",
+              student.id AS "studentId", student.full_name AS "studentName",
+              student.academic_year AS "academicYear",
+              category.id AS "categoryId", category.name AS category,
+              category.source_module AS "sourceModule"
+            FROM school_fee_refund_reversals reversal
+            JOIN school_fee_refunds refund
+              ON refund.id = reversal.fee_refund_id AND refund.school_id = reversal.school_id
+            JOIN fees fee ON fee.id = refund.fee_payment_id AND fee.school_id = refund.school_id
+            JOIN students student ON student.id = fee.student_id AND student.school_id = reversal.school_id
+            JOIN budget_finance_categories category ON category.id = ? AND category.school_id = reversal.school_id
+            WHERE reversal.school_id = ?
+            ORDER BY reversal.reversal_date DESC, reversal.id DESC LIMIT 300`,
+          [category.id, schoolId]);
+          transactions.push(...reversalRows.map((row) => ({ ...row, transactionType: 'school_fee_refund_reversal' })));
+        }
       } else {
         const [rows] = await pool.query(`
           SELECT income.id AS "transactionId", income.payment_reference AS reference,
@@ -1207,12 +1595,149 @@ function createBudgetRouter({
     res.json({ transactions: transactions.slice(0, 500), accountingBasis: 'cash_received' });
   });
 
+  router.post('/fee-refunds', authorize(...MANAGER_ROLES), async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    if (!schoolId) return;
+    const feePaymentId = positiveInteger(req.body?.feePaymentId);
+    const refundCents = cents(req.body?.amount);
+    const refundReference = String(req.body?.refundReference || '').trim();
+    const refundDate = String(req.body?.refundDate || '');
+    const reason = String(req.body?.reason || '').trim();
+    if (!feePaymentId || !refundCents || !refundReference || refundReference.length > 120
+      || !validDate(refundDate) || !reason || reason.length > 1000) {
+      return res.status(400).json({ error: 'Choose a fee payment and enter a positive refund, unique reference, valid date, and reason.' });
+    }
+
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [[payment]] = await connection.query(`
+        SELECT payment.id, payment.reference, payment.amount, payment.paid_at::date AS paidDate
+        FROM fees payment
+        JOIN students student ON student.id = payment.student_id
+          AND student.school_id = payment.school_id
+        WHERE payment.id = ? AND payment.school_id = ? AND student.school_id = ?
+        FOR UPDATE OF payment`,
+      [feePaymentId, schoolId, schoolId]);
+      if (!payment) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'School-fee payment not found in this school.' });
+      }
+      if (refundDate < dateOnly(payment.paidDate)) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'The refund date cannot be earlier than the original fee payment.' });
+      }
+      const [[refundTotals]] = await connection.query(`
+        SELECT COALESCE(SUM(refund.amount), 0) AS total
+        FROM school_fee_refunds refund
+        WHERE refund.school_id = ? AND refund.fee_payment_id = ?
+          AND NOT EXISTS (
+            SELECT 1 FROM school_fee_refund_reversals reversal
+            WHERE reversal.school_id = refund.school_id AND reversal.fee_refund_id = refund.id
+          )`,
+      [schoolId, feePaymentId]);
+      const paidCents = cents(payment.amount);
+      const refundedCents = cents(refundTotals?.total ?? '0');
+      if (paidCents === null || refundedCents === null || refundCents > paidCents - refundedCents) {
+        await connection.rollback();
+        return res.status(409).json({
+          error: `Refund exceeds the unrefunded payment balance of ${amountString(Math.max(0, (paidCents || 0) - (refundedCents || 0)))} RWF.`,
+        });
+      }
+      const [inserted] = await connection.query(`
+        INSERT INTO school_fee_refunds
+          (school_id, fee_payment_id, amount, refund_reference, refund_date, reason, recorded_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [schoolId, feePaymentId, amountString(refundCents), refundReference, refundDate, reason, positiveInteger(req.user.sub)]);
+      await addAudit(connection, {
+        schoolId, recordType: 'school_fee_refund', recordId: inserted.insertId,
+        recordReference: refundReference, action: 'recorded', actor: req.user,
+        next: {
+          feePaymentId, feePaymentReference: payment.reference,
+          amount: amountString(refundCents), refundDate, reason,
+        },
+      });
+      await connection.commit();
+      res.status(201).json({ id: inserted.insertId, message: 'School-fee refund recorded.' });
+    } catch (error) {
+      await connection.rollback();
+      if (error.code === '23505') return res.status(409).json({ error: 'That refund reference is already recorded in this school.' });
+      throw error;
+    } finally {
+      connection.release();
+    }
+  });
+
+  router.post('/fee-refunds/:id/reversal', authorize(...MANAGER_ROLES), async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    if (!schoolId) return;
+    const refundId = positiveInteger(req.params.id);
+    const reversalDate = String(req.body?.reversalDate || '');
+    const reason = String(req.body?.reason || '').trim();
+    if (!refundId || !validDate(reversalDate) || !reason || reason.length > 1000) {
+      return res.status(400).json({ error: 'Choose a valid reversal date and enter a reason.' });
+    }
+
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [[refund]] = await connection.query(`
+        SELECT refund.id, refund.refund_reference AS reference, refund.amount,
+          refund.refund_date::text AS refundDate, payment.reference AS feePaymentReference
+        FROM school_fee_refunds refund
+        JOIN fees payment ON payment.id = refund.fee_payment_id AND payment.school_id = refund.school_id
+        WHERE refund.id = ? AND refund.school_id = ?
+        FOR UPDATE OF refund`,
+      [refundId, schoolId]);
+      if (!refund) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'School-fee refund not found in this school.' });
+      }
+      if (reversalDate < dateOnly(refund.refundDate)) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'The reversal date cannot be earlier than the original refund.' });
+      }
+      const [[existingReversal]] = await connection.query(`
+        SELECT id FROM school_fee_refund_reversals
+        WHERE school_id = ? AND fee_refund_id = ?`,
+      [schoolId, refundId]);
+      if (existingReversal) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'This school-fee refund has already been reversed.' });
+      }
+      const reversalReference = `SFR-REV-${refundId}`;
+      const [inserted] = await connection.query(`
+        INSERT INTO school_fee_refund_reversals
+          (school_id, fee_refund_id, reversal_reference, reversal_date, reason, recorded_by)
+        VALUES (?, ?, ?, ?, ?, ?)`,
+      [schoolId, refundId, reversalReference, reversalDate, reason, positiveInteger(req.user.sub)]);
+      await addAudit(connection, {
+        schoolId, recordType: 'school_fee_refund_reversal', recordId: inserted.insertId,
+        recordReference: reversalReference, action: 'recorded', actor: req.user,
+        previous: { refundId, refundReference: refund.reference, amount: refund.amount, status: 'active' },
+        next: { refundId, refundReference: refund.reference, amount: refund.amount, status: 'reversed', reversalDate },
+        reason,
+      });
+      await connection.commit();
+      res.status(201).json({ id: inserted.insertId, reference: reversalReference, message: 'School-fee refund reversal recorded.' });
+    } catch (error) {
+      await connection.rollback();
+      if (error.code === '23505') return res.status(409).json({ error: 'This school-fee refund has already been reversed.' });
+      throw error;
+    } finally {
+      connection.release();
+    }
+  });
+
   router.post('/budgets', authorize(...MANAGER_ROLES), async (req, res) => {
     const schoolId = schoolIdFor(req, res);
     if (!schoolId) return;
     const body = req.body || {};
     const title = String(body.title || '').trim();
     const academicYear = String(body.academicYear || '').trim();
+    const academicTerm = String(body.academicTerm || '').trim();
+    const department = String(body.department || '').trim();
+    const description = String(body.description || '').trim();
     const fundingSource = String(body.fundingSource || '').trim();
     const amount = cents(body.plannedAmount);
     const categoryId = positiveInteger(body.financeCategoryId);
@@ -1220,6 +1745,7 @@ function createBudgetRouter({
     const contingencyPercent = Number(body.contingencyPercent ?? 15);
     const duration = String(body.duration || '');
     if (!title || title.length > 160 || !academicYear || academicYear.length > 20
+      || academicTerm.length > 60 || department.length > 120 || description.length > 10000
       || !fundingSource || fundingSource.length > 100 || !categoryId || !amount
       || !['annual', 'term', 'quarterly', 'monthly', 'custom'].includes(duration)
       || !validDate(body.startDate) || !validDate(body.endDate)
@@ -1231,7 +1757,8 @@ function createBudgetRouter({
       return res.status(400).json({ error: 'Select a financial year before saving this budget.' });
     }
     const [[category]] = await pool.query(`
-      SELECT id FROM budget_finance_categories WHERE id = ? AND school_id = ? AND is_active = TRUE`,
+      SELECT id, category_type AS categoryType FROM budget_finance_categories
+      WHERE id = ? AND school_id = ? AND is_active = TRUE AND category_type IN ('expense', 'mixed')`,
     [categoryId, schoolId]);
     if (!category) return res.status(400).json({ error: 'Choose an active finance category in your school.' });
     const [[source]] = await pool.query(`
@@ -1243,35 +1770,33 @@ function createBudgetRouter({
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
-      const [[academicPeriod]] = await connection.query(`
-        SELECT start_date::text AS startDate, end_date::text AS endDate
-        FROM academic_years WHERE name = ?`,
-      [academicYear]);
-      if (!academicPeriod) {
+      const periodError = await academicPeriodError(connection, {
+        academicYear, academicTerm,
+        duration, startDate: body.startDate, endDate: body.endDate,
+      });
+      if (periodError) {
         await connection.rollback();
-        return res.status(400).json({ error: 'Choose an academic year configured in the school calendar.' });
+        return res.status(400).json({ error: periodError });
       }
       const [[financialYear]] = await connection.query(`
-        SELECT id, start_date::text AS startDate, end_date::text AS endDate FROM budget_financial_years
+        SELECT id FROM budget_financial_years
         WHERE id = ? AND school_id = ? AND status <> 'closed'
-          AND start_date <= ? AND end_date >= ?
         FOR SHARE`,
-      [financialYearId, schoolId, body.startDate, body.endDate]);
-      if (!financialYear
-        || dateOnly(financialYear.startDate) !== dateOnly(academicPeriod.startDate)
-        || dateOnly(financialYear.endDate) !== dateOnly(academicPeriod.endDate)) {
+      [financialYearId, schoolId]);
+      if (!financialYear) {
         await connection.rollback();
-        return res.status(400).json({ error: 'The selected financial year must match the selected academic year dates.' });
+        return res.status(400).json({ error: 'Choose an open financial year configured for this school.' });
       }
       await connection.query('SELECT pg_advisory_xact_lock(?, ?)', [schoolId, categoryId]);
       const [conflicts] = await connection.query(`
         SELECT budget_reference AS reference, title, start_date AS startDate, end_date AS endDate
         FROM school_budgets
         WHERE school_id = ? AND finance_category_id = ?
-          AND funding_source = ? AND status IN ('pending_accountant', 'pending_administrator', 'pending_director', 'active')
+          AND funding_source = ? AND department IS NOT DISTINCT FROM ?
+          AND status IN ('pending_accountant', 'pending_administrator', 'pending_director', 'active')
           AND start_date <= ? AND end_date >= ?
         LIMIT 1`,
-      [schoolId, categoryId, fundingSource, body.endDate, body.startDate]);
+      [schoolId, categoryId, fundingSource, String(body.department || '').trim() || null, body.endDate, body.startDate]);
       if (conflicts.length) {
         await connection.rollback();
         return res.status(409).json({ error: `This period overlaps active budget ${conflicts[0].reference}. Revise that budget or choose a non-overlapping period.` });
@@ -1283,10 +1808,10 @@ function createBudgetRouter({
            description, contingency_percent, created_by)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        schoolId, budgetReference, title, categoryId, String(body.department || '').trim() || null,
-        academicYear, String(body.academicTerm || '').trim() || null, financialYearId, duration,
+        schoolId, budgetReference, title, categoryId, department || null,
+        academicYear, academicTerm || null, financialYearId, duration,
         body.startDate, body.endDate, amountString(amount), fundingSource,
-        String(body.description || '').trim(), contingencyPercent,
+        description, contingencyPercent,
         positiveInteger(req.user.sub),
       ]);
       await addAudit(connection, {
@@ -1336,38 +1861,34 @@ function createBudgetRouter({
         await connection.rollback();
         return res.status(404).json({ error: 'Budget not found.' });
       }
-      if (!['draft', 'evaluation_required'].includes(previous.status)) {
+      if (!['draft', 'evaluation_required', 'rejected'].includes(previous.status)) {
         await connection.rollback();
-        return res.status(409).json({ error: 'Only draft budgets can be edited directly. Active budgets require an approved revision.' });
+        return res.status(409).json({ error: 'Only draft or rejected budgets can be edited directly. Active budgets require an approved revision.' });
       }
       if (Number(previous.created_by) !== Number(req.user.sub)
-        && !['admin', 'super_admin', 'school_admin'].includes(req.user.role)) {
+        && !['admin', 'school_admin'].includes(req.user.role)) {
         await connection.rollback();
         return res.status(403).json({ error: 'Only the creator or a school finance administrator can edit this draft.' });
       }
-      const [[academicPeriod]] = await connection.query(`
-        SELECT start_date::text AS startDate, end_date::text AS endDate
-        FROM academic_years WHERE name = ?`,
-      [academicYear]);
-      if (!academicPeriod) {
+      const periodError = await academicPeriodError(connection, {
+        academicYear, academicTerm, duration, startDate: body.startDate, endDate: body.endDate,
+      });
+      if (periodError) {
         await connection.rollback();
-        return res.status(400).json({ error: 'Choose an academic year configured in the school calendar.' });
+        return res.status(400).json({ error: periodError });
       }
       const [[financialYear]] = await connection.query(`
-        SELECT id, start_date::text AS startDate, end_date::text AS endDate FROM budget_financial_years
+        SELECT id FROM budget_financial_years
         WHERE id = ? AND school_id = ? AND status <> 'closed'
-          AND start_date <= ? AND end_date >= ?
         FOR SHARE`,
-      [financialYearId, schoolId, body.startDate, body.endDate]);
-      if (!financialYear
-        || dateOnly(financialYear.startDate) !== dateOnly(academicPeriod.startDate)
-        || dateOnly(financialYear.endDate) !== dateOnly(academicPeriod.endDate)) {
+      [financialYearId, schoolId]);
+      if (!financialYear) {
         await connection.rollback();
-        return res.status(400).json({ error: 'The selected financial year must match the selected academic year dates.' });
+        return res.status(400).json({ error: 'Choose an open financial year configured for this school.' });
       }
       const [[category]] = await connection.query(`
         SELECT id FROM budget_finance_categories
-        WHERE id = ? AND school_id = ? AND is_active = TRUE`,
+        WHERE id = ? AND school_id = ? AND is_active = TRUE AND category_type IN ('expense', 'mixed')`,
       [categoryId, schoolId]);
       const [[source]] = await connection.query(`
         SELECT id FROM budget_finance_categories
@@ -1380,9 +1901,10 @@ function createBudgetRouter({
       const [conflicts] = await connection.query(`
         SELECT budget_reference AS reference FROM school_budgets
         WHERE school_id = ? AND finance_category_id = ? AND funding_source = ?
+          AND department IS NOT DISTINCT FROM ?
           AND status IN ('pending_accountant', 'pending_administrator', 'pending_director', 'active')
           AND start_date <= ? AND end_date >= ? AND id <> ? LIMIT 1`,
-      [schoolId, categoryId, fundingSource, body.endDate, body.startDate, budgetId]);
+      [schoolId, categoryId, fundingSource, department || null, body.endDate, body.startDate, budgetId]);
       if (conflicts.length) {
         await connection.rollback();
         return res.status(409).json({ error: `The revised draft overlaps active budget ${conflicts[0].reference}.` });
@@ -1400,7 +1922,7 @@ function createBudgetRouter({
       ]);
       await addAudit(connection, {
         schoolId, recordType: 'budget', recordId: budgetId, recordReference: previous.budget_reference,
-        action: 'draft_updated', actor: req.user,
+        action: previous.status === 'rejected' ? 'rejected_budget_revised' : 'draft_updated', actor: req.user,
         previous: {
           title: previous.title, plannedAmount: previous.planned_amount,
           startDate: previous.start_date, endDate: previous.end_date, version: previous.version,
@@ -1415,6 +1937,203 @@ function createBudgetRouter({
     } finally {
       connection.release();
     }
+  });
+
+  router.post('/budgets/evaluation-preview', authorize(...MANAGER_ROLES), async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    if (!schoolId) return;
+    const body = req.body || {};
+    const financeCategoryId = positiveInteger(body.financeCategoryId);
+    const fundingSource = typeof body.fundingSource === 'string' ? body.fundingSource.trim() : '';
+    const startDate = body.startDate;
+    const endDate = body.endDate;
+    const requestedCents = cents(body.plannedAmount);
+    if (!financeCategoryId || !fundingSource || !validDate(startDate) || !validDate(endDate)
+      || startDate > endDate || !requestedCents) {
+      return res.status(400).json({ error: 'Select a finance category, funding source, valid period, and positive proposed amount.' });
+    }
+    const [[financeCategory]] = await pool.query(`
+      SELECT id FROM budget_finance_categories
+      WHERE id = ? AND school_id = ? AND is_active = TRUE AND category_type IN ('expense', 'mixed')`,
+    [financeCategoryId, schoolId]);
+    if (!financeCategory) return res.status(400).json({ error: 'Choose an active expense finance category.' });
+    const [[fundingCategory]] = await pool.query(`
+      SELECT id FROM budget_finance_categories
+      WHERE name = ? AND school_id = ? AND is_active = TRUE AND category_type IN ('income', 'mixed')`,
+    [fundingSource, schoolId]);
+    if (!fundingCategory) return res.status(400).json({ error: 'Choose an active income funding source.' });
+
+    const sourceTotals = await incomeForSource(pool, schoolId, fundingCategory, { startDate, endDate });
+    const [[allocation]] = await pool.query(`
+      SELECT COALESCE(SUM(CASE WHEN status = 'active' THEN approved_amount ELSE planned_amount END), 0) AS total,
+        COALESCE(SUM(CASE WHEN status = 'active' AND finance_category_id = ? THEN approved_amount ELSE 0 END), 0) AS approved
+      FROM school_budgets
+      WHERE school_id = ? AND funding_source = ?
+        AND status IN ('active', 'pending_accountant', 'pending_administrator', 'pending_director')
+        AND start_date <= ? AND end_date >= ? AND id <> ?`,
+    [financeCategoryId, schoolId, fundingSource, endDate, startDate, positiveInteger(body.budgetId) || 0]);
+    const [[expenseTotals]] = await pool.query(`
+      SELECT COALESCE(SUM(expense.approved_amount), 0) AS commitments,
+        COALESCE((SELECT SUM(payment.amount)
+          FROM budget_expense_payments payment
+          JOIN budget_expenses paid_expense ON paid_expense.id = payment.expense_id
+          JOIN school_budgets paid_budget ON paid_budget.id = paid_expense.budget_id
+          WHERE paid_budget.school_id = ? AND paid_budget.finance_category_id = ?
+            AND paid_budget.status = 'active' AND paid_expense.status = 'approved'
+            AND paid_expense.expense_date >= ? AND paid_expense.expense_date <= ?
+            AND NOT EXISTS (
+              SELECT 1 FROM budget_payment_reversals reversal
+              WHERE reversal.school_id = payment.school_id AND reversal.payment_id = payment.id
+            )), 0) AS paid
+      FROM budget_expenses expense
+      JOIN school_budgets budget ON budget.id = expense.budget_id
+      WHERE budget.school_id = ? AND budget.finance_category_id = ? AND budget.status = 'active'
+        AND expense.status = 'approved' AND expense.expense_date >= ? AND expense.expense_date <= ?`,
+    [schoolId, financeCategoryId, startDate, endDate, schoolId, financeCategoryId, startDate, endDate]);
+    const [[sourceExpenseTotals]] = await pool.query(`
+      SELECT
+        COALESCE((SELECT SUM(source_expense.amount)
+          FROM budget_source_expense_links source_link
+          JOIN feeding_expenses source_expense
+            ON source_expense.id = source_link.source_transaction_id
+            AND source_expense.school_id = source_link.school_id
+          JOIN school_budgets budget
+            ON budget.id = source_link.budget_id AND budget.school_id = source_link.school_id
+          WHERE source_link.school_id = ? AND source_link.source_module = 'feeding'
+            AND budget.finance_category_id = ? AND budget.status = 'active'
+            AND source_expense.expense_date >= ? AND source_expense.expense_date <= ?), 0) AS feeding,
+        COALESCE((SELECT SUM(source_expense.amount)
+          FROM budget_finance_expense_links source_link
+          JOIN expenses source_expense
+            ON source_expense.id = source_link.source_expense_id
+            AND source_expense.school_id = source_link.school_id
+          JOIN school_budgets budget
+            ON budget.id = source_link.budget_id AND budget.school_id = source_link.school_id
+          WHERE source_link.school_id = ? AND budget.finance_category_id = ? AND budget.status = 'active'
+            AND source_expense.spent_at::date >= ? AND source_expense.spent_at::date <= ?), 0) AS finance`,
+    [schoolId, financeCategoryId, startDate, endDate, schoolId, financeCategoryId, startDate, endDate]);
+    const [[setting]] = await pool.query(
+      'SELECT contingency_threshold AS threshold FROM school_budget_settings WHERE school_id = ?',
+      [schoolId],
+    );
+
+    let previousPerformance = null;
+    const academicYear = typeof body.academicYear === 'string' ? body.academicYear.trim() : '';
+    const academicTerm = typeof body.academicTerm === 'string' ? body.academicTerm.trim() : '';
+    if (academicYear) {
+      const [[previousPeriod]] = academicTerm
+        ? await pool.query(`
+          SELECT previous.name, previous.start_date::text AS startDate, previous.end_date::text AS endDate
+          FROM academic_years academic_year
+          JOIN academic_year_terms selected
+            ON selected.academic_year_id = academic_year.id AND selected.name = ?
+          JOIN LATERAL (
+            SELECT term.name, term.start_date, term.end_date
+            FROM academic_year_terms term
+            JOIN academic_years previous_year
+              ON previous_year.id = term.academic_year_id
+              AND previous_year.school_id = academic_year.school_id
+            WHERE term.end_date < selected.start_date
+            ORDER BY term.end_date DESC, term.id DESC LIMIT 1
+          ) previous ON TRUE
+          WHERE academic_year.school_id = ? AND academic_year.name = ?`,
+        [academicTerm, schoolId, academicYear])
+        : await pool.query(`
+          SELECT previous.name, previous.start_date::text AS startDate, previous.end_date::text AS endDate
+          FROM academic_years academic_year
+          JOIN LATERAL (
+            SELECT year.name, year.start_date, year.end_date
+            FROM academic_years year
+            WHERE year.school_id = academic_year.school_id AND year.end_date < academic_year.start_date
+            ORDER BY year.end_date DESC, year.id DESC LIMIT 1
+          ) previous ON TRUE
+          WHERE academic_year.school_id = ? AND academic_year.name = ?`,
+        [schoolId, academicYear]);
+      if (previousPeriod) {
+        const previousIncome = await incomeForSource(pool, schoolId, fundingCategory, {
+          startDate: dateOnly(previousPeriod.startDate),
+          endDate: dateOnly(previousPeriod.endDate),
+        });
+        const [[previousExpenses]] = await pool.query(`
+          SELECT COALESCE(SUM(payment.amount), 0) AS total
+          FROM budget_expense_payments payment
+          JOIN budget_expenses expense ON expense.id = payment.expense_id AND expense.school_id = payment.school_id
+          JOIN school_budgets budget ON budget.id = expense.budget_id AND budget.school_id = expense.school_id
+          WHERE budget.school_id = ? AND budget.finance_category_id = ?
+            AND budget.status = 'active' AND expense.status = 'approved'
+            AND payment.paid_at::date >= ? AND payment.paid_at::date <= ?
+            AND NOT EXISTS (
+              SELECT 1 FROM budget_payment_reversals reversal
+              WHERE reversal.school_id = payment.school_id AND reversal.payment_id = payment.id
+            )`,
+        [schoolId, financeCategoryId, previousPeriod.startDate, previousPeriod.endDate]);
+        const [[previousFeeding]] = await pool.query(`
+          SELECT COALESCE(SUM(source_expense.amount), 0) AS total
+          FROM budget_source_expense_links source_link
+          JOIN feeding_expenses source_expense
+            ON source_expense.id = source_link.source_transaction_id
+            AND source_expense.school_id = source_link.school_id
+          JOIN school_budgets budget
+            ON budget.id = source_link.budget_id AND budget.school_id = source_link.school_id
+          WHERE source_link.school_id = ? AND source_link.source_module = 'feeding'
+            AND budget.finance_category_id = ?
+            AND source_expense.expense_date >= ? AND source_expense.expense_date <= ?`,
+        [schoolId, financeCategoryId, previousPeriod.startDate, previousPeriod.endDate]);
+        const [[previousFinance]] = await pool.query(`
+          SELECT COALESCE(SUM(source_expense.amount), 0) AS total
+          FROM budget_finance_expense_links source_link
+          JOIN expenses source_expense
+            ON source_expense.id = source_link.source_expense_id
+            AND source_expense.school_id = source_link.school_id
+          JOIN school_budgets budget
+            ON budget.id = source_link.budget_id AND budget.school_id = source_link.school_id
+          WHERE source_link.school_id = ? AND budget.finance_category_id = ?
+            AND source_expense.spent_at::date >= ? AND source_expense.spent_at::date <= ?`,
+        [schoolId, financeCategoryId, previousPeriod.startDate, previousPeriod.endDate]);
+        previousPerformance = {
+          period: previousPeriod.name,
+          startDate: dateOnly(previousPeriod.startDate),
+          endDate: dateOnly(previousPeriod.endDate),
+          actualIncome: amountString(signedCents(previousIncome.received) || 0),
+          actualExpenses: amountString((cents(previousExpenses.total) || 0)
+            + (cents(previousFeeding.total) || 0) + (cents(previousFinance.total) || 0)),
+        };
+      }
+    }
+
+    const receivedCents = signedCents(sourceTotals.received) || 0;
+    const allocationCents = cents(allocation.total) || 0;
+    const linkedSourceCents = (cents(sourceExpenseTotals.feeding) || 0) + (cents(sourceExpenseTotals.finance) || 0);
+    const commitmentsCents = (cents(expenseTotals.commitments) || 0) + linkedSourceCents;
+    const paidExpensesCents = (cents(expenseTotals.paid) || 0) + linkedSourceCents;
+    const availableCents = Math.max(0, receivedCents - allocationCents);
+    const afterCents = availableCents - requestedCents;
+    const threshold = Number(setting?.threshold ?? 85);
+    const allocatedPercent = availableCents > 0 ? requestedCents / availableCents * 100 : 0;
+    const contingencyTargetCents = Math.round(availableCents * (100 - threshold) / 100);
+    const contingencyRemainingCents = Math.max(0, afterCents);
+    res.json({
+      expectedIncome: amountString(cents(sourceTotals.expected) || 0),
+      actualIncome: amountString(receivedCents),
+      outstandingIncome: sourceTotals.outstanding,
+      existingApprovedBudget: amountString(cents(allocation.approved) || 0),
+      existingAllocations: amountString(allocationCents),
+      commitments: amountString(commitmentsCents),
+      paidExpenses: amountString(paidExpensesCents),
+      unpaidExpenses: amountString(Math.max(0, commitmentsCents - paidExpensesCents)),
+      proposedAmount: amountString(requestedCents),
+      availableFunding: amountString(availableCents),
+      availableAfter: amountString(Math.max(0, afterCents)),
+      contingencyTarget: amountString(contingencyTargetCents),
+      contingencyRemaining: amountString(contingencyRemainingCents),
+      contingencyGap: amountString(Math.max(0, contingencyTargetCents - contingencyRemainingCents)),
+      shortfall: amountString(Math.max(0, -afterCents)),
+      allocationPercent: allocatedPercent.toFixed(2),
+      thresholdPercent: threshold,
+      warningRequired: allocatedPercent > threshold,
+      withinLimit: afterCents >= 0,
+      previousPerformance,
+    });
   });
 
   router.post('/budgets/:id/evaluate', authorize(...MANAGER_ROLES), async (req, res) => {
@@ -1455,17 +2174,39 @@ function createBudgetRouter({
           )), 0) AS paid
       FROM budget_expenses expense WHERE expense.budget_id = ?`,
     [budgetId, budgetId]);
+    const [[sourceExpenseTotals]] = await pool.query(`
+      SELECT
+        COALESCE((SELECT SUM(source_expense.amount)
+          FROM budget_source_expense_links source_link
+          JOIN feeding_expenses source_expense
+            ON source_expense.id = source_link.source_transaction_id
+            AND source_expense.school_id = source_link.school_id
+          WHERE source_link.school_id = ? AND source_link.budget_id = ?
+            AND source_link.source_module = 'feeding'), 0)
+        + COALESCE((SELECT SUM(source_expense.amount)
+          FROM budget_finance_expense_links source_link
+          JOIN expenses source_expense
+            ON source_expense.id = source_link.source_expense_id
+            AND source_expense.school_id = source_link.school_id
+          WHERE source_link.school_id = ? AND source_link.budget_id = ?), 0) AS total`,
+    [schoolId, budgetId, schoolId, budgetId]);
     const [[setting]] = await pool.query(
       'SELECT contingency_threshold AS threshold FROM school_budget_settings WHERE school_id = ?',
       [schoolId],
     );
-    const receivedCents = cents(sourceTotals.received) || 0;
+    const receivedCents = signedCents(sourceTotals.received) || 0;
     const allocationCents = cents(existing.total) || 0;
     const requestedCents = cents(budget.planned_amount) || 0;
     const availableCents = Math.max(0, receivedCents - allocationCents);
     const afterCents = availableCents - requestedCents;
     const threshold = Number(setting?.threshold ?? 85);
     const allocatedPercent = availableCents > 0 ? requestedCents / availableCents * 100 : 0;
+    const contingencyTargetCents = Math.round(availableCents * (100 - threshold) / 100);
+    const contingencyRemainingCents = Math.max(0, afterCents);
+    const linkedSourceCents = cents(sourceExpenseTotals.total) || 0;
+    const commitmentsCents = (cents(expenseTotals.commitments) || 0) + linkedSourceCents;
+    const paidExpensesCents = (cents(expenseTotals.paid) || 0) + linkedSourceCents;
+    const unpaidExpensesCents = Math.max(0, commitmentsCents - paidExpensesCents);
     const warningConfirmed = Boolean(req.body?.confirmContingency);
     const withinLimit = afterCents >= 0;
     const [evaluation] = await pool.query(`
@@ -1477,8 +2218,8 @@ function createBudgetRouter({
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       schoolId, budgetId, budget.version, amountString(receivedCents), sourceTotals.outstanding,
-      amountString(allocationCents), expenseTotals.commitments, expenseTotals.paid,
-      amountString(Math.max(0, (cents(expenseTotals.commitments) || 0) - (cents(expenseTotals.paid) || 0))),
+      amountString(allocationCents), amountString(commitmentsCents), amountString(paidExpensesCents),
+      amountString(unpaidExpensesCents),
       amountString(requestedCents), amountString(availableCents), amountString(Math.max(0, afterCents)),
       amountString(Math.max(0, -afterCents)), allocatedPercent.toFixed(2), threshold,
       warningConfirmed, withinLimit, positiveInteger(req.user.sub),
@@ -1494,14 +2235,19 @@ function createBudgetRouter({
     });
     res.json({
       evaluationId: evaluation.insertId,
+      expectedIncome: amountString(cents(sourceTotals.expected) || 0),
       actualIncome: amountString(receivedCents),
       outstandingIncome: sourceTotals.outstanding,
       existingAllocations: amountString(allocationCents),
-      commitments: expenseTotals.commitments,
-      paidExpenses: expenseTotals.paid,
+      commitments: amountString(commitmentsCents),
+      paidExpenses: amountString(paidExpensesCents),
+      unpaidExpenses: amountString(unpaidExpensesCents),
       proposedAmount: amountString(requestedCents),
       availableFunding: amountString(availableCents),
       availableAfter: amountString(Math.max(0, afterCents)),
+      contingencyTarget: amountString(contingencyTargetCents),
+      contingencyRemaining: amountString(contingencyRemainingCents),
+      contingencyGap: amountString(Math.max(0, contingencyTargetCents - contingencyRemainingCents)),
       shortfall: amountString(Math.max(0, -afterCents)),
       allocationPercent: allocatedPercent.toFixed(2),
       thresholdPercent: threshold,
@@ -1567,9 +2313,9 @@ function createBudgetRouter({
         [schoolId],
       );
       const threshold = Number(setting?.threshold ?? 85);
-      const availableCents = Math.max(0, (cents(sourceTotals.received) || 0) - (cents(reserved.total) || 0));
+      const availableCents = Math.max(0, (signedCents(sourceTotals.received) || 0) - (cents(reserved.total) || 0));
       const plannedCents = cents(budget.planned_amount) || 0;
-      if ((cents(budget.evaluatedIncome) || 0) !== (cents(sourceTotals.received) || 0)
+      if ((signedCents(budget.evaluatedIncome) || 0) !== (signedCents(sourceTotals.received) || 0)
         || (cents(budget.evaluatedAllocations) || 0) !== (cents(reserved.total) || 0)
         || Number(budget.evaluatedThreshold) !== threshold) {
         await connection.rollback();
@@ -1633,12 +2379,24 @@ function createBudgetRouter({
       'SELECT id FROM budget_evaluations WHERE budget_id = ? AND school_id = ? AND budget_version = ? ORDER BY evaluated_at DESC, id DESC LIMIT 1',
       [budgetId, schoolId, budget.version],
     );
-    const [[priorApproval]] = await pool.query(`
-      SELECT decided_by AS decidedBy FROM budget_approvals
-      WHERE school_id = ? AND budget_id = ? AND budget_version = ? LIMIT 1`,
+    const [priorApprovals] = await pool.query(`
+      SELECT approver_role AS role, decision, decided_by AS decidedBy
+      FROM budget_approvals
+      WHERE school_id = ? AND budget_id = ? AND budget_version = ?`,
     [schoolId, budgetId, budget.version]);
-    if (priorApproval && Number(priorApproval.decidedBy) === Number(req.user.sub)) {
+    if (priorApprovals.some((approval) => Number(approval.decidedBy) === Number(req.user.sub))) {
       return res.status(403).json({ error: 'A different authorized person must complete each approval step.' });
+    }
+    const approvedRoles = new Set(priorApprovals
+      .filter((approval) => approval.decision === 'approved')
+      .map((approval) => approval.role));
+    const requiredPriorRoles = expectedRole === 'school_admin'
+      ? ['accountant']
+      : expectedRole === 'school_director'
+        ? ['accountant', 'school_admin']
+        : [];
+    if (requiredPriorRoles.some((role) => !approvedRoles.has(role))) {
+      return res.status(409).json({ error: 'Previous approval stages must be completed for this budget version first.' });
     }
     const connection = await pool.getConnection();
     try {
@@ -1652,7 +2410,9 @@ function createBudgetRouter({
         ? 'rejected'
         : expectedRole === 'accountant'
           ? 'pending_administrator'
-          : 'active';
+          : expectedRole === 'school_admin'
+            ? 'pending_director'
+            : 'active';
       await connection.query(`
         UPDATE school_budgets
         SET status = ?, approved_amount = CASE WHEN ? = 'active' THEN planned_amount ELSE approved_amount END,
@@ -1675,18 +2435,27 @@ function createBudgetRouter({
         await notifyUser(connection, {
           schoolId, userId: budget.createdBy, recordType: 'budget', recordId: budgetId,
           recordReference: budget.reference, eventType: 'budget_activated',
-          message: `Budget ${budget.reference} has completed all approvals and is active.`,
+          message: `Budget ${budget.reference} has completed accountant, administrator, and director approvals and is active.`,
         });
       } else {
         await notifyRoles(connection, {
-          schoolId, roles: nextStatus === 'pending_administrator' ? ADMIN_APPROVER_ROLES : [APPROVAL_ROLE_BY_STATUS[nextStatus]], recordType: 'budget',
+          schoolId,
+          roles: nextStatus === 'pending_administrator'
+            ? ADMIN_APPROVER_ROLES
+            : [APPROVAL_ROLE_BY_STATUS[nextStatus]],
+          recordType: 'budget',
           recordId: budgetId, recordReference: budget.reference,
           eventType: 'budget_approval_required',
           message: `Budget ${budget.reference} requires ${nextStatus === 'pending_administrator' ? 'admin' : APPROVAL_ROLE_BY_STATUS[nextStatus]} approval.`,
         });
       }
       await connection.commit();
-      res.json({ message: decision === 'approved' && nextStatus === 'active' ? 'Budget approved by the accountant and admin and is now active.' : `Budget ${decision}.`, status: nextStatus });
+      res.json({
+        message: decision === 'approved' && nextStatus === 'active'
+          ? 'Budget approved by the accountant, administrator, and director and is now active.'
+          : `Budget ${decision}.`,
+        status: nextStatus,
+      });
     } catch (error) {
       await connection.rollback();
       if (error.code === '23505') return res.status(409).json({ error: 'You already recorded a decision for this budget version.' });
@@ -1753,7 +2522,7 @@ function createBudgetRouter({
         'SELECT contingency_threshold AS threshold FROM school_budget_settings WHERE school_id = ?',
         [schoolId],
       );
-      const actualIncomeCents = cents(sourceTotals.received) || 0;
+      const actualIncomeCents = signedCents(sourceTotals.received) || 0;
       const allocatedCents = cents(otherAllocations.total) || 0;
       const availableCents = Math.max(0, actualIncomeCents - allocatedCents);
       const threshold = Number(settings?.threshold ?? 85);
@@ -1848,7 +2617,7 @@ function createBudgetRouter({
         await connection.rollback();
         return res.status(409).json({ error: 'This revision is not awaiting approval.' });
       }
-      if (req.user.role !== expectedRole) {
+      if (!canApproveRole(req.user.role, expectedRole)) {
         await connection.rollback();
         return res.status(403).json({ error: `Only ${expectedRole} can make the next revision decision.` });
       }
@@ -1860,13 +2629,26 @@ function createBudgetRouter({
         await connection.rollback();
         return res.status(409).json({ error: 'The original budget changed. This revision cannot be approved.' });
       }
-      const [[priorApproval]] = await connection.query(`
-        SELECT decided_by AS decidedBy FROM budget_revision_approvals
-        WHERE school_id = ? AND revision_id = ? LIMIT 1`,
+      const [priorApprovals] = await connection.query(`
+        SELECT approver_role AS role, decision, decided_by AS decidedBy
+        FROM budget_revision_approvals
+        WHERE school_id = ? AND revision_id = ?`,
       [schoolId, revisionId]);
-      if (priorApproval && Number(priorApproval.decidedBy) === Number(req.user.sub)) {
+      if (priorApprovals.some((approval) => Number(approval.decidedBy) === Number(req.user.sub))) {
         await connection.rollback();
         return res.status(403).json({ error: 'A different authorized person must approve each revision stage.' });
+      }
+      const approvedRoles = new Set(priorApprovals
+        .filter((approval) => approval.decision === 'approved')
+        .map((approval) => approval.role));
+      const requiredPriorRoles = expectedRole === 'school_admin'
+        ? ['accountant']
+        : expectedRole === 'school_director'
+          ? ['accountant', 'school_admin']
+          : [];
+      if (requiredPriorRoles.some((role) => !approvedRoles.has(role))) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'Previous approval stages must be completed for this revision first.' });
       }
       await connection.query(`
         INSERT INTO budget_revision_approvals
@@ -1912,7 +2694,7 @@ function createBudgetRouter({
           'SELECT contingency_threshold AS threshold FROM school_budget_settings WHERE school_id = ?',
           [schoolId],
         );
-        const actualIncomeCents = cents(sourceTotals.received) || 0;
+        const actualIncomeCents = signedCents(sourceTotals.received) || 0;
         const allocatedCents = cents(otherAllocations.total) || 0;
         const threshold = Number(settings?.threshold ?? 85);
         const availableCents = Math.max(0, actualIncomeCents - allocatedCents);
@@ -1935,6 +2717,7 @@ function createBudgetRouter({
           revision.proposed_start_date, revision.proposed_end_date, revision.proposed_description,
           revision.budget_id, schoolId, revision.base_version,
         ]);
+        await notifyBudgetUtilization(connection, { schoolId, budgetId: revision.budget_id });
       }
       await connection.query(`
         UPDATE budget_revisions SET status = ?, decided_at = CASE WHEN ? = 'approved' THEN CURRENT_TIMESTAMP ELSE decided_at END
@@ -1995,18 +2778,39 @@ function createBudgetRouter({
       await connection.beginTransaction();
       await connection.query('SELECT pg_advisory_xact_lock(?, ?)', [schoolId, budgetId]);
       const [[budget]] = await connection.query(`
-        SELECT id, budget_reference AS reference, status, approved_amount AS approvedAmount
+        SELECT id, budget_reference AS reference, status, approved_amount AS approvedAmount,
+          start_date::text AS startDate, end_date::text AS endDate
         FROM school_budgets WHERE id = ? AND school_id = ? FOR UPDATE`,
       [budgetId, schoolId]);
       if (!budget || budget.status !== 'active') {
         await connection.rollback();
         return res.status(409).json({ error: 'Expenses can only be requested against an active approved budget.' });
       }
+      if (body.expenseDate < dateOnly(budget.startDate) || body.expenseDate > dateOnly(budget.endDate)) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'The expense date must fall within the selected budget period.' });
+      }
       const [[totals]] = await connection.query(`
         SELECT COALESCE(SUM(CASE WHEN status = 'approved' THEN approved_amount
-          WHEN status = 'pending' THEN requested_amount ELSE 0 END), 0) AS reserved
+          WHEN status = 'pending' THEN requested_amount ELSE 0 END), 0)
+          + COALESCE((
+            SELECT SUM(source_expense.amount)
+            FROM budget_source_expense_links source_link
+            JOIN feeding_expenses source_expense
+              ON source_expense.id = source_link.source_transaction_id
+              AND source_expense.school_id = source_link.school_id
+            WHERE source_link.school_id = ? AND source_link.budget_id = ?
+              AND source_link.source_module = 'feeding'
+          ), 0) + COALESCE((
+            SELECT SUM(legacy_expense.amount)
+            FROM budget_finance_expense_links finance_link
+            JOIN expenses legacy_expense
+              ON legacy_expense.id = finance_link.source_expense_id
+              AND legacy_expense.school_id = finance_link.school_id
+            WHERE finance_link.school_id = ? AND finance_link.budget_id = ?
+          ), 0) AS reserved
         FROM budget_expenses WHERE budget_id = ? AND school_id = ?`,
-      [budgetId, schoolId]);
+      [schoolId, budgetId, schoolId, budgetId, budgetId, schoolId]);
       const available = (cents(budget.approvedAmount) || 0) - (cents(totals.reserved) || 0);
       if (requestedCents > available) {
         await connection.rollback();
@@ -2045,7 +2849,7 @@ function createBudgetRouter({
   });
 
   router.post('/expenses/:id/approval', authorize(...MANAGER_ROLES), async (req, res) => {
-    if (req.user.role !== 'school_admin') return res.status(403).json({ error: 'Only a school administrator may approve budget expenses.' });
+    if (!ADMIN_APPROVER_ROLES.includes(req.user.role)) return res.status(403).json({ error: 'Only an authorized school administrator may approve budget expenses.' });
     const schoolId = schoolIdFor(req, res);
     if (!schoolId) return;
     const expenseId = positiveInteger(req.params.id);
@@ -2067,7 +2871,8 @@ function createBudgetRouter({
       }
       await connection.query('SELECT pg_advisory_xact_lock(?, ?)', [schoolId, target.budgetId]);
       const [[expense]] = await connection.query(`
-        SELECT expense.*, budget.approved_amount AS budgetApproved, budget.budget_reference AS budgetReference
+        SELECT expense.*, budget.approved_amount AS budgetApproved, budget.budget_reference AS budgetReference,
+          budget.status AS budgetStatus
         FROM budget_expenses expense JOIN school_budgets budget ON budget.id = expense.budget_id
         WHERE expense.id = ? AND expense.school_id = ? AND budget.school_id = ?
         FOR UPDATE OF expense, budget`,
@@ -2080,6 +2885,10 @@ function createBudgetRouter({
         await connection.rollback();
         return res.status(409).json({ error: 'This expense is no longer pending approval.' });
       }
+      if (expense.budgetStatus !== 'active') {
+        await connection.rollback();
+        return res.status(409).json({ error: 'The linked budget is no longer active.' });
+      }
       if (Number(expense.created_by) === Number(req.user.sub)) {
         await connection.rollback();
         return res.status(403).json({ error: 'The requester cannot approve their own expense.' });
@@ -2087,9 +2896,25 @@ function createBudgetRouter({
       if (decision === 'approved') {
         const [[totals]] = await connection.query(`
           SELECT COALESCE(SUM(CASE WHEN status = 'approved' THEN approved_amount
-            WHEN status = 'pending' THEN requested_amount ELSE 0 END), 0) AS reserved
+            WHEN status = 'pending' THEN requested_amount ELSE 0 END), 0)
+            + COALESCE((
+              SELECT SUM(source_expense.amount)
+              FROM budget_source_expense_links source_link
+              JOIN feeding_expenses source_expense
+                ON source_expense.id = source_link.source_transaction_id
+                AND source_expense.school_id = source_link.school_id
+              WHERE source_link.school_id = ? AND source_link.budget_id = ?
+                AND source_link.source_module = 'feeding'
+            ), 0) + COALESCE((
+              SELECT SUM(legacy_expense.amount)
+              FROM budget_finance_expense_links finance_link
+              JOIN expenses legacy_expense
+                ON legacy_expense.id = finance_link.source_expense_id
+                AND legacy_expense.school_id = finance_link.school_id
+              WHERE finance_link.school_id = ? AND finance_link.budget_id = ?
+            ), 0) AS reserved
           FROM budget_expenses WHERE budget_id = ? AND school_id = ? AND id <> ?`,
-        [expense.budget_id, schoolId, expenseId]);
+        [schoolId, expense.budget_id, schoolId, expense.budget_id, expense.budget_id, schoolId, expenseId]);
         if ((cents(totals.reserved) || 0) + (cents(expense.requested_amount) || 0) > (cents(expense.budgetApproved) || 0)) {
           await connection.rollback();
           return res.status(409).json({ error: 'Approval would exceed the remaining approved budget.' });
@@ -2112,6 +2937,9 @@ function createBudgetRouter({
         previous: { status: expense.status }, next: { status, budgetReference: expense.budgetReference },
         reason: comments,
       });
+      if (decision === 'approved') {
+        await notifyBudgetUtilization(connection, { schoolId, budgetId: expense.budget_id });
+      }
       await notifyUser(connection, {
         schoolId, userId: expense.created_by, recordType: 'expense', recordId: expenseId,
         recordReference: expense.expense_reference,
@@ -2190,7 +3018,7 @@ function createBudgetRouter({
     }
   });
 
-  router.post('/payments/:id/reversal', authorize('admin', 'super_admin', 'school_admin', 'accountant'), async (req, res) => {
+  router.post('/payments/:id/reversal', authorize('admin', 'school_admin', 'accountant'), async (req, res) => {
     const schoolId = schoolIdFor(req, res);
     if (!schoolId) return;
     const paymentId = positiveInteger(req.params.id);
@@ -2340,7 +3168,7 @@ function createBudgetRouter({
     const [pendingApprovers] = pendingRole === 'school_admin'
       ? await pool.query(`
         SELECT full_name AS approverName, role
-        FROM users WHERE school_id = ? AND role IN ('admin', 'super_admin', 'school_admin') AND is_active = TRUE
+        FROM users WHERE school_id = ? AND role IN ('admin', 'school_admin') AND is_active = TRUE
         ORDER BY full_name, id`,
       [schoolId])
       : pendingRole
@@ -2366,7 +3194,20 @@ function createBudgetRouter({
         AND source_link.source_module = 'feeding'
       ORDER BY source_expense.expense_date DESC, source_expense.id DESC`,
     [schoolId, budgetId]);
-    res.json({ budget, approvals, pendingApprovers, evaluations, revisions, documents, sourceExpenses });
+    const [financeExpenses] = await pool.query(`
+      SELECT source_expense.id AS sourceExpenseId,
+        source_expense.spent_at::date AS occurredAt, source_expense.category,
+        source_expense.description, source_expense.amount,
+        creator.full_name AS recordedBy
+      FROM budget_finance_expense_links source_link
+      JOIN expenses source_expense
+        ON source_expense.id = source_link.source_expense_id
+        AND source_expense.school_id = source_link.school_id
+      JOIN users creator ON creator.id = source_expense.recorded_by
+      WHERE source_link.school_id = ? AND source_link.budget_id = ?
+      ORDER BY source_expense.spent_at DESC, source_expense.id DESC`,
+    [schoolId, budgetId]);
+    res.json({ budget, approvals, pendingApprovers, evaluations, revisions, documents, sourceExpenses, financeExpenses });
   });
 
   router.get('/expenses/:id/detail', authorize(...MANAGER_ROLES), async (req, res) => {
@@ -2468,6 +3309,45 @@ function createBudgetRouter({
     res.json({ revisions });
   });
 
+  router.get('/evaluations', authorize(...MANAGER_ROLES), async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    if (!schoolId) return;
+    const [evaluations] = await pool.query(`
+      SELECT evaluation.id, evaluation.budget_id AS budgetId,
+        budget.budget_reference AS budgetReference, budget.title AS budgetTitle,
+        budget.finance_category_id AS financeCategoryId, category.name AS financeCategory,
+        budget.department, budget.academic_year AS academicYear,
+        budget.academic_term AS academicTerm, budget.financial_year_id AS financialYearId,
+        evaluation.budget_version AS version,
+        evaluation.actual_income AS actualIncome,
+        evaluation.outstanding_income AS outstandingIncome,
+        evaluation.existing_allocations AS existingAllocations,
+        evaluation.commitments, evaluation.paid_expenses AS paidExpenses,
+        evaluation.unpaid_expenses AS unpaidExpenses,
+        evaluation.proposed_amount AS proposedAmount,
+        evaluation.available_before AS availableBefore,
+        evaluation.available_after AS availableAfter,
+        evaluation.funding_shortfall AS fundingShortfall,
+        evaluation.allocation_percent AS allocationPercent,
+        evaluation.threshold_percent AS thresholdPercent,
+        evaluation.warning_confirmed AS warningConfirmed,
+        evaluation.within_funding_limit AS withinFundingLimit,
+        evaluation.evaluated_at AS evaluatedAt,
+        evaluation.evaluated_by AS evaluatedBy,
+        evaluator.full_name AS evaluatedByName
+      FROM budget_evaluations evaluation
+      JOIN school_budgets budget
+        ON budget.id = evaluation.budget_id AND budget.school_id = evaluation.school_id
+      JOIN budget_finance_categories category
+        ON category.id = budget.finance_category_id AND category.school_id = budget.school_id
+      JOIN users evaluator
+        ON evaluator.id = evaluation.evaluated_by AND evaluator.school_id = evaluation.school_id
+      WHERE evaluation.school_id = ?
+      ORDER BY evaluation.evaluated_at DESC, evaluation.id DESC LIMIT 500`,
+    [schoolId]);
+    res.json({ evaluations });
+  });
+
   router.get('/notifications', authorize(...MANAGER_ROLES), async (req, res) => {
     const schoolId = schoolIdFor(req, res);
     if (!schoolId) return;
@@ -2543,6 +3423,11 @@ function createBudgetRouter({
     const academicYear = String(req.query.academicYear || '').trim();
     const academicTerm = String(req.query.academicTerm || '').trim();
     const department = String(req.query.department || '').trim();
+    const status = String(req.query.status || '').trim();
+    const budgetStatuses = [
+      'draft', 'evaluation_required', 'pending_accountant', 'pending_administrator',
+      'pending_director', 'active', 'rejected', 'completed', 'archived',
+    ];
     const month = req.query.month ? String(req.query.month) : '';
     const financialYearId = req.query.financialYearId
       ? positiveInteger(req.query.financialYearId)
@@ -2554,6 +3439,7 @@ function createBudgetRouter({
       || (startDate && endDate && endDate < startDate)
       || academicYear.length > 20 || academicTerm.length > 60 || department.length > 120
       || (month && !validDate(`${month}-01`))
+      || (status && !budgetStatuses.includes(status))
       || (req.query.financeCategoryId && !financeCategoryId)
       || (req.query.financialYearId && !financialYearId)
       || (academicTerm && !academicYear)) {
@@ -2630,6 +3516,10 @@ function createBudgetRouter({
       conditions.push('budget.department = ?');
       parameters.push(department);
     }
+    if (status) {
+      conditions.push('budget.status = ?');
+      parameters.push(status);
+    }
     if (reportStartDate) {
       conditions.push('budget.end_date >= ?');
       parameters.push(reportStartDate);
@@ -2655,8 +3545,9 @@ function createBudgetRouter({
     let payments = [];
     if (budgetIds.length) {
       const [paymentRows] = await pool.query(`
-        SELECT budget.id AS budgetId, category.name AS financeCategory,
-          payment.amount, payment.paid_at AS paidAt
+        SELECT budget.id AS budgetId, budget.budget_reference AS budgetReference,
+          category.name AS financeCategory, payment.amount, payment.paid_at AS paidAt,
+          payment.payment_reference AS reference, 'budget_payment' AS transactionType
         FROM budget_expense_payments payment
         JOIN budget_expenses expense ON expense.id = payment.expense_id AND expense.school_id = payment.school_id
         JOIN school_budgets budget ON budget.id = expense.budget_id AND budget.school_id = expense.school_id
@@ -2670,7 +3561,7 @@ function createBudgetRouter({
       [schoolId, budgetIds, ...(reportStartDate ? [reportStartDate] : []), ...(reportEndDate ? [reportEndDate] : [])]);
       payments = paymentRows;
       const [sourceExpenseRows] = await pool.query(`
-        SELECT source_link.budget_id AS budgetId,
+        SELECT source_link.budget_id AS budgetId, budget.budget_reference AS budgetReference,
           category.name AS financeCategory, source_expense.amount,
           source_expense.expense_date AS paidAt,
           COALESCE(source_expense.reference_number, 'FEEDING-' || source_expense.id::text) AS reference,
@@ -2691,13 +3582,58 @@ function createBudgetRouter({
         ORDER BY source_expense.expense_date`,
       [schoolId, budgetIds, ...(reportStartDate ? [reportStartDate] : []), ...(reportEndDate ? [reportEndDate] : [])]);
       payments.push(...sourceExpenseRows);
+      const [financeExpenseRows] = await pool.query(`
+        SELECT source_link.budget_id AS budgetId, budget.budget_reference AS budgetReference,
+          category.name AS financeCategory, source_expense.amount,
+          source_expense.spent_at::date AS paidAt,
+          'FIN-EXP-' || source_expense.id::text AS reference,
+          'finance_source_expense' AS transactionType
+        FROM budget_finance_expense_links source_link
+        JOIN expenses source_expense
+          ON source_expense.id = source_link.source_expense_id
+          AND source_expense.school_id = source_link.school_id
+        JOIN school_budgets budget
+          ON budget.id = source_link.budget_id AND budget.school_id = source_link.school_id
+        JOIN budget_finance_categories category
+          ON category.id = budget.finance_category_id AND category.school_id = budget.school_id
+        WHERE source_link.school_id = ? AND source_link.budget_id IN (?)
+          AND budget.status = 'active'
+          ${reportStartDate ? 'AND source_expense.spent_at::date >= ?' : ''}
+          ${reportEndDate ? 'AND source_expense.spent_at::date <= ?' : ''}
+        ORDER BY source_expense.spent_at, source_expense.id`,
+      [schoolId, budgetIds, ...(reportStartDate ? [reportStartDate] : []), ...(reportEndDate ? [reportEndDate] : [])]);
+      payments.push(...financeExpenseRows);
     }
     const sums = new Map();
+    const monthLabel = (index) => `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}`;
+    const monthlySummary = (month) => {
+      if (!sums.has(month)) sums.set(month, { month, approvedBudget: 0, actualExpenses: 0 });
+      return sums.get(month);
+    };
     for (const payment of payments) {
       const month = String(payment.paidAt).slice(0, 7);
-      const current = sums.get(month) || { month, actualExpenses: 0 };
+      const current = monthlySummary(month);
       current.actualExpenses += cents(payment.amount) || 0;
-      sums.set(month, current);
+    }
+    for (const budget of budgets.filter((row) => row.status === 'active')) {
+      const firstMonth = calendarMonthIndex(budget.startDate);
+      const lastMonth = calendarMonthIndex(budget.endDate);
+      const selectedFirstMonth = reportStartDate ? calendarMonthIndex(reportStartDate) : firstMonth;
+      const selectedLastMonth = reportEndDate ? calendarMonthIndex(reportEndDate) : lastMonth;
+      const overlapFirstMonth = Math.max(firstMonth, selectedFirstMonth);
+      const overlapLastMonth = Math.min(lastMonth, selectedLastMonth);
+      const totalMonths = lastMonth - firstMonth + 1;
+      if (overlapLastMonth < overlapFirstMonth || totalMonths <= 0) continue;
+
+      const totalCents = BigInt(cents(budget.approvedAmount) || 0);
+      const periodCount = BigInt(totalMonths);
+      const monthlyCents = totalCents / periodCount;
+      const remainder = Number(totalCents % periodCount);
+      for (let monthIndex = overlapFirstMonth; monthIndex <= overlapLastMonth; monthIndex += 1) {
+        const periodOffset = monthIndex - firstMonth;
+        const allocation = monthlyCents + (periodOffset < remainder ? 1n : 0n);
+        monthlySummary(monthLabel(monthIndex)).approvedBudget += Number(allocation);
+      }
     }
     const incomeMonthlyCents = new Map();
     for (const [sourceName, [table, dateColumn]] of Object.entries(SOURCE_TABLES)) {
@@ -2725,6 +3661,49 @@ function createBudgetRouter({
       values);
       for (const row of sourceRows) {
         incomeMonthlyCents.set(row.month, (incomeMonthlyCents.get(row.month) || 0) + (cents(row.total) || 0));
+      }
+      if (sourceName === 'school_fees') {
+        const refundConditions = ['school_id = ?'];
+        const refundValues = [schoolId];
+        if (reportStartDate) {
+          refundConditions.push('refund_date >= ?');
+          refundValues.push(reportStartDate);
+        }
+        if (reportEndDate) {
+          refundConditions.push('refund_date <= ?');
+          refundValues.push(reportEndDate);
+        }
+        const [refundRows] = await pool.query(`
+          SELECT to_char(date_trunc('month', refund_date), 'YYYY-MM') AS month,
+            COALESCE(SUM(amount), 0) AS total
+          FROM school_fee_refunds WHERE ${refundConditions.join(' AND ')}
+          GROUP BY date_trunc('month', refund_date)`,
+        refundValues);
+        for (const row of refundRows) {
+          incomeMonthlyCents.set(row.month, (incomeMonthlyCents.get(row.month) || 0) - (cents(row.total) || 0));
+        }
+        const reversalConditions = ['reversal.school_id = ?'];
+        const reversalValues = [schoolId];
+        if (reportStartDate) {
+          reversalConditions.push('reversal.reversal_date >= ?');
+          reversalValues.push(reportStartDate);
+        }
+        if (reportEndDate) {
+          reversalConditions.push('reversal.reversal_date <= ?');
+          reversalValues.push(reportEndDate);
+        }
+        const [reversalRows] = await pool.query(`
+          SELECT to_char(date_trunc('month', reversal.reversal_date), 'YYYY-MM') AS month,
+            COALESCE(SUM(refund.amount), 0) AS total
+          FROM school_fee_refund_reversals reversal
+          JOIN school_fee_refunds refund
+            ON refund.id = reversal.fee_refund_id AND refund.school_id = reversal.school_id
+          WHERE ${reversalConditions.join(' AND ')}
+          GROUP BY date_trunc('month', reversal.reversal_date)`,
+        reversalValues);
+        for (const row of reversalRows) {
+          incomeMonthlyCents.set(row.month, (incomeMonthlyCents.get(row.month) || 0) + (cents(row.total) || 0));
+        }
       }
     }
     const includeManualIncome = !financeCategoryId || !selectedCategory.sourceModule;
@@ -2757,6 +3736,7 @@ function createBudgetRouter({
       .sort()
       .map((month) => ({
         month,
+        approvedBudget: amountString(sums.get(month)?.approvedBudget || 0),
         actualExpenses: amountString(sums.get(month)?.actualExpenses || 0),
         actualIncome: amountString(incomeMonthlyCents.get(month) || 0),
       }));
@@ -2822,6 +3802,21 @@ function createBudgetRouter({
             ${financialYearId ? 'AND budget.financial_year_id = ?' : ''}`,
         [schoolId, termStart, termEnd, ...(financeCategoryId ? [financeCategoryId] : []),
           ...(department ? [department] : []), ...(financialYearId ? [financialYearId] : [])]);
+        const [[financeTotal]] = await pool.query(`
+          SELECT COALESCE(SUM(source_expense.amount), 0) AS total
+          FROM budget_finance_expense_links source_link
+          JOIN expenses source_expense
+            ON source_expense.id = source_link.source_expense_id
+            AND source_expense.school_id = source_link.school_id
+          JOIN school_budgets budget
+            ON budget.id = source_link.budget_id AND budget.school_id = source_link.school_id
+          WHERE source_link.school_id = ?
+            AND source_expense.spent_at::date >= ? AND source_expense.spent_at::date <= ?
+            ${financeCategoryId ? 'AND budget.finance_category_id = ?' : ''}
+            ${department ? 'AND budget.department = ?' : ''}
+            ${financialYearId ? 'AND budget.financial_year_id = ?' : ''}`,
+        [schoolId, termStart, termEnd, ...(financeCategoryId ? [financeCategoryId] : []),
+          ...(department ? [department] : []), ...(financialYearId ? [financialYearId] : [])]);
 
         let incomeCents = 0;
         for (const [sourceName, [table, dateColumn]] of Object.entries(SOURCE_TABLES)) {
@@ -2840,6 +3835,22 @@ function createBudgetRouter({
             WHERE ${conditions.join(' AND ')}`,
           values);
           incomeCents += cents(sourceTotal?.total) || 0;
+        }
+        if (!financeCategoryId || selectedCategory.sourceModule === 'school_fees') {
+          const [[refundTotal]] = await pool.query(`
+            SELECT COALESCE(SUM(amount), 0) AS total
+            FROM school_fee_refunds
+            WHERE school_id = ? AND refund_date >= ? AND refund_date <= ?`,
+          [schoolId, termStart, termEnd]);
+          incomeCents -= cents(refundTotal?.total) || 0;
+          const [[reversalTotal]] = await pool.query(`
+            SELECT COALESCE(SUM(refund.amount), 0) AS total
+            FROM school_fee_refund_reversals reversal
+            JOIN school_fee_refunds refund
+              ON refund.id = reversal.fee_refund_id AND refund.school_id = reversal.school_id
+            WHERE reversal.school_id = ? AND reversal.reversal_date >= ? AND reversal.reversal_date <= ?`,
+          [schoolId, termStart, termEnd]);
+          incomeCents += cents(reversalTotal?.total) || 0;
         }
         if (!financeCategoryId || !selectedCategory.sourceModule) {
           const manualConditions = ['school_id = ?', 'received_date >= ?', 'received_date <= ?'];
@@ -2860,14 +3871,17 @@ function createBudgetRouter({
           startDate: termStart,
           endDate: termEnd,
           actualIncome: amountString(incomeCents),
-          actualExpenses: amountString((cents(expenseTotal?.total) || 0) + (cents(feedingTotal?.total) || 0)),
+          actualExpenses: amountString((cents(expenseTotal?.total) || 0)
+            + (cents(feedingTotal?.total) || 0) + (cents(financeTotal?.total) || 0)),
           selected: term.name === academicTerm,
         });
       }
     }
+    const categoryPlannedBudgetCents = new Map();
     const categoryBudgetCents = new Map();
     for (const budget of budgets.filter((row) => row.status === 'active')) {
       let allocatedCents = cents(budget.approvedAmount) || 0;
+      let plannedCents = cents(budget.plannedAmount) || 0;
       if (reportStartDate || reportEndDate) {
         const budgetFirstMonth = calendarMonthIndex(budget.startDate);
         const budgetLastMonth = calendarMonthIndex(budget.endDate);
@@ -2878,10 +3892,18 @@ function createBudgetRouter({
             - Math.max(budgetFirstMonth, reportStartDate ? calendarMonthIndex(reportStartDate) : budgetFirstMonth) + 1,
         );
         if (budgetMonthCount > 0) {
-          const numerator = BigInt(allocatedCents) * BigInt(overlappingMonthCount);
-          allocatedCents = Number((numerator + BigInt(budgetMonthCount) / 2n) / BigInt(budgetMonthCount));
+          const prorate = (amount) => {
+            const numerator = BigInt(amount) * BigInt(overlappingMonthCount);
+            return Number((numerator + BigInt(budgetMonthCount) / 2n) / BigInt(budgetMonthCount));
+          };
+          allocatedCents = prorate(allocatedCents);
+          plannedCents = prorate(plannedCents);
         }
       }
+      categoryPlannedBudgetCents.set(
+        budget.financeCategory,
+        (categoryPlannedBudgetCents.get(budget.financeCategory) || 0) + plannedCents,
+      );
       categoryBudgetCents.set(
         budget.financeCategory,
         (categoryBudgetCents.get(budget.financeCategory) || 0) + allocatedCents,
@@ -2894,12 +3916,18 @@ function createBudgetRouter({
         (categoryExpenseCents.get(payment.financeCategory) || 0) + (cents(payment.amount) || 0),
       );
     }
-    const categories = [...new Set([...categoryBudgetCents.keys(), ...categoryExpenseCents.keys()])]
+    const categories = [...new Set([
+      ...categoryPlannedBudgetCents.keys(),
+      ...categoryBudgetCents.keys(),
+      ...categoryExpenseCents.keys(),
+    ])]
       .map((name) => {
+        const planned = categoryPlannedBudgetCents.get(name) || 0;
         const approved = categoryBudgetCents.get(name) || 0;
         const paid = categoryExpenseCents.get(name) || 0;
         return {
           category: name,
+          plannedBudget: amountString(planned),
           approvedBudget: amountString(approved),
           actualPaid: amountString(paid),
           variance: amountString(approved - paid),
@@ -2910,6 +3938,7 @@ function createBudgetRouter({
     for (const budget of budgets) statusCounts[budget.status] = (statusCounts[budget.status] || 0) + 1;
     res.json({
       budgets, payments, monthly, categories, statusCounts, termComparison,
+      totalPlannedBudget: amountString([...categoryPlannedBudgetCents.values()].reduce((sum, value) => sum + value, 0)),
       totalApprovedBudget: amountString([...categoryBudgetCents.values()].reduce((sum, value) => sum + value, 0)),
       totalPaidExpenses: amountString([...categoryExpenseCents.values()].reduce((sum, value) => sum + value, 0)),
       accountingBasis: 'cash_paid_date',
@@ -2922,10 +3951,12 @@ function createBudgetRouter({
     const recordId = positiveInteger(req.params.id);
     if (!recordId) return res.status(400).json({ error: 'A valid record ID is required.' });
     const isBudget = recordType === 'budget';
+    const isPayment = recordType === 'payment';
+    const isRevision = recordType === 'revision';
     const [[record]] = await pool.query(isBudget ? `
       SELECT budget.*, category.name AS finance_category,
         financial_year.name AS financial_year, creator.full_name AS creator_name,
-        school.school_name AS school_name, school.address, school.phone, school.email
+        school.school_name AS school_name, school.logo_url, school.address, school.phone, school.email
       FROM school_budgets budget
       JOIN budget_finance_categories category ON category.id = budget.finance_category_id
       LEFT JOIN budget_financial_years financial_year
@@ -2933,12 +3964,57 @@ function createBudgetRouter({
       JOIN users creator ON creator.id = budget.created_by
       JOIN schools school ON school.id = budget.school_id
       WHERE budget.id = ? AND budget.school_id = ?`
+      : isPayment ? `
+      SELECT payment.id, payment.payment_reference, payment.amount, payment.payment_method,
+        payment.paid_at, expense.expense_reference, expense.title AS expense_title,
+        expense.requested_amount, expense.approved_amount, expense.status AS expense_status,
+        budget.budget_reference, budget.title AS budget_title, budget.academic_year,
+        budget.academic_term, budget.department, category.name AS finance_category,
+        payer.full_name AS payer_name, reversal.reason AS reversal_reason,
+        reversal.reversed_at, reverser.full_name AS reversed_by,
+        school.school_name, school.logo_url, school.address, school.phone, school.email
+      FROM budget_expense_payments payment
+      JOIN budget_expenses expense
+        ON expense.id = payment.expense_id AND expense.school_id = payment.school_id
+      JOIN school_budgets budget
+        ON budget.id = expense.budget_id AND budget.school_id = expense.school_id
+      JOIN budget_finance_categories category
+        ON category.id = budget.finance_category_id AND category.school_id = budget.school_id
+      JOIN users payer ON payer.id = payment.paid_by
+      LEFT JOIN budget_payment_reversals reversal
+        ON reversal.payment_id = payment.id AND reversal.school_id = payment.school_id
+      LEFT JOIN users reverser ON reverser.id = reversal.reversed_by
+      JOIN schools school ON school.id = payment.school_id
+      WHERE payment.id = ? AND payment.school_id = ?`
+      : isRevision ? `
+      SELECT revision.id, revision.revision_number, revision.base_version,
+        revision.proposed_title, revision.proposed_planned_amount,
+        revision.proposed_start_date, revision.proposed_end_date,
+        revision.proposed_description, revision.actual_income,
+        revision.existing_allocations, revision.available_funding,
+        revision.allocation_percent, revision.threshold_percent,
+        revision.warning_confirmed, revision.reason, revision.status,
+        revision.created_at, revision.decided_at,
+        budget.budget_reference, budget.title AS current_title,
+        budget.planned_amount AS current_planned_amount, budget.version AS current_version,
+        budget.academic_year, budget.academic_term, budget.department,
+        budget.duration, budget.funding_source, category.name AS finance_category,
+        requester.full_name AS requester_name, school.school_name, school.logo_url,
+        school.address, school.phone, school.email
+      FROM budget_revisions revision
+      JOIN school_budgets budget
+        ON budget.id = revision.budget_id AND budget.school_id = revision.school_id
+      JOIN budget_finance_categories category
+        ON category.id = budget.finance_category_id AND category.school_id = budget.school_id
+      JOIN users requester ON requester.id = revision.created_by
+      JOIN schools school ON school.id = revision.school_id
+      WHERE revision.id = ? AND revision.school_id = ?`
       : `
       SELECT expense.*, budget.budget_reference, budget.title AS budget_title,
         budget.academic_year, budget.academic_term, budget.department,
         category.name AS finance_category, creator.full_name AS creator_name,
         approver.full_name AS approver_name, school.school_name AS school_name,
-        school.address, school.phone, school.email
+        school.logo_url, school.address, school.phone, school.email
       FROM budget_expenses expense
       JOIN school_budgets budget ON budget.id = expense.budget_id AND budget.school_id = expense.school_id
       JOIN budget_finance_categories category ON category.id = budget.finance_category_id
@@ -2947,9 +4023,23 @@ function createBudgetRouter({
       JOIN schools school ON school.id = expense.school_id
       WHERE expense.id = ? AND expense.school_id = ?`,
     [recordId, schoolId]);
-    if (!record) return res.status(404).json({ error: `${isBudget ? 'Budget' : 'Expense'} not found.` });
+    if (!record) return res.status(404).json({ error: `${isBudget ? 'Budget' : isPayment ? 'Payment' : isRevision ? 'Budget revision' : 'Expense'} not found.` });
 
-    const referenceNumber = isBudget ? record.budget_reference : record.expense_reference;
+    const logoFilename = path.basename(String(record.logo_url || '').split(/[?#]/, 1)[0]);
+    if (logoFilename && /^[a-f0-9-]+\.(?:png|jpg|webp)$/i.test(logoFilename)) {
+      const logoPath = path.join(__dirname, 'uploads', 'schools', logoFilename);
+      if (fs.existsSync(logoPath)) {
+        record.logoBuffer = await sharp(logoPath, { limitInputPixels: 20_000_000 }).png().toBuffer();
+      }
+    }
+
+    const referenceNumber = isBudget
+      ? record.budget_reference
+      : isPayment
+        ? record.payment_reference
+        : isRevision
+          ? `${record.budget_reference}-R${record.revision_number}`
+          : record.expense_reference;
     const userId = positiveInteger(req.user.sub);
     const [[generator]] = await pool.query(
       'SELECT full_name FROM users WHERE id = ? AND school_id = ? AND is_active = TRUE',
@@ -2997,6 +4087,16 @@ function createBudgetRouter({
           AND source_link.source_module = 'feeding'
         ORDER BY source_expense.expense_date, source_expense.id`,
       [schoolId, recordId]);
+      const [financeExpenses] = await pool.query(`
+        SELECT source_expense.id, source_expense.category, source_expense.description,
+          source_expense.spent_at::date AS expenseDate, source_expense.amount
+        FROM budget_finance_expense_links source_link
+        JOIN expenses source_expense
+          ON source_expense.id = source_link.source_expense_id
+          AND source_expense.school_id = source_link.school_id
+        WHERE source_link.school_id = ? AND source_link.budget_id = ?
+        ORDER BY source_expense.spent_at, source_expense.id`,
+      [schoolId, recordId]);
       fields = [
         ['Finance category', record.finance_category],
         ['Academic year / term', `${record.academic_year} / ${record.academic_term || '—'}`],
@@ -3027,10 +4127,76 @@ function createBudgetRouter({
           expense.reference || 'Feeding source', expense.description, expense.expenseDate,
           `${expense.amount} RWF`, expense.stockTransactionId ? `Stock movement ${expense.stockTransactionId}` : 'No stock movement',
         ]) },
+        { title: 'General finance source expenses', rows: financeExpenses.map((expense) => [
+          `FIN-EXP-${expense.id}`, expense.category, expense.description,
+          expense.expenseDate, `${expense.amount} RWF`,
+        ]) },
         { title: 'Supporting document references', rows: documents.map((document) => [
           document.originalName, document.mimeType, `${document.fileSize} bytes`,
         ]) },
       ];
+    } else if (isRevision) {
+      const [approvals] = await pool.query(`
+        SELECT approval.approver_role AS role, approval.decision, approval.comments,
+          approval.decided_at AS decidedAt, approver.full_name AS approverName
+        FROM budget_revision_approvals approval
+        JOIN users approver ON approver.id = approval.decided_by
+        WHERE approval.school_id = ? AND approval.revision_id = ?
+        ORDER BY approval.decided_at, approval.id`,
+      [schoolId, recordId]);
+      const [documents] = await pool.query(`
+        SELECT original_name AS originalName, mime_type AS mimeType, file_size AS fileSize
+        FROM budget_documents WHERE school_id = ? AND revision_id = ?
+        ORDER BY uploaded_at, id`,
+      [schoolId, recordId]);
+      fields = [
+        ['Revision reference', referenceNumber],
+        ['Budget reference', record.budget_reference],
+        ['Base budget version', record.base_version],
+        ['Finance category', record.finance_category],
+        ['Academic year / term', `${record.academic_year} / ${record.academic_term || '—'}`],
+        ['Current title and planned amount', `${record.current_title} · ${record.current_planned_amount} RWF`],
+        ['Proposed title and planned amount', `${record.proposed_title} · ${record.proposed_planned_amount} RWF`],
+        ['Proposed period', `${dateOnly(record.proposed_start_date)} to ${dateOnly(record.proposed_end_date)}`],
+        ['Funding available', `${record.available_funding} RWF`],
+        ['Actual collected income', `${record.actual_income} RWF`],
+        ['Other allocations', `${record.existing_allocations} RWF`],
+        ['Allocation percent / warning threshold', `${record.allocation_percent}% / ${record.threshold_percent}%`],
+        ['Contingency confirmed', record.warning_confirmed ? 'Yes' : 'No'],
+        ['Status', record.status],
+        ['Revision reason', record.reason],
+        ['Proposed description', record.proposed_description || '—'],
+        ['Requested by', record.requester_name],
+        ['Requested at', record.created_at],
+        ['Decision completed at', record.decided_at || 'Pending'],
+      ];
+      sections = [
+        { title: 'Revision approval history', rows: approvals.map((approval) => [
+          approval.role, approval.approverName, approval.decision,
+          approval.decidedAt, approval.comments || 'No comments',
+        ]) },
+        { title: 'Supporting document references', rows: documents.map((document) => [
+          document.originalName, document.mimeType, `${document.fileSize} bytes`,
+        ]) },
+      ];
+    } else if (isPayment) {
+      fields = [
+        ['Payment reference', record.payment_reference],
+        ['Expense reference', record.expense_reference],
+        ['Budget reference', record.budget_reference],
+        ['Expense title', record.expense_title],
+        ['Finance category', record.finance_category],
+        ['Academic year / term', `${record.academic_year} / ${record.academic_term || '—'}`],
+        ['Amount paid', `${record.amount} RWF`],
+        ['Payment method', record.payment_method],
+        ['Paid at', record.paid_at],
+        ['Recorded by', record.payer_name],
+        ['Payment status', record.reversed_at ? 'Reversed' : 'Recorded'],
+        ['Reversal reason', record.reversal_reason || '—'],
+        ['Reversed at', record.reversed_at || '—'],
+        ['Reversed by', record.reversed_by || '—'],
+      ];
+      sections = [];
     } else {
       const [approvals] = await pool.query(`
         SELECT approval.decision, approval.comments, approval.decided_at AS decidedAt,
@@ -3097,13 +4263,15 @@ function createBudgetRouter({
     });
     const pdf = await generateOfficialPdf({
       school: record,
-      title: isBudget ? 'School Budget Record' : 'School Expense Record',
+      title: isBudget
+        ? 'School Budget Record'
+        : isPayment ? 'School Expense Payment Receipt' : isRevision ? 'School Budget Revision Record' : 'School Expense Record',
       referenceNumber, fields, sections, verificationUrl, verificationQr,
       generatedBy: `${generator.full_name} (${req.user.role})`,
     });
     await addAudit(pool, {
       schoolId,
-      recordType: isBudget ? 'budget' : 'expense',
+      recordType: isBudget ? 'budget' : isPayment ? 'expense_payment' : isRevision ? 'budget_revision' : 'expense',
       recordId,
       recordReference: referenceNumber,
       action: 'official_pdf_generated',
@@ -3112,7 +4280,7 @@ function createBudgetRouter({
     });
     res.set({
       'Content-Type': 'application/pdf',
-      'Content-Disposition': `attachment; filename="${referenceNumber}.pdf"`,
+      'Content-Disposition': `attachment; filename="${referenceNumber.replace(/[^a-zA-Z0-9._-]/g, '_')}.pdf"`,
       'Content-Length': String(pdf.length),
       'Cache-Control': 'private, no-store',
     });
@@ -3121,6 +4289,8 @@ function createBudgetRouter({
 
   router.get('/budgets/:id/document.pdf', authorize(...MANAGER_ROLES), (req, res) => downloadOfficialPdf('budget', req, res));
   router.get('/expenses/:id/document.pdf', authorize(...MANAGER_ROLES), (req, res) => downloadOfficialPdf('expense', req, res));
+  router.get('/payments/:id/document.pdf', authorize(...MANAGER_ROLES), (req, res) => downloadOfficialPdf('payment', req, res));
+  router.get('/revisions/:id/document.pdf', authorize(...MANAGER_ROLES), (req, res) => downloadOfficialPdf('revision', req, res));
 
   const uploadOneDocument = (req, res, next) => documentUpload.single('file')(req, res, (error) => {
     if (!error) return next();
@@ -3221,7 +4391,27 @@ function createBudgetRouter({
       FROM budget_expenses WHERE school_id = ? AND expense_reference = ?`,
     [schoolId, recordReference]);
     if (expense) return res.json({ type: 'expense', ...expense, verified: true });
-    res.status(404).json({ verified: false, error: 'No matching budget record was found in this school.' });
+    const [[payment]] = await pool.query(`
+      SELECT payment.payment_reference AS reference,
+        CASE WHEN reversal.id IS NULL THEN 'recorded' ELSE 'reversed' END AS status,
+        payment.paid_at AS updatedAt
+      FROM budget_expense_payments payment
+      LEFT JOIN budget_payment_reversals reversal
+        ON reversal.school_id = payment.school_id AND reversal.payment_id = payment.id
+      WHERE payment.school_id = ? AND payment.payment_reference = ?`,
+    [schoolId, recordReference]);
+    if (payment) return res.json({ type: 'payment', ...payment, verified: true });
+    const [[revision]] = await pool.query(`
+      SELECT budget.budget_reference || '-R' || revision.revision_number::text AS reference,
+        revision.status, revision.revision_number AS version,
+        revision.base_version AS baseVersion, revision.created_at AS updatedAt
+      FROM budget_revisions revision
+      JOIN school_budgets budget ON budget.id = revision.budget_id AND budget.school_id = revision.school_id
+      WHERE revision.school_id = ?
+        AND budget.budget_reference || '-R' || revision.revision_number::text = ?`,
+    [schoolId, recordReference]);
+    if (revision) return res.json({ type: 'budget_revision', ...revision, verified: true });
+    res.status(404).json({ verified: false, error: 'No matching budget, expense, payment or revision record was found in this school.' });
   });
 
   router.post('/budgets/:id/document-event', authorize(...MANAGER_ROLES), async (req, res) => {
@@ -3262,15 +4452,20 @@ function createBudgetRouter({
     const schoolId = schoolIdFor(req, res);
     if (!schoolId) return;
     const [events] = await pool.query(`
-      SELECT id, record_type AS recordType, record_id AS recordId, record_reference AS reference,
-        action, previous_values AS previousValues, new_values AS newValues, reason,
-        actor_id AS actorId, actor_role AS actorRole, created_at AS createdAt
-      FROM budget_audit_events WHERE school_id = ?
-      ORDER BY created_at DESC, id DESC LIMIT 500`, [schoolId]);
+      SELECT event.id, event.record_type AS recordType, event.record_id AS recordId,
+        event.record_reference AS reference, event.action,
+        event.previous_values AS previousValues, event.new_values AS newValues,
+        event.reason, event.actor_id AS actorId, actor.full_name AS actorName,
+        event.actor_role AS actorRole, event.created_at AS createdAt
+      FROM budget_audit_events event
+      LEFT JOIN users actor
+        ON actor.id = event.actor_id AND actor.school_id = event.school_id
+      WHERE event.school_id = ?
+      ORDER BY event.created_at DESC, event.id DESC LIMIT 500`, [schoolId]);
     res.json({ events });
   });
 
   return router;
 }
 
-module.exports = { createBudgetRouter, cents, amountString, validDate };
+module.exports = { createBudgetRouter, cents, signedCents, amountString, validDate };

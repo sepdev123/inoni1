@@ -175,15 +175,15 @@ export default function StudyTripPage({ user, t, onBack }) {
       <ArrowLeft size={16} /> {t.overview}
     </button>
 
-    <section className="relative overflow-hidden rounded-[28px] bg-gradient-to-br from-[#17333d] via-[#175365] to-[#168594] p-6 text-white shadow-xl sm:p-8">
+    <section className="inoni-page-heading relative overflow-hidden rounded-[28px] p-6 text-white shadow-xl sm:p-8">
       <div className="pointer-events-none absolute -right-12 -top-16 h-60 w-60 rounded-full border-[36px] border-white/5" />
       <div className="relative flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
         <div className="flex items-start gap-4">
           <div className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl border border-white/15 bg-white/10 text-teal-100 shadow-inner"><Map size={30} /></div>
           <div>
-            <p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-200">Learning beyond the classroom</p>
-            <h1 className="mt-2 font-display text-3xl font-bold sm:text-4xl">Study Trips</h1>
-            <p className="mt-3 max-w-2xl text-base leading-7 text-slate-200">{canManage ? 'Plan class trips, hear from parents, select participants and collect the trip report.' : 'See school trips for your child’s class and share your thoughts with the school.'}</p>
+            <p className="inoni-page-heading-eyebrow">Learning beyond the classroom</p>
+            <h1 className="inoni-page-heading-title font-display">Study Trips</h1>
+            <p className="inoni-page-heading-description max-w-2xl">{canManage ? 'Plan class trips, hear from parents, select participants and collect the trip report.' : 'See school trips for your child’s class and share your thoughts with the school.'}</p>
           </div>
         </div>
         <button type="button" onClick={() => { setLoading(true); void load(); }} className="inline-flex items-center gap-2 self-start rounded-xl border border-white/25 bg-white/10 px-4 py-3 text-sm font-bold text-white transition hover:bg-white/20 sm:self-auto"><RefreshCw size={17} /> Refresh</button>

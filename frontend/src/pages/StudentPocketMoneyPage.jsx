@@ -214,10 +214,10 @@ export default function StudentPocketMoneyPage({ user, activePage, onNavigate })
         : 'Student Pocket Money';
 
   return <div className="mx-auto w-full max-w-7xl space-y-6 p-5 sm:p-8">
-    <section className="rounded-3xl bg-gradient-to-br from-[#17333d] via-[#145d6e] to-[#188995] p-6 text-white shadow-xl sm:p-8">
-      <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-teal-200">{isParent ? 'Parent portal' : isStudent ? 'Student portal' : 'School finance'}</p>
+    <section className="inoni-page-heading rounded-3xl p-6 text-white shadow-xl sm:p-8">
+      <p className="inoni-page-heading-eyebrow">{isParent ? 'Parent portal' : isStudent ? 'Student portal' : 'School finance'}</p>
       <div className="mt-3 flex flex-wrap items-center justify-between gap-4">
-        <div><h1 className="font-display text-2xl font-bold sm:text-3xl">{title}</h1><p className="mt-2 max-w-2xl text-sm text-slate-200">A clear, secure record of money sent to students, cash withdrawals, approvals and remaining balances.</p></div>
+        <div><h1 className="inoni-page-heading-title font-display">{title}</h1><p className="inoni-page-heading-description max-w-2xl">A clear, secure record of money sent to students, cash withdrawals, approvals and remaining balances.</p></div>
         {isParent && <button type="button" onClick={() => onNavigate('parent-payment')} className="rounded-xl bg-white px-4 py-3 text-xs font-bold text-cyan-900 shadow-sm">Add pocket money</button>}
       </div>
     </section>

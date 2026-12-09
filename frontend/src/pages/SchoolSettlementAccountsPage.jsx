@@ -57,8 +57,8 @@ export default function SchoolSettlementAccountsPage({ user }) {
   const confirmedAccount = accounts.find((account) => account.status === 'active');
 
   return <div className="space-y-5">
-    <section className="flex flex-wrap items-end justify-between gap-4 rounded-3xl bg-gradient-to-br from-[#143b46] via-[#12677a] to-[#13918d] p-6 text-white shadow-lg sm:p-8">
-      <div><p className="text-xs font-bold uppercase tracking-[0.18em] text-teal-100">School finance</p><h1 className="mt-2 text-2xl font-black">Settlement account & reports</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-cyan-50">See the verified payout account and settlement records. New or changed account details require Super Admin approval.</p></div>
+    <section className="inoni-page-heading flex flex-wrap items-center justify-between gap-4 rounded-3xl p-6 text-white shadow-lg sm:p-8">
+      <div><p className="inoni-page-heading-eyebrow">School finance</p><h1 className="inoni-page-heading-title">Settlement account & reports</h1><p className="inoni-page-heading-description max-w-2xl">See the verified payout account and settlement records. New or changed account details require Super Admin approval.</p></div>
       <button type="button" onClick={() => void load()} disabled={loading} className="inline-flex items-center gap-2 rounded-xl border border-white/30 bg-white/10 px-4 py-2.5 text-xs font-bold hover:bg-white/20 disabled:opacity-60"><RefreshCw size={14} className={loading ? 'animate-spin' : ''} />Refresh</button>
     </section>
     {error && <div role="alert" className="flex gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"><CircleAlert size={17} />{error}</div>}

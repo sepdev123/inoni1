@@ -111,10 +111,10 @@ export default function AdmissionsReviewModule({ rows, loading, error, t, onBack
                 {t.overview}
             </button>
 
-            <section className="relative rounded-3xl bg-[#17333d] p-6 text-center text-white shadow-xl sm:p-8">
-                <p className="text-xs font-bold uppercase tracking-[0.18em] text-teal-200">Admissions</p>
-                <h1 className="mt-2 font-display text-3xl font-bold sm:text-4xl">Review applications</h1>
-                <p className="mt-3 text-base leading-7 text-slate-300">Review every submitted detail before approving or rejecting.</p>
+            <section className="inoni-page-heading relative rounded-3xl p-6 text-center text-white shadow-xl sm:p-8">
+                <p className="inoni-page-heading-eyebrow">Admissions</p>
+                <h1 className="inoni-page-heading-title font-display">Review applications</h1>
+                <p className="inoni-page-heading-description">Review every submitted detail before approving or rejecting.</p>
             </section>
 
             <section className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm xl:flex-row">

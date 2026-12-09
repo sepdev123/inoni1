@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, CalendarCheck2, CalendarDays, ClipboardCheck, FileCheck2, GraduationCap, RefreshCw, School, ShieldCheck, Users } from 'lucide-react';
 import DashboardPage from './DashboardPage';
+import ChartPair from '../components/ChartPair';
+import MetricCard from '../components/MetricCard';
 import api from '../lib/api';
 
 const attendanceSeries = [
@@ -117,22 +119,22 @@ export default function AdminDashboardPage({ t, user, onNavigate }) {
   const pendingGuardRequests = data.guardVisits.filter((item) => item.status === 'pending').length;
   const dateLabel = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   const cards = [
-    { label: 'System users', value: data.summary.users, note: 'Active accounts', icon: Users, tone: 'blue' },
-    { label: 'Total teachers', value: data.summary.teachers, note: 'Active staff', icon: GraduationCap, tone: 'green' },
-    { label: 'Total students', value: data.summary.students, note: 'Active students', icon: Users, tone: 'blue' },
-    { label: 'Total classes', value: data.summary.classes, note: 'Active classes', icon: School, tone: 'green' },
-    { label: 'Pending permissions', value: pendingPermissions, note: 'Waiting approval', icon: FileCheck2, tone: 'yellow' },
-    { label: 'Pending security guard', value: pendingGuardRequests, note: 'Visitor requests awaiting review', icon: ShieldCheck, tone: 'yellow' },
+    { label: 'System users', value: data.summary.users, icon: Users, tone: 'blue' },
+    { label: 'Total teachers', value: data.summary.teachers, icon: GraduationCap, tone: 'green' },
+    { label: 'Total students', value: data.summary.students, icon: Users, tone: 'blue' },
+    { label: 'Total classes', value: data.summary.classes, icon: School, tone: 'green' },
+    { label: 'Pending permissions', value: pendingPermissions, icon: FileCheck2, tone: 'yellow' },
+    { label: 'Pending security guard', value: pendingGuardRequests, icon: ShieldCheck, tone: 'yellow' },
   ];
 
   return <div className="space-y-4 rounded-2xl bg-[#f2f7fc] p-3 sm:p-4">
-    <header className="relative overflow-hidden rounded-2xl border border-blue-100 bg-gradient-to-r from-[#eef8ff] via-[#e7f4ff] to-[#f2fbff] px-4 py-4 shadow-sm sm:px-5">
+    <header className="inoni-page-heading relative overflow-hidden rounded-2xl border px-4 py-4 shadow-sm sm:px-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex min-w-0 items-center gap-3">
-          <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-emerald-500 to-emerald-600 text-white shadow-md shadow-emerald-900/15"><Activity size={24} strokeWidth={2.5} /></span>
-          <div className="min-w-0"><p className="text-[10px] font-semibold text-slate-500">{t.app} <span className="px-1 text-slate-300">›</span> Admin Panel</p><h1 className="mt-0.5 font-display text-xl font-extrabold tracking-tight text-[#102e58] sm:text-2xl">Dashboard (Overview)</h1><p className="mt-0.5 text-xs text-slate-600">Welcome back, {user?.name || user?.fullName || 'Admin User'}. Here is the summary of your school activities and performance.</p></div>
+          <span className="inoni-page-heading-icon grid h-12 w-12 shrink-0 place-items-center rounded-xl"><Activity size={24} strokeWidth={2.5} /></span>
+          <div className="min-w-0"><p className="inoni-page-heading-eyebrow">{t.app} <span className="px-1 text-white/50">›</span> Admin Panel</p><h1 className="inoni-page-heading-title font-display">Dashboard (Overview)</h1><p className="inoni-page-heading-description">Welcome back, {user?.name || user?.fullName || 'Admin User'}. Here is the summary of your school activities and performance.</p></div>
         </div>
-        <div className="flex flex-wrap items-center gap-2"><span className="inline-flex items-center gap-2 rounded-xl border border-blue-100 bg-white/80 px-3 py-2 text-[11px] font-semibold text-slate-700 shadow-sm"><CalendarDays size={15} className="text-blue-600" />{dateLabel}</span><button type="button" onClick={() => { setLoading(true); void loadDashboard(); }} className="inline-flex items-center gap-2 rounded-xl border border-blue-100 bg-white px-3 py-2 text-[11px] font-bold text-blue-700 shadow-sm hover:bg-blue-50"><RefreshCw size={14} className={loading ? 'animate-spin' : ''} />Refresh</button></div>
+        <div className="flex flex-wrap items-center gap-2"><span className="inoni-page-heading-control inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-[11px] font-semibold shadow-sm"><CalendarDays size={15} />{dateLabel}</span><button type="button" onClick={() => { setLoading(true); void loadDashboard(); }} className="inoni-page-heading-button inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-[11px] font-bold shadow-sm"><RefreshCw size={14} className={loading ? 'animate-spin' : ''} />Refresh</button></div>
       </div>
     </header>
 
@@ -144,12 +146,12 @@ export default function AdminDashboardPage({ t, user, onNavigate }) {
     {loading && <p role="status" className="text-xs text-slate-500">{t.loading}</p>}
 
     {activeView === 'quick-access' ? <DashboardPage t={t} user={user} onNavigate={onNavigate} /> : <>
-      <section aria-label="Admin overview cards" className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
-        {cards.map(({ label, value, note, icon: Icon, tone }) => <SummaryCard key={label} label={label} value={value} note={note} icon={Icon} tone={tone} loading={loading} />)}
+      <section aria-label="Admin overview cards" className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">
+        {cards.map(({ label, value, icon: Icon, tone }) => <SummaryCard key={label} label={label} value={value} icon={Icon} tone={tone} loading={loading} />)}
       </section>
 
       <div className="space-y-8">
-      <section className="grid gap-7 xl:grid-cols-2">
+      <section className="grid gap-7">
         <Panel title="Student attendance" icon={CalendarCheck2}>
           <PeriodTabs value={studentAttendancePeriod} onChange={setStudentAttendancePeriod} />
           <GroupedBarChart className="mt-3" rows={studentAttendance[studentAttendancePeriod]} series={attendanceSeries} maxValue={studentAttendance[`${studentAttendancePeriod}Max`]} emptyText="No student attendance records for this period." />
@@ -160,7 +162,7 @@ export default function AdminDashboardPage({ t, user, onNavigate }) {
         </Panel>
       </section>
 
-      <section className="grid gap-7 xl:grid-cols-2">
+      <section className="grid gap-7">
         <Panel title="Student discipline" icon={ShieldCheck}>
           <PeriodTabs value={disciplinePeriod} onChange={setDisciplinePeriod} />
           <GroupedBarChart className="mt-3" rows={discipline[disciplinePeriod]} series={disciplineSeries} maxValue={discipline[`${disciplinePeriod}Max`]} emptyText="No student behavior records for this period." />
@@ -171,7 +173,7 @@ export default function AdminDashboardPage({ t, user, onNavigate }) {
         </Panel>
       </section>
 
-      <section className="grid gap-7 xl:grid-cols-2">
+      <section className="grid gap-7">
         <Panel title="Teachers performance" icon={Activity}>
           <GroupedBarChart className="mt-3" rows={plans.teachers} series={planSeries} maxValue={100} emptyText="Teacher performance scores will appear when plans are submitted." />
         </Panel>
@@ -181,7 +183,7 @@ export default function AdminDashboardPage({ t, user, onNavigate }) {
         </Panel>
       </section>
 
-      <section className="grid gap-7 xl:grid-cols-2">
+      <section className="grid gap-7">
         <Panel title="Recent activities / Audit logs" icon={Activity}>
           <div className="mt-2 flex items-center justify-between gap-3"><PeriodTabs value={auditPeriod} onChange={setAuditPeriod} /><span className="text-[10px] text-slate-500">{data.audit.people?.length || 0} tracked accounts</span></div>
           <GroupedBarChart className="mt-3" rows={audit[auditPeriod]} series={auditSeries} maxValue={audit[`${auditPeriod}Max`]} emptyText="No audit logins for this period." />
@@ -202,23 +204,8 @@ const auditSeries = [
   { key: 'logins', label: 'Login sessions', color: '#1682e8' },
   { key: 'people', label: 'Unique users', color: '#18b875' },
 ];
-const cardStyles = {
-  blue: 'border-blue-600 bg-gradient-to-br from-[#1685ed] to-[#0864cf] text-white shadow-blue-700/15',
-  green: 'border-emerald-500 bg-gradient-to-br from-[#17bd78] to-[#07985d] text-white shadow-emerald-700/15',
-  yellow: 'border-amber-400 bg-gradient-to-br from-[#ffc83d] to-[#f0aa00] text-amber-950 shadow-amber-700/10',
-};
-const cardIconStyles = {
-  blue: 'bg-white/95 text-blue-700 shadow-sm',
-  green: 'bg-white/95 text-emerald-700 shadow-sm',
-  yellow: 'bg-white/95 text-amber-700 shadow-sm',
-};
-
-function SummaryCard({ label, value, note, icon: Icon, tone, loading }) {
-  return <article className={`group relative min-h-[124px] overflow-hidden rounded-2xl border p-3.5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg ${cardStyles[tone]}`}>
-    <div className="relative flex items-center justify-between gap-2"><span className="text-[11px] font-bold leading-4">{label}</span><span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${cardIconStyles[tone]}`}><Icon size={18} /></span></div>
-    <strong className="relative mt-2 block font-display text-2xl font-extrabold">{loading ? '—' : Number(value || 0).toLocaleString()}</strong>
-    <div className="relative mt-1 flex items-center justify-between gap-2"><span className="text-[9px] font-semibold opacity-75">{note}</span><span aria-hidden="true" className="flex h-5 items-end gap-0.5 opacity-30"><i className="h-2 w-1 rounded-t bg-current" /><i className="h-3 w-1 rounded-t bg-current" /><i className="h-4 w-1 rounded-t bg-current" /></span></div>
-  </article>;
+function SummaryCard({ label, value, icon: Icon, tone, loading }) {
+  return <MetricCard label={label} value={Number(value || 0).toLocaleString()} icon={Icon} tone={tone} loading={loading} />;
 }
 
 function Panel({ title, icon: Icon, children }) {
@@ -262,7 +249,7 @@ function PeriodTabs({ value, onChange }) {
 
 function GroupedBarChart({ rows, series, maxValue, emptyText, className = '' }) {
   const validRows = Array.isArray(rows) ? rows.filter((row) => series.some((item) => Number.isFinite(Number(row.values?.[item.key])))) : [];
-  if (!validRows.length) return <div className={`grid min-h-36 place-items-center text-center text-[10px] text-slate-400 ${className}`}>{emptyText}</div>;
+  if (!validRows.length) return <ChartPair rows={[]} series={series} className={className}><div className="grid min-h-36 place-items-center text-center text-xs text-slate-400">{emptyText}</div></ChartPair>;
   const width = Math.max(640, validRows.length * 58 + 56);
   const height = 190;
   const padding = { top: 20, right: 12, bottom: 52, left: 36 };
@@ -274,9 +261,10 @@ function GroupedBarChart({ rows, series, maxValue, emptyText, className = '' }) 
   const barWidth = Math.min(series.length > 2 ? 11 : 17, slot * 0.72 / series.length);
   const labelInterval = Math.max(1, Math.ceil(validRows.length / 9));
 
-  return <div className={`overflow-x-auto ${className}`}>
-    <div className="mb-1 flex flex-wrap justify-end gap-x-3 gap-y-1">{series.map((item) => <span key={item.key} className="inline-flex items-center gap-1 text-[9px] text-slate-500"><i className="h-2 w-2 rounded-sm" style={{ backgroundColor: item.color }} />{item.label}</span>)}</div>
-    <svg viewBox={`0 0 ${width} ${height}`} className="h-48 w-full" style={{ minWidth: `${width}px` }} role="img" aria-label="Grouped data chart">
+  return <ChartPair rows={validRows} series={series} className={className}>
+    <div className="overflow-x-auto">
+      <div className="mb-1 flex flex-wrap justify-end gap-x-3 gap-y-1">{series.map((item) => <span key={item.key} className="inline-flex items-center gap-1 text-[9px] text-slate-500"><i className="h-2 w-2 rounded-sm" style={{ backgroundColor: item.color }} />{item.label}</span>)}</div>
+      <svg viewBox={`0 0 ${width} ${height}`} className="h-48 w-full" style={{ minWidth: `${width}px` }} role="img" aria-label="Grouped data chart">
       {[0, 1, 2, 3, 4].map((step) => {
         const y = padding.top + chartHeight * step / 4;
         return <g key={step}><line x1={padding.left} y1={y} x2={width - padding.right} y2={y} stroke={step === 4 ? '#cbd5e1' : '#e6ebf0'} /><text x={padding.left - 6} y={y + 3} textAnchor="end" fill="#8391a2" fontSize="8">{Math.round(max * (1 - step / 4))}</text></g>;
@@ -295,8 +283,9 @@ function GroupedBarChart({ rows, series, maxValue, emptyText, className = '' }) 
           {showLabel && <text x={padding.left + slot * index + slot / 2} y={height - 24} textAnchor="end" transform={`rotate(-28 ${padding.left + slot * index + slot / 2} ${height - 24})`} fill="#64748b" fontSize="8">{String(row.label).length > 13 ? `${String(row.label).slice(0, 12)}…` : row.label}</text>}
         </g>;
       })}
-    </svg>
-  </div>;
+      </svg>
+    </div>
+  </ChartPair>;
 }
 
 function getAttendanceCharts(attendance) {

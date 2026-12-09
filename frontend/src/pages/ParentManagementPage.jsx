@@ -93,13 +93,13 @@ export default function ParentManagementPage({ user, onBack }) {
 
   return <div className="parent-management-page space-y-6">
     <button onClick={onBack} className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-cyan-800 transition hover:text-cyan-950"><ArrowLeft size={17} />Back</button>
-    <header className="parent-management-hero relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#17333d] via-[#175365] to-[#168594] p-6 text-white shadow-xl sm:p-8">
+    <header className="parent-management-hero inoni-page-heading relative overflow-hidden rounded-3xl p-6 text-white shadow-xl sm:p-8">
       <div className="pointer-events-none absolute -right-12 -top-16 h-60 w-60 rounded-full border-[36px] border-white/5" />
       <div className="relative flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
         <div>
-          <p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-200">Family directory</p>
-          <h1 className="mt-2 font-display text-3xl font-bold text-white sm:text-4xl">Parents and linked students</h1>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-200">{readOnly ? 'Review parent contacts, linked students and fee payments.' : 'Manage parent accounts, review linked students and keep contact details current.'}</p>
+          <p className="inoni-page-heading-eyebrow">Family directory</p>
+          <h1 className="inoni-page-heading-title font-display">Parents and linked students</h1>
+          <p className="inoni-page-heading-description max-w-2xl">{readOnly ? 'Review parent contacts, linked students and fee payments.' : 'Manage parent accounts, review linked students and keep contact details current.'}</p>
         </div>
         {readOnly && <span className="inline-flex w-fit items-center gap-2 rounded-full border border-white/15 bg-white/10 px-4 py-2 text-sm font-bold text-teal-100"><ShieldCheck size={17} />Read-only access</span>}
       </div>

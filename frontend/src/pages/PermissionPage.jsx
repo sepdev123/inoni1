@@ -171,12 +171,12 @@ export default function PermissionPage({ user, t, onBack }) {
     <div className="permission-page space-y-6 p-5 sm:p-8">
       <button onClick={onBack} className="flex items-center gap-2 text-xs font-bold text-cyan-700"><ArrowLeft size={16} />{t?.overview || 'Overview'}</button>
 
-      <section className="rounded-3xl bg-[#17333d] p-6 text-white shadow-xl sm:p-8">
+      <section className="inoni-page-heading rounded-3xl p-6 text-white shadow-xl sm:p-8">
         <div className="flex items-start justify-between gap-5">
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-teal-200">Permission</p>
-            <h1 className="mt-3 font-display text-2xl font-bold sm:text-3xl">Permission request centre</h1>
-            <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-300">{user?.role === 'doctor' ? 'Request medical permission for a student who is ill. Admin or DOS will review the request.' : 'Submit a permission request, attach a letter if required, and let the admin approve, deny, and set the start and end dates.'}</p>
+            <p className="inoni-page-heading-eyebrow">Permission</p>
+            <h1 className="inoni-page-heading-title font-display">Permission request centre</h1>
+            <p className="inoni-page-heading-description max-w-2xl">{user?.role === 'doctor' ? 'Request medical permission for a student who is ill. Admin or DOS will review the request.' : 'Submit a permission request, attach a letter if required, and let the admin approve, deny, and set the start and end dates.'}</p>
           </div>
           <ShieldCheck className="hidden text-teal-300 sm:block" size={28} />
         </div>

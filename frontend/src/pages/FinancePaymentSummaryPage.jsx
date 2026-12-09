@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, CalendarDays, CircleDollarSign, LoaderCircle, RefreshCw, TrendingUp } from 'lucide-react';
+import ChartPair from '../components/ChartPair';
 import api from '../lib/api';
 
 const money = (amount) => `${Number(amount || 0).toLocaleString()} RWF`;
@@ -116,13 +117,13 @@ export default function FinancePaymentSummaryPage() {
   const trendBarWidth = Math.min(48, trendStep * 0.62);
 
   return <div className="mx-auto w-full max-w-7xl space-y-6 p-4 sm:p-8">
-    <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#17333d] via-[#175365] to-[#168594] p-6 text-white shadow-xl sm:p-8">
+    <section className="inoni-page-heading relative overflow-hidden rounded-3xl p-6 text-white shadow-xl sm:p-8">
       <div className="pointer-events-none absolute -right-12 -top-16 h-60 w-60 rounded-full border-[36px] border-white/5" />
       <div className="relative flex flex-wrap items-center justify-between gap-4">
         <div>
-          <p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-200">Finance workspace</p>
-          <h1 className="mt-2 font-display text-3xl font-bold sm:text-4xl">Payments</h1>
-          <p className="mt-3 text-sm leading-6 text-slate-200">{scope === 'all_schools' ? 'Collected payments across all schools.' : 'Collected payments across this school’s finance categories.'}</p>
+          <p className="inoni-page-heading-eyebrow">Finance workspace</p>
+          <h1 className="inoni-page-heading-title font-display">Payments</h1>
+          <p className="inoni-page-heading-description">{scope === 'all_schools' ? 'Collected payments across all schools.' : 'Collected payments across this school’s finance categories.'}</p>
         </div>
         <button type="button" onClick={() => void refresh()} disabled={loading} aria-label="Refresh payment totals" className="grid h-11 w-11 place-items-center rounded-xl border border-white/20 text-white transition hover:bg-white/10 disabled:opacity-50">
           <RefreshCw size={17} className={loading ? 'animate-spin' : ''} />
@@ -161,7 +162,11 @@ export default function FinancePaymentSummaryPage() {
             </div>
           </div>
           {trendData.length && trendMax > 0
-            ? <>
+            ? <ChartPair
+              rows={trendData.map(({ periodStart, amount }, index) => ({ label: formatTrendPeriod(periodStart, trendGranularity), value: amount, color: chartColors[index % chartColors.length] }))}
+              formatValue={compactMoney}
+              otherLabel="Other periods"
+            ><>
               <div className="grid gap-3 border-b border-slate-100 p-5 sm:grid-cols-2">
                 <article className="rounded-xl bg-emerald-50 p-4">
                   <p className="text-[11px] font-bold uppercase tracking-wide text-emerald-700">{trendGranularity === 'day' ? 'Highest collection day' : 'Highest collection week'}</p>
@@ -211,8 +216,8 @@ export default function FinancePaymentSummaryPage() {
                   })}
                 </svg>
               </div>
-            </>
-            : <p className="px-5 py-10 text-center text-sm text-slate-500">No payment records for this period yet.</p>}
+            </></ChartPair>
+            : <ChartPair rows={[]}><p className="px-5 py-10 text-center text-sm text-slate-500">No payment records for this period yet.</p></ChartPair>}
         </section>
 
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -232,7 +237,10 @@ export default function FinancePaymentSummaryPage() {
             </div>
           </div>
           {chartValues.length && chartMax > 0
-            ? <div className="overflow-x-auto p-4 sm:p-6">
+            ? <ChartPair
+              rows={chartValues.map(({ category, value }, index) => ({ label: category, value, color: chartColors[index % chartColors.length] }))}
+              formatValue={compactMoney}
+            ><div className="overflow-x-auto p-4 sm:p-6">
               <svg
                 viewBox={`0 0 ${chartWidth} ${chartHeight}`}
                 role="img"
@@ -264,8 +272,8 @@ export default function FinancePaymentSummaryPage() {
                   </g>;
                 })}
               </svg>
-            </div>
-            : <p className="px-5 py-10 text-center text-sm text-slate-500">No payment records for this period yet.</p>}
+            </div></ChartPair>
+            : <ChartPair rows={[]}><p className="px-5 py-10 text-center text-sm text-slate-500">No payment records for this period yet.</p></ChartPair>}
         </section>
 
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">

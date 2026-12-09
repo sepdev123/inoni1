@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Activity, Award, BookOpen, CalendarCheck2, CalendarDays, ClipboardCheck, FileText, GraduationCap, MessageSquare, School, ShieldCheck, UserCheck, Users } from 'lucide-react';
 import ActionCard from '../components/ActionCard';
+import ChartPair from '../components/ChartPair';
 import DosAcademicResultsDashboard from '../components/DosAcademicResultsDashboard';
 import api from '../lib/api';
 
@@ -118,17 +119,17 @@ export default function DosDashboardPage({ t, onNavigate }) {
   const todayLabel = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
   return <div className="space-y-4 rounded-2xl bg-[#f2f7fc] p-3 sm:p-4">
-    <header className="relative overflow-hidden rounded-2xl border border-blue-100 bg-gradient-to-r from-[#eef8ff] via-[#e7f4ff] to-[#f2fbff] px-4 py-4 shadow-sm sm:px-5">
+    <header className="inoni-page-heading relative overflow-hidden rounded-2xl border px-4 py-4 shadow-sm sm:px-5">
       <div className="relative flex flex-wrap items-center justify-between gap-4">
         <div className="flex min-w-0 items-center gap-3">
-          <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-emerald-500 to-emerald-600 text-white shadow-md shadow-emerald-900/15"><Activity size={24} strokeWidth={2.5} /></span>
+          <span className="inoni-page-heading-icon grid h-12 w-12 shrink-0 place-items-center rounded-xl"><Activity size={24} strokeWidth={2.5} /></span>
           <div className="min-w-0">
-            <p className="text-[10px] font-semibold text-slate-500">{t.app} <span className="px-1 text-slate-300">›</span> Overview</p>
-            <h1 className="mt-0.5 font-display text-xl font-extrabold tracking-tight text-[#102e58] sm:text-2xl">Dashboard (Overview)</h1>
-            <p className="mt-0.5 text-xs text-slate-600">Welcome back. Here is a live summary of your school.</p>
+            <p className="inoni-page-heading-eyebrow">{t.app} <span className="px-1 text-white/50">›</span> Overview</p>
+            <h1 className="inoni-page-heading-title font-display">Dashboard (Overview)</h1>
+            <p className="inoni-page-heading-description">Welcome back. Here is a live summary of your school.</p>
           </div>
         </div>
-        <div className="inline-flex items-center gap-2 rounded-xl border border-blue-100 bg-white/80 px-3 py-2 text-[11px] font-semibold text-slate-700 shadow-sm"><CalendarDays size={15} className="text-blue-600" />{todayLabel}</div>
+        <div className="inoni-page-heading-control inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-[11px] font-semibold shadow-sm"><CalendarDays size={15} />{todayLabel}</div>
       </div>
     </header>
 
@@ -160,7 +161,7 @@ export default function DosDashboardPage({ t, onNavigate }) {
         </article>)}
       </section>
 
-      <section className="grid gap-3 xl:grid-cols-2">
+      <section className="grid gap-3">
         <Panel title="Teacher plan scores overview" description={`School average plan score · ${planData.average}%`} icon={ClipboardCheck}>
           <ColumnChart className="mt-2" rows={planData.components.map((item) => ({ label: item.label, value: item.score, displayValue: `${item.score.toFixed(1)}/10` }))} maxValue={10} emptyText="Teacher plan scores will appear after plans are submitted." />
         </Panel>
@@ -171,7 +172,7 @@ export default function DosDashboardPage({ t, onNavigate }) {
 
       <section>
         <SectionHeading title="Teacher attendance" description="Live daily, weekly and monthly attendance records from the system." />
-        <div className="grid gap-3 xl:grid-cols-3">
+        <div className="grid gap-3">
           <Panel title="Daily attendance (teachers)" description="Recorded morning and afternoon status" icon={CalendarCheck2}><LineChart className="mt-2" rows={attendanceCharts.daily} series={attendanceSeries} maxValue={attendanceCharts.dailyMax} emptyText="No attendance records for today." /></Panel>
           <Panel title="Weekly attendance (teachers)" description="Daily totals · last 7 days" icon={CalendarCheck2}><ColumnChart className="mt-2" rows={attendanceCharts.weekly} series={attendanceSeries} maxValue={attendanceCharts.weeklyMax} emptyText="No attendance records this week." /></Panel>
           <Panel title="Monthly attendance (teachers)" description={`Weekly totals · ${attendancePeriod}`} icon={CalendarCheck2}><ColumnChart className="mt-2" rows={attendanceCharts.monthly} series={attendanceSeries} maxValue={attendanceCharts.monthlyMax} emptyText="No attendance records this month." /></Panel>
@@ -255,7 +256,7 @@ function ColumnChart({ rows, maxValue, palette = 'blue', series = null, emptyTex
   const validRows = Array.isArray(rows) ? rows.filter((row) => (
     series ? series.some((item) => Number.isFinite(Number(row.values?.[item.key]))) : Number.isFinite(Number(row.value))
   )) : [];
-  if (!validRows.length) return <div className={`grid min-h-36 place-items-center text-center text-[10px] text-slate-400 ${className}`}>{emptyText}</div>;
+  if (!validRows.length) return <ChartPair rows={[]} series={series || []} className={className}><div className="grid min-h-36 place-items-center text-center text-xs text-slate-400">{emptyText}</div></ChartPair>;
 
   const width = Math.max(360, validRows.length * 38 + 48);
   const height = 210;
@@ -269,7 +270,8 @@ function ColumnChart({ rows, maxValue, palette = 'blue', series = null, emptyTex
   const colors = palette === 'yellow' ? ['#e8ad36', '#ee8c42', '#d2a33b', '#e0bb5b'] : chartColors;
   const labelEvery = Math.max(1, Math.ceil(validRows.length / 10));
 
-  return <div className={`overflow-x-auto ${className}`}>
+  return <ChartPair rows={validRows} series={series || []} className={className}>
+    <div className="overflow-x-auto">
     {series && <div className="mb-2 flex flex-wrap justify-end gap-x-3 gap-y-1" aria-label="Chart legend">{series.map((item) => <span key={item.key} className="inline-flex items-center gap-1 text-[9px] text-slate-500"><span className="h-2 w-2 rounded-sm" style={{ backgroundColor: item.color }} />{item.label}</span>)}</div>}
     <svg viewBox={`0 0 ${width} ${height}`} className="h-40 w-full" style={{ minWidth: `${width}px` }} role="img" aria-label="Grouped vertical bar chart">
       {[0, 1, 2, 3, 4].map((step) => {
@@ -293,13 +295,14 @@ function ColumnChart({ rows, maxValue, palette = 'blue', series = null, emptyTex
         </g>;
       })}
     </svg>
-  </div>;
+    </div>
+  </ChartPair>;
 }
 
 function LineChart({ rows, series, maxValue, emptyText, className = '' }) {
   const validRows = Array.isArray(rows) ? rows : [];
   const values = validRows.flatMap((row) => series.map((item) => Number(row.values?.[item.key]) || 0));
-  if (!values.some((value) => value > 0)) return <div className={`grid min-h-36 place-items-center text-center text-[10px] text-slate-400 ${className}`}>{emptyText}</div>;
+  if (!values.some((value) => value > 0)) return <ChartPair rows={[]} series={series} className={className}><div className="grid min-h-36 place-items-center text-center text-xs text-slate-400">{emptyText}</div></ChartPair>;
   const width = 360;
   const height = 160;
   const padding = { top: 14, right: 15, bottom: 25, left: 32 };
@@ -308,7 +311,8 @@ function LineChart({ rows, series, maxValue, emptyText, className = '' }) {
   const max = Math.max(Number(maxValue) || 0, ...values, 1);
   const xFor = (index) => padding.left + chartWidth * (index / Math.max(1, validRows.length - 1));
   const yFor = (value) => padding.top + chartHeight - (value / max) * chartHeight;
-  return <div className={className}>
+  return <ChartPair rows={validRows} series={series} className={className}>
+    <div>
     <div className="mb-1 flex flex-wrap justify-end gap-x-3 gap-y-1">{series.map((item) => <span key={item.key} className="inline-flex items-center gap-1 text-[9px] text-slate-500"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: item.color }} />{item.label}</span>)}</div>
     <svg viewBox={`0 0 ${width} ${height}`} className="h-36 w-full" role="img" aria-label="Daily teacher attendance line chart">
       {[0, 1, 2, 3].map((step) => {
@@ -324,7 +328,8 @@ function LineChart({ rows, series, maxValue, emptyText, className = '' }) {
       })}
       {validRows.map((row, index) => <text key={index} x={xFor(index)} y={height - 5} textAnchor="middle" fill="#64748b" fontSize="8">{row.label}</text>)}
     </svg>
-  </div>;
+    </div>
+  </ChartPair>;
 }
 
 function getPlanChartData(plans) {

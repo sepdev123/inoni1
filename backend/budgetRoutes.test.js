@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { createBudgetRouter, cents, amountString, validDate } = require('./budgetRoutes');
+const { createBudgetRouter, cents, signedCents, amountString, validDate } = require('./budgetRoutes');
 
 function getHandler(pool, path, method = 'post', sendNotificationToUser) {
   const router = createBudgetRouter({
@@ -23,17 +23,133 @@ function createResponse() {
   };
 }
 
+test('budget API manager access matches the school finance page roles', () => {
+  const router = createBudgetRouter({
+    pool: { async query() { return [[], {}]; } },
+    requireAuth: (_req, _res, next) => next(),
+    authorize: (...roles) => {
+      const middleware = (_req, _res, next) => next();
+      middleware.allowedRoles = roles;
+      return middleware;
+    },
+  });
+  const overview = router.stack.find((layer) => layer.route?.path === '/overview').route;
+  const authorizedRoles = new Set(router.stack
+    .filter((layer) => layer.route)
+    .flatMap((layer) => layer.route.stack.flatMap((handler) => handler.handle.allowedRoles || [])));
+  const allowedSchoolRoles = ['admin', 'school_admin', 'school_director', 'accountant'];
+
+  assert.deepEqual(overview.stack[0].handle.allowedRoles, [
+    'admin', 'school_admin', 'school_director', 'accountant',
+  ]);
+  assert.deepEqual([...authorizedRoles].sort(), [...allowedSchoolRoles].sort());
+});
+
 test('budget amounts are parsed exactly to cents', () => {
   assert.equal(cents('1234.50'), 123450);
   assert.equal(cents('1234.5'), 123450);
   assert.equal(cents('12.345'), null);
+  assert.equal(signedCents('-200.05'), -20005);
+  assert.equal(signedCents('invalid'), null);
   assert.equal(amountString(123450), '1234.50');
+  assert.equal(amountString(-20005), '-200.05');
 });
 
 test('budget dates reject impossible calendar days', () => {
   assert.equal(validDate('2024-02-29'), true);
   assert.equal(validDate('2025-02-29'), false);
   assert.equal(validDate('2026-04-31'), false);
+});
+
+test('budget evaluation preview calculates current and prior-term performance without saving', async () => {
+  const calls = [];
+  const handler = getHandler({
+    async query(sql, params = []) {
+      calls.push({ sql, params });
+      if (sql.includes("category_type IN ('expense', 'mixed')")) return [[{ id: 7 }]];
+      if (sql.includes("category_type IN ('income', 'mixed')")) return [[{ id: 11 }]];
+      if (sql.includes('SELECT id, source_module AS sourceModule')) return [[{ id: 11, sourceModule: null }]];
+      if (sql.includes('FROM budget_manual_income')) {
+        return [[{ total: params[2] === '2026-01-01' ? '700.00' : '100000.00' }]];
+      }
+      if (sql.includes('FROM school_budgets') && sql.includes('SUM(CASE WHEN status =')) {
+        return [[{ total: '20000.00', approved: '15000.00' }]];
+      }
+      if (sql.includes('FROM budget_expenses expense') && sql.includes('AS commitments')) {
+        return [[{ commitments: '5000.00', paid: '2000.00' }]];
+      }
+      if (sql.includes('SELECT contingency_threshold AS threshold')) return [[{ threshold: 80 }]];
+      if (sql.includes('academic_year_terms selected')) {
+        return [[{ name: 'Term 1', startDate: '2026-01-01', endDate: '2026-04-30' }]];
+      }
+      if (sql.includes('payment.paid_at::date >= ?')) return [[{ total: '4000.00' }]];
+      if (sql.includes('FROM budget_source_expense_links source_link')) return [[{ total: '500.00' }]];
+      if (sql.includes('FROM budget_finance_expense_links source_link')) {
+        return [[{ feeding: '0.00', finance: '0.00', total: '0.00' }], {}];
+      }
+      return [[], {}];
+    },
+  }, '/budgets/evaluation-preview');
+  const response = createResponse();
+
+  await handler({
+    user: { role: 'accountant', sub: 9, schoolId: 4 },
+    body: {
+      financeCategoryId: 7, fundingSource: 'School Fees', startDate: '2026-09-01',
+      endDate: '2026-12-31', plannedAmount: '50000', academicYear: '2026/2027',
+      academicTerm: 'Term 2',
+    },
+  }, response);
+
+  assert.equal(response.body.actualIncome, '100000.00');
+  assert.equal(response.body.existingApprovedBudget, '15000.00');
+  assert.equal(response.body.commitments, '5000.00');
+  assert.equal(response.body.unpaidExpenses, '3000.00');
+  assert.equal(response.body.availableAfter, '30000.00');
+  assert.deepEqual(response.body.previousPerformance, {
+    period: 'Term 1', startDate: '2026-01-01', endDate: '2026-04-30',
+    actualIncome: '700.00', actualExpenses: '4500.00',
+  });
+  assert.equal(calls.some(({ sql }) => /INSERT|UPDATE/i.test(sql)), false);
+});
+
+test('budget evaluation returns income, unpaid obligations, and contingency details', async () => {
+  const handler = getHandler({
+    async query(sql) {
+      if (sql.includes('FROM school_budgets budget') && sql.includes('funding_category')) {
+        return [[{
+          id: 41, status: 'draft', fundingCategoryId: 11, funding_source: 'School Fees',
+          start_date: '2026-09-01', end_date: '2026-12-31', planned_amount: '50000.00',
+          version: 1, budget_reference: 'BUD-2026-TEST',
+        }]];
+      }
+      if (sql.includes('SELECT id, source_module AS sourceModule')) return [[{ id: 11, sourceModule: null }]];
+      if (sql.includes('FROM budget_manual_income')) return [[{ total: '100000.00' }]];
+      if (sql.includes('FROM school_budgets') && sql.includes('SUM(CASE WHEN status =')) return [[{ total: '20000.00' }]];
+      if (sql.includes('FROM budget_expenses expense WHERE expense.budget_id')) return [[{ commitments: '5000.00', paid: '2000.00' }]];
+      if (sql.includes('FROM budget_finance_expense_links source_link')) return [[{ total: '1250.00' }], {}];
+      if (sql.includes('SELECT contingency_threshold AS threshold')) return [[{ threshold: 80 }]];
+      if (sql.includes('INSERT INTO budget_evaluations')) return [{ insertId: 55 }];
+      return [{ affectedRows: 1 }];
+    },
+  }, '/budgets/:id/evaluate');
+  const response = createResponse();
+
+  await handler({
+    params: { id: '41' },
+    user: { role: 'accountant', sub: 9, schoolId: 4 },
+    body: {},
+  }, response);
+
+  assert.equal(response.body.actualIncome, '100000.00');
+  assert.equal(response.body.existingAllocations, '20000.00');
+  assert.equal(response.body.availableFunding, '80000.00');
+  assert.equal(response.body.commitments, '6250.00');
+  assert.equal(response.body.paidExpenses, '3250.00');
+  assert.equal(response.body.unpaidExpenses, '3000.00');
+  assert.equal(response.body.contingencyTarget, '16000.00');
+  assert.equal(response.body.contingencyRemaining, '30000.00');
+  assert.equal(response.body.contingencyGap, '0.00');
 });
 
 test('budget creation saves a draft with a unique reference and audit event', async () => {
@@ -51,6 +167,9 @@ test('budget creation saves a draft with a unique reference and audit event', as
           endDate: new Date(2027, 5, 30),
         }], {}];
       }
+      if (sql.includes('FROM academic_year_terms term')) {
+        return [[{ startDate: '2026-09-01', endDate: '2026-12-31' }], {}];
+      }
       if (sql.includes('FROM budget_financial_years')) {
         return [[{
           id: 8,
@@ -65,7 +184,7 @@ test('budget creation saves a draft with a unique reference and audit event', as
   };
   const handler = getHandler({
     async query(sql) {
-      if (sql.includes('SELECT id FROM budget_finance_categories')) return [[{ id: 7 }]];
+      if (sql.includes('SELECT id, category_type AS categoryType FROM budget_finance_categories')) return [[{ id: 7, categoryType: 'expense' }]];
       if (sql.includes('SELECT name FROM budget_finance_categories')) return [[{ name: 'School Fees' }]];
       return [[], {}];
     },
@@ -86,7 +205,7 @@ test('budget creation saves a draft with a unique reference and audit event', as
   assert.match(response.body.reference, /^BUD-\d{4}-[A-F0-9]{10}$/);
   assert.equal(calls.filter(({ sql }) => sql.includes('INSERT INTO budget_audit_events')).length, 1);
   assert.match(calls.find(({ sql }) => sql.includes('FROM academic_years WHERE name = ?')).sql, /start_date::text/);
-  assert.match(calls.find(({ sql }) => sql.includes('FROM budget_financial_years')).sql, /start_date::text/);
+  assert.match(calls.find(({ sql }) => sql.includes('FROM budget_financial_years')).sql, /status <> 'closed'/);
   const budgetInsert = calls.find(({ sql }) => sql.includes('INSERT INTO school_budgets'));
   assert.match(budgetInsert.sql, /financial_year_id/);
   assert.equal(budgetInsert.params[7], 8);
@@ -116,17 +235,53 @@ test('budget creation requires a configured financial year', async () => {
   assert.equal(connectionRequested, false);
 });
 
-test('budget creation explains when the financial year does not cover its dates', async () => {
+test('budget creation rejects income-only categories before opening a transaction', async () => {
+  let connectionRequested = false;
+  const handler = getHandler({
+    async query(sql) {
+      if (sql.includes('SELECT id, category_type AS categoryType FROM budget_finance_categories')) return [[], {}];
+      throw new Error('Income-only categories must be rejected before funding validation.');
+    },
+    async getConnection() {
+      connectionRequested = true;
+      throw new Error('Income-only budgets must not be persisted.');
+    },
+  }, '/budgets');
+  const response = createResponse();
+
+  await handler({
+    user: { role: 'accountant', sub: 9, schoolId: 4 },
+    body: {
+      title: 'School fees', financeCategoryId: 7, financialYearId: 8,
+      academicYear: '2026/2027', duration: 'annual',
+      startDate: '2026-07-01', endDate: '2027-06-30',
+      plannedAmount: '1000', fundingSource: 'School Fees',
+    },
+  }, response);
+
+  assert.equal(response.statusCode, 400);
+  assert.equal(connectionRequested, false);
+});
+
+test('budget creation keeps academic and financial periods independent', async () => {
+  const writes = [];
   const connection = {
     async beginTransaction() {},
     async commit() {},
     async rollback() {},
     release() {},
-    async query(sql) {
+    async query(sql, params = []) {
+      writes.push({ sql, params });
+      if (sql.includes('pg_advisory_xact_lock')) return [[], {}];
       if (sql.includes('FROM academic_years WHERE name = ?')) {
         return [[{ startDate: '2026-07-01', endDate: '2027-06-30' }], {}];
       }
-      if (sql.includes('FROM budget_financial_years')) return [[], {}];
+      if (sql.includes('FROM budget_financial_years')) {
+        return [[{ id: 8, startDate: '2025-01-01', endDate: '2025-12-31' }], {}];
+      }
+      if (sql.includes('SELECT budget_reference AS reference')) return [[], {}];
+      if (sql.includes('INSERT INTO school_budgets')) return [{ insertId: 41 }, []];
+      if (sql.includes('INSERT INTO budget_audit_events')) return [{ insertId: 42 }, []];
       throw new Error(`Unexpected query: ${sql}`);
     },
   };
@@ -145,14 +300,15 @@ test('budget creation explains when the financial year does not cover its dates'
     user: { role: 'accountant', sub: 9, schoolId: 4 },
     body: {
       title: 'Term One Teaching Materials', financeCategoryId: 7, financialYearId: 8,
-      academicYear: '2026/2027', academicTerm: 'Term 1', duration: 'annual',
+      academicYear: '2026/2027', academicTerm: '', duration: 'annual',
       startDate: '2026-07-01', endDate: '2027-06-30', plannedAmount: '150000',
       fundingSource: 'School Fees',
     },
   }, response);
 
-  assert.equal(response.statusCode, 400);
-  assert.match(response.body.error, /financial year.*match the selected academic year dates/);
+  assert.equal(response.statusCode, 201);
+  const financialYearQuery = writes.find(({ sql }) => sql.includes('FROM budget_financial_years'));
+  assert.deepEqual(financialYearQuery.params, [8, 4]);
 });
 
 test('financial year creation rejects overlapping open periods', async () => {
@@ -438,7 +594,10 @@ test('expense request is blocked with exact shortfall when it exceeds available 
     release() {},
     async query(sql) {
       if (sql.includes('FROM school_budgets WHERE id = ? AND school_id = ? FOR UPDATE')) {
-        return [[{ id: 3, reference: 'BUD-2026-ABCDEF1234', status: 'active', approvedAmount: '1000.00' }], {}];
+        return [[{
+          id: 3, reference: 'BUD-2026-ABCDEF1234', status: 'active', approvedAmount: '1000.00',
+          startDate: '2026-07-01', endDate: '2027-06-30',
+        }], {}];
       }
       if (sql.includes('AS reserved')) return [[{ reserved: '600.00' }], {}];
       return [{}, {}];
@@ -460,7 +619,40 @@ test('expense request is blocked with exact shortfall when it exceeds available 
   assert.match(response.body.error, /remaining budget of 400\.00 RWF by 100\.00 RWF/);
 });
 
-test('pending expense requests reserve budget atomically', async () => {
+test('expense request dates cannot fall outside the selected budget period', async () => {
+  const queries = [];
+  const connection = {
+    async beginTransaction() {},
+    async commit() {},
+    async rollback() {},
+    release() {},
+    async query(sql) {
+      queries.push(sql);
+      if (sql.includes('FROM school_budgets WHERE id = ? AND school_id = ? FOR UPDATE')) {
+        return [[{
+          id: 3, reference: 'BUD-2026-ABCDEF1234', status: 'active', approvedAmount: '1000.00',
+          startDate: '2026-07-01', endDate: '2027-06-30',
+        }], {}];
+      }
+      return [[], {}];
+    },
+  };
+  const handler = getHandler({
+    async getConnection() { return connection; },
+  }, '/expenses');
+  const response = createResponse();
+
+  await handler({
+    user: { role: 'school_admin', sub: 12, schoolId: 4 },
+    body: { budgetId: 3, title: 'Books', requestedAmount: '50.00', expenseDate: '2027-07-01' },
+  }, response);
+
+  assert.equal(response.statusCode, 409);
+  assert.match(response.body.error, /expense date must fall within the selected budget period/);
+  assert.equal(queries.some((sql) => sql.includes('AS reserved')), false);
+});
+
+test('pending requests and linked feeding costs reserve budget atomically', async () => {
   const queries = [];
   const connection = {
     async beginTransaction() {},
@@ -470,9 +662,12 @@ test('pending expense requests reserve budget atomically', async () => {
     async query(sql, params = []) {
       queries.push({ sql, params });
       if (sql.includes('FROM school_budgets WHERE id = ? AND school_id = ? FOR UPDATE')) {
-        return [[{ id: 3, reference: 'BUD-2026-ABCDEF1234', status: 'active', approvedAmount: '1000.00' }], {}];
+        return [[{
+          id: 3, reference: 'BUD-2026-ABCDEF1234', status: 'active', approvedAmount: '1000.00',
+          startDate: '2026-07-01', endDate: '2027-06-30',
+        }], {}];
       }
-      if (sql.includes('AS reserved')) return [[{ reserved: '900.00' }], {}];
+      if (sql.includes('AS reserved')) return [[{ reserved: '950.00' }], {}];
       return [{ insertId: 8 }, {}];
     },
   };
@@ -482,13 +677,97 @@ test('pending expense requests reserve budget atomically', async () => {
   const response = createResponse();
   await handler({
     user: { role: 'school_admin', sub: 12, schoolId: 4 },
-    body: { budgetId: 3, title: 'Books', requestedAmount: '150.00', expenseDate: '2026-10-01' },
+    body: { budgetId: 3, title: 'Books', requestedAmount: '100.00', expenseDate: '2026-10-01' },
   }, response);
 
   assert.equal(response.statusCode, 409);
-  assert.match(response.body.error, /remaining budget of 100\.00 RWF by 50\.00 RWF/);
+  assert.match(response.body.error, /remaining budget of 50\.00 RWF by 50\.00 RWF/);
   assert.equal(queries.some(({ sql }) => sql.includes('INSERT INTO budget_expenses')), false);
   assert.equal(queries.some(({ sql }) => sql.includes('pg_advisory_xact_lock')), true);
+  assert.match(queries.find(({ sql }) => sql.includes('AS reserved')).sql, /budget_source_expense_links/);
+});
+
+test('school admin role can approve expenses while source costs remain reserved', async () => {
+  const writes = [];
+  const connection = {
+    async beginTransaction() {},
+    async commit() {},
+    async rollback() {},
+    release() {},
+    async query(sql, params = []) {
+      writes.push({ sql, params });
+      if (sql.includes('SELECT budget_id AS budgetId FROM budget_expenses')) {
+        return [[{ budgetId: 3 }], {}];
+      }
+      if (sql.includes('SELECT expense.*, budget.approved_amount AS budgetApproved')) {
+        return [[{
+          id: 9, budget_id: 3, expense_reference: 'EXP-9', created_by: 8,
+          requested_amount: '100.00', status: 'pending', budgetApproved: '1000.00',
+          budgetReference: 'BUD-3', budgetStatus: 'active',
+        }], {}];
+      }
+      if (sql.includes('AS approvedExpenses')) {
+        return [[{
+          reference: 'BUD-3', approvedAmount: '1000.00', threshold: '85.00',
+          approvedExpenses: '850.00', feedingExpenses: '0.00', financeExpenses: '0.00',
+        }], {}];
+      }
+      if (sql.includes('AS reserved')) return [[{ reserved: '900.00' }], {}];
+      if (sql.includes('SELECT id FROM users')) return [[{ id: 8 }], {}];
+      if (sql.includes('FROM budget_notifications')) return [[], {}];
+      if (sql.includes('INSERT INTO budget_expense_approvals')) return [{ insertId: 10 }, {}];
+      return [{ insertId: 11 }, {}];
+    },
+  };
+  const handler = getHandler({
+    async getConnection() { return connection; },
+  }, '/expenses/:id/approval');
+  const response = createResponse();
+
+  await handler({
+    user: { role: 'admin', sub: 10, schoolId: 4 },
+    params: { id: '9' },
+    body: { decision: 'approved' },
+  }, response);
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.status, 'approved');
+  assert.match(writes.find(({ sql }) => sql.includes('AS reserved')).sql, /budget_source_expense_links/);
+  assert.equal(writes.find(({ sql }) => sql.includes('INSERT INTO budget_expense_approvals')).params[2], 'approved');
+  assert.ok(writes.some(({ sql, params }) => sql.includes('INSERT INTO budget_notifications')
+    && params[5] === 'budget_approaching_limit'));
+});
+
+test('budget overview separates unpaid approvals, pending requests, paid spending and remaining budget', async () => {
+  const calls = [];
+  const handler = getHandler({
+    async query(sql) {
+      calls.push(sql);
+      if (sql.includes('FROM school_budgets budget')) {
+        return [[{
+          status: 'active', plannedAmount: '100.00', approvedAmount: '100.00',
+          commitments: '70.00', paidExpenses: '15.00',
+        }], {}];
+      }
+      if (sql.includes('FROM budget_expenses expense')) {
+        return [[
+          { status: 'pending', requestedAmount: '20.00', approvedAmount: '0.00', paidAmount: '0.00' },
+          { status: 'approved', requestedAmount: '50.00', approvedAmount: '50.00', paidAmount: '15.00' },
+        ], {}];
+      }
+      return [[], {}];
+    },
+  }, '/overview', 'get');
+  const response = createResponse();
+
+  await handler({ user: { role: 'accountant', sub: 8, schoolId: 4 } }, response);
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.summary.committedAmount, '55.00');
+  assert.equal(response.body.summary.outstandingApprovedExpenses, '35.00');
+  assert.equal(response.body.summary.remainingBudget, '30.00');
+  assert.equal(response.body.summary.pendingExpenseApprovals, 1);
+  assert.match(calls.find((sql) => sql.includes('FROM school_budgets budget')), /WHEN expense\.status = 'pending' THEN expense\.requested_amount/);
 });
 
 test('expense quantity and unit cost must reconcile exactly to the requested amount', async () => {
@@ -666,9 +945,27 @@ test('income transaction history reads school-fee receipts from the source ledge
       if (sql.includes('FROM fees payment')) {
         return [[{
           transactionId: 19, reference: 'FEE-19', amount: '12500.00',
+          refundedAmount: '200.00',
           occurredAt: '2026-10-01', studentId: 7, studentName: 'Test Student',
           academicYear: '2026/2027', categoryId: 5, category: 'School Fees',
           sourceModule: 'school_fees',
+        }], {}];
+      }
+      if (sql.includes('FROM school_fee_refunds refund')) {
+        return [[{
+          transactionId: 22, reference: 'REF-22', amount: '-200.00',
+          occurredAt: '2026-10-05', feePaymentReference: 'FEE-19',
+          feePaymentId: 19, isReversed: false, studentId: 7, studentName: 'Test Student',
+          academicYear: '2026/2027', categoryId: 5, category: 'School Fees',
+          sourceModule: 'school_fees',
+        }], {}];
+      }
+      if (sql.includes('FROM school_fee_refund_reversals reversal')) {
+        return [[{
+          transactionId: 23, reference: 'SFR-REV-22', amount: '200.00',
+          occurredAt: '2026-10-10', refundReference: 'REF-22',
+          studentId: 7, studentName: 'Test Student', academicYear: '2026/2027',
+          categoryId: 5, category: 'School Fees', sourceModule: 'school_fees',
         }], {}];
       }
       throw new Error(`Unexpected query: ${sql}`);
@@ -683,12 +980,213 @@ test('income transaction history reads school-fee receipts from the source ledge
 
   assert.equal(response.statusCode, 200);
   assert.equal(response.body.accountingBasis, 'cash_received');
-  assert.equal(response.body.transactions[0].reference, 'FEE-19');
+  const feePayment = response.body.transactions.find((row) => row.transactionType === 'source_payment');
+  const feeRefund = response.body.transactions.find((row) => row.transactionType === 'school_fee_refund');
+  const feeRefundReversal = response.body.transactions.find((row) => row.transactionType === 'school_fee_refund_reversal');
+  assert.equal(feePayment.reference, 'FEE-19');
+  assert.equal(feePayment.refundedAmount, '200.00');
+  assert.equal(feeRefund.amount, '-200.00');
+  assert.equal(feeRefund.isReversed, false);
+  assert.equal(feeRefundReversal.amount, '200.00');
+  assert.equal(feeRefundReversal.refundReference, 'REF-22');
   const sourceQuery = calls.find(({ sql }) => sql.includes('FROM fees payment'));
   assert.match(sourceQuery.sql, /JOIN students student ON student\.id = payment\.student_id/);
   assert.match(sourceQuery.sql, /student\.school_id = \?/);
+  assert.match(sourceQuery.sql, /NOT EXISTS/);
   assert.deepEqual(sourceQuery.params, [5, 4]);
   assert.equal(calls.some(({ sql }) => sql.includes('INSERT INTO fees')), false);
+});
+
+test('school-fee refund records are linked to the source payment and cannot exceed its remaining balance', async () => {
+  const writes = [];
+  let refunded = '250.00';
+  let duplicateReference = false;
+  let missingPayment = false;
+  const connection = {
+    async beginTransaction() {},
+    async commit() {},
+    async rollback() {},
+    release() {},
+    async query(sql, params = []) {
+      writes.push({ sql, params });
+      if (sql.includes('FROM fees payment')) {
+        if (missingPayment) return [[], {}];
+        return [[{
+          id: 19, reference: 'FEE-19', amount: '1000.00', paidDate: '2026-10-01',
+        }], {}];
+      }
+      if (sql.includes('FROM school_fee_refunds refund') && sql.includes('SUM(refund.amount)')) {
+        return [[{ total: refunded }], {}];
+      }
+      if (sql.includes('INSERT INTO school_fee_refunds')) {
+        if (duplicateReference) throw Object.assign(new Error('duplicate key'), { code: '23505' });
+        return [{ insertId: 23 }, []];
+      }
+      return [{ insertId: 24 }, []];
+    },
+  };
+  const handler = getHandler({
+    async getConnection() { return connection; },
+  }, '/fee-refunds');
+  const request = {
+    params: {},
+    user: { role: 'accountant', sub: 8, schoolId: 4 },
+    body: {
+      feePaymentId: 19, amount: '500.00', refundReference: 'REF-2026-001',
+      refundDate: '2026-10-05', reason: 'Fee overpayment returned',
+    },
+  };
+  const response = createResponse();
+  await handler(request, response);
+
+  assert.equal(response.statusCode, 201);
+  const refundWrite = writes.find(({ sql }) => sql.includes('INSERT INTO school_fee_refunds'));
+  assert.deepEqual(refundWrite.params, [
+    4, 19, '500.00', 'REF-2026-001', '2026-10-05', 'Fee overpayment returned', 8,
+  ]);
+  assert.match(writes.find(({ sql }) => sql.includes('FROM school_fee_refunds refund') && sql.includes('SUM(refund.amount)')).sql, /NOT EXISTS/);
+  assert.equal(writes.find(({ sql }) => sql.includes('INSERT INTO budget_audit_events')).params[2], 23);
+
+  refunded = '250.00';
+  request.body.amount = '800.01';
+  const excessResponse = createResponse();
+  await handler(request, excessResponse);
+  assert.equal(excessResponse.statusCode, 409);
+  assert.match(excessResponse.body.error, /unrefunded payment balance of 750\.00/);
+  assert.equal(writes.filter(({ sql }) => sql.includes('INSERT INTO school_fee_refunds')).length, 1);
+
+  request.body.amount = '100.00';
+  request.body.refundDate = '2026-09-30';
+  const earlyResponse = createResponse();
+  await handler(request, earlyResponse);
+  assert.equal(earlyResponse.statusCode, 409);
+  assert.match(earlyResponse.body.error, /cannot be earlier than the original/);
+
+  request.body.refundDate = '2026-10-05';
+  duplicateReference = true;
+  const duplicateResponse = createResponse();
+  await handler(request, duplicateResponse);
+  assert.equal(duplicateResponse.statusCode, 409);
+  assert.match(duplicateResponse.body.error, /refund reference is already recorded/);
+
+  duplicateReference = false;
+  missingPayment = true;
+  const wrongSchoolResponse = createResponse();
+  await handler(request, wrongSchoolResponse);
+  assert.equal(wrongSchoolResponse.statusCode, 404);
+  assert.match(wrongSchoolResponse.body.error, /not found in this school/);
+});
+
+test('school-fee refund reversal is audited once and rejects invalid scope or dates', async () => {
+  const writes = [];
+  let alreadyReversed = false;
+  let missingRefund = false;
+  const connection = {
+    async beginTransaction() {},
+    async commit() {},
+    async rollback() {},
+    release() {},
+    async query(sql, params = []) {
+      writes.push({ sql, params });
+      if (sql.includes('FROM school_fee_refunds refund')) {
+        if (missingRefund) return [[], {}];
+        return [[{
+          id: 22, reference: 'REF-22', amount: '200.00',
+          refundDate: '2026-10-05', feePaymentReference: 'FEE-19',
+        }], {}];
+      }
+      if (sql.includes('FROM school_fee_refund_reversals')) {
+        return [alreadyReversed ? [{ id: 31 }] : [], {}];
+      }
+      if (sql.includes('INSERT INTO school_fee_refund_reversals')) {
+        alreadyReversed = true;
+        return [{ insertId: 31 }, {}];
+      }
+      return [{ insertId: 32 }, {}];
+    },
+  };
+  const handler = getHandler({
+    async getConnection() { return connection; },
+  }, '/fee-refunds/:id/reversal');
+  const request = {
+    params: { id: '22' },
+    user: { role: 'accountant', sub: 8, schoolId: 4 },
+    body: { reversalDate: '2026-10-10', reason: 'Refund entry was recorded by mistake' },
+  };
+  const response = createResponse();
+  await handler(request, response);
+
+  assert.equal(response.statusCode, 201);
+  assert.equal(response.body.reference, 'SFR-REV-22');
+  const reversalWrite = writes.find(({ sql }) => sql.includes('INSERT INTO school_fee_refund_reversals'));
+  assert.deepEqual(reversalWrite.params, [
+    4, 22, 'SFR-REV-22', '2026-10-10', 'Refund entry was recorded by mistake', 8,
+  ]);
+  assert.equal(writes.find(({ sql }) => sql.includes('INSERT INTO budget_audit_events')).params[2], 31);
+
+  const duplicateResponse = createResponse();
+  await handler(request, duplicateResponse);
+  assert.equal(duplicateResponse.statusCode, 409);
+
+  alreadyReversed = false;
+  request.body.reversalDate = '2026-10-04';
+  const earlyResponse = createResponse();
+  await handler(request, earlyResponse);
+  assert.equal(earlyResponse.statusCode, 409);
+  assert.match(earlyResponse.body.error, /cannot be earlier than the original refund/);
+
+  request.body.reversalDate = '2026-10-10';
+  missingRefund = true;
+  const wrongSchoolResponse = createResponse();
+  await handler(request, wrongSchoolResponse);
+  assert.equal(wrongSchoolResponse.statusCode, 404);
+});
+
+test('budget evaluation subtracts refunds and restores audited reversals on their transaction dates', async () => {
+  const writes = [];
+  const handler = getHandler({
+    async query(sql, params = []) {
+      writes.push({ sql, params });
+      if (sql.includes('JOIN budget_finance_categories funding_category')) {
+        return [[{
+          id: 41, status: 'draft', fundingCategoryId: 11, funding_source: 'School Fees',
+          start_date: '2026-09-01', end_date: '2026-12-31', planned_amount: '50000.00',
+          version: 1, budget_reference: 'BUD-2026-TEST',
+        }], {}];
+      }
+      if (sql.includes('SELECT id, source_module AS sourceModule')) {
+        return [[{ id: 11, sourceModule: 'school_fees' }], {}];
+      }
+      if (sql.includes('invoice_totals')) return [[{ total: '1000.00' }], {}];
+      if (sql.includes('FROM fees payment')) return [[{ total: '1000.00' }], {}];
+      if (sql.includes('FROM school_fee_refund_reversals reversal')) return [[{ total: '250.00' }], {}];
+      if (sql.includes('FROM school_fee_refunds WHERE')) return [[{ total: '1500.00' }], {}];
+      if (sql.includes('FROM invoices invoice')) return [[{ total: '3000.00' }], {}];
+      if (sql.includes('FROM school_budgets') && sql.includes('SUM(CASE WHEN status =')) {
+        return [[{ total: '0.00', approved: '0.00' }], {}];
+      }
+      if (sql.includes('FROM budget_expenses expense WHERE expense.budget_id')) {
+        return [[{ commitments: '0.00', paid: '0.00' }], {}];
+      }
+      if (sql.includes('FROM budget_source_expense_links source_link')) return [[{ total: '0.00' }], {}];
+      if (sql.includes('FROM budget_finance_expense_links source_link')) return [[{ total: '0.00' }], {}];
+      if (sql.includes('SELECT contingency_threshold AS threshold')) return [[{ threshold: 85 }], {}];
+      if (sql.includes('INSERT INTO budget_evaluations')) return [{ insertId: 55 }, {}];
+      return [{ affectedRows: 1 }, {}];
+    },
+  }, '/budgets/:id/evaluate');
+  const response = createResponse();
+
+  await handler({
+    params: { id: '41' },
+    user: { role: 'accountant', sub: 8, schoolId: 4 },
+    body: {},
+  }, response);
+
+  assert.equal(response.body.actualIncome, '-250.00');
+  assert.equal(response.body.availableFunding, '0.00');
+  const evaluationWrite = writes.find(({ sql }) => sql.includes('INSERT INTO budget_evaluations'));
+  assert.equal(evaluationWrite.params[3], '-250.00');
 });
 
 test('income transaction history rejects a malformed category before querying', async () => {
@@ -708,6 +1206,27 @@ test('income transaction history rejects a malformed category before querying', 
 
   assert.equal(response.statusCode, 400);
   assert.equal(queried, false);
+});
+
+test('reports apply supported budget-status filters to budget aggregates', async () => {
+  const calls = [];
+  const handler = getHandler({
+    async query(sql, params = []) {
+      calls.push({ sql, params });
+      return [[], {}];
+    },
+  }, '/reports', 'get');
+  const response = createResponse();
+
+  await handler({
+    query: { status: 'active' },
+    user: { role: 'accountant', sub: 8, schoolId: 4 },
+  }, response);
+
+  assert.equal(response.statusCode, 200);
+  const budgetQuery = calls.find(({ sql }) => sql.includes('SELECT budget.id, budget.budget_reference AS reference'));
+  assert.match(budgetQuery.sql, /budget\.status = \?/);
+  assert.deepEqual(budgetQuery.params, [4, 'active']);
 });
 
 test('reports constrain income and budget data to selected category, academic year and month', async () => {
@@ -730,8 +1249,22 @@ test('reports constrain income and budget data to selected category, academic ye
           approvedAmount: '12000.00', status: 'active', financeCategory: 'School Fees',
         }], {}];
       }
+      if (sql.includes('SELECT budget.id AS budgetId') && sql.includes('FROM budget_expense_payments payment')) {
+        return [[{
+          budgetId: 11, budgetReference: 'BUD-2026-AABBCCDDEE',
+          financeCategory: 'School Fees', amount: '1000.00',
+          paidAt: '2026-10-12', reference: 'PAY-2026-001', transactionType: 'budget_payment',
+        }], {}];
+      }
       if (sql.includes('FROM budget_expense_payments payment')) return [[], {}];
       if (sql.includes('FROM budget_source_expense_links source_link')) return [[], {}];
+      if (sql.includes('FROM budget_finance_expense_links source_link')) return [[], {}];
+      if (sql.includes('FROM school_fee_refunds')) {
+        return [[{ month: '2026-10', total: '500.00' }], {}];
+      }
+      if (sql.includes('FROM school_fee_refund_reversals')) {
+        return [[{ month: '2026-10', total: '200.00' }], {}];
+      }
       if (sql.includes('FROM fees payment')) {
         return [[{ month: '2026-10', total: '7000.00' }], {}];
       }
@@ -748,14 +1281,20 @@ test('reports constrain income and budget data to selected category, academic ye
 
   assert.equal(response.statusCode, 200);
   assert.deepEqual(response.body.monthly, [{
-    month: '2026-10', actualExpenses: '0.00', actualIncome: '7000.00',
+    month: '2026-10', approvedBudget: '1000.00', actualExpenses: '1000.00', actualIncome: '6700.00',
   }]);
   assert.deepEqual(response.body.categories, [{
-    category: 'School Fees', approvedBudget: '1000.00', actualPaid: '0.00',
-    variance: '1000.00', variancePercent: '100.00',
+    category: 'School Fees', plannedBudget: '1000.00', approvedBudget: '1000.00', actualPaid: '1000.00',
+    variance: '0.00', variancePercent: '0.00',
   }]);
+  assert.equal(response.body.totalPlannedBudget, '1000.00');
   assert.equal(response.body.totalApprovedBudget, '1000.00');
   assert.deepEqual(response.body.statusCounts, { active: 1 });
+  assert.deepEqual(response.body.payments, [{
+    budgetId: 11, budgetReference: 'BUD-2026-AABBCCDDEE',
+    financeCategory: 'School Fees', amount: '1000.00',
+    paidAt: '2026-10-12', reference: 'PAY-2026-001', transactionType: 'budget_payment',
+  }]);
   const budgetQuery = calls.find(({ sql }) => sql.includes('SELECT budget.id, budget.budget_reference AS reference'));
   assert.match(budgetQuery.sql, /budget\.finance_category_id = \?/);
   assert.match(budgetQuery.sql, /budget\.end_date >= \?/);
@@ -801,6 +1340,8 @@ test('reports compare academic terms using date-bounded source income and paid e
       if (sql.includes('FROM fees payment') && !sql.includes('GROUP BY date_trunc')) {
         return [[{ total: '5000.00' }], {}];
       }
+      if (sql.includes('FROM school_fee_refund_reversals')) return [[{ total: '25.00' }], {}];
+      if (sql.includes('FROM school_fee_refunds')) return [[{ total: '100.00' }], {}];
       if (sql.includes('SELECT budget.id, budget.budget_reference AS reference')) return [[], {}];
       if (sql.includes('GROUP BY date_trunc')) return [[], {}];
       if (sql.includes('FROM budget_manual_income')) return [[{ total: '0.00' }], {}];
@@ -818,11 +1359,11 @@ test('reports compare academic terms using date-bounded source income and paid e
   assert.deepEqual(response.body.termComparison, [
     {
       term: 'Term 1', startDate: '2026-09-01', endDate: '2026-12-31',
-      actualIncome: '5000.00', actualExpenses: '1200.00', selected: false,
+      actualIncome: '4925.00', actualExpenses: '1200.00', selected: false,
     },
     {
       term: 'Term 2', startDate: '2027-01-10', endDate: '2027-04-15',
-      actualIncome: '5000.00', actualExpenses: '1200.00', selected: true,
+      actualIncome: '4925.00', actualExpenses: '1200.00', selected: true,
     },
   ]);
 });
@@ -880,7 +1421,57 @@ test('reports keep financial-year filters separate and intersect them with cash 
   assert.deepEqual(budgetQuery.params, [4, 6, '2026-10-01', '2026-10-31']);
 });
 
-test('admin completes the second and final budget approval after the accountant', async () => {
+test('rejected budgets can be corrected and must be re-evaluated', async () => {
+  const writes = [];
+  const connection = {
+    async beginTransaction() {},
+    async commit() {},
+    async rollback() {},
+    release() {},
+    async query(sql, params = []) {
+      writes.push({ sql, params });
+      if (sql.includes('SELECT * FROM school_budgets WHERE id = ?')) {
+        return [[{
+          id: 12, status: 'rejected', created_by: 8, budget_reference: 'BUD-2026-ABCDEF1234',
+          title: 'Old plan', planned_amount: '100.00', start_date: '2026-07-01',
+          end_date: '2027-06-30', version: 1,
+        }], {}];
+      }
+      if (sql.includes('FROM academic_years WHERE name = ?')) {
+        return [[{ startDate: '2026-07-01', endDate: '2027-06-30' }], {}];
+      }
+      if (sql.includes('FROM budget_financial_years')) {
+        return [[{ id: 2, startDate: '2026-07-01', endDate: '2027-06-30' }], {}];
+      }
+      if (sql.includes('FROM budget_finance_categories')) return [[{ id: 7 }], {}];
+      if (sql.includes('SELECT budget_reference AS reference FROM school_budgets')) return [[], {}];
+      return [{}, {}];
+    },
+  };
+  const handler = getHandler({
+    async getConnection() { return connection; },
+  }, '/budgets/:id', 'patch');
+  const response = createResponse();
+
+  await handler({
+    user: { role: 'accountant', sub: 8, schoolId: 4 },
+    params: { id: '12' },
+    body: {
+      title: 'Corrected plan', financeCategoryId: 7, financialYearId: 2,
+      academicYear: '2026/2027', academicTerm: '', duration: 'annual',
+      startDate: '2026-07-01', endDate: '2027-06-30',
+      plannedAmount: '120.00', fundingSource: 'School Fees', description: 'Corrected.',
+    },
+  }, response);
+
+  assert.equal(response.statusCode, 200);
+  assert.match(response.body.message, /Re-evaluate/);
+  const update = writes.find(({ sql }) => sql.includes('UPDATE school_budgets SET title'));
+  assert.match(update.sql, /status = 'evaluation_required'/);
+  assert.equal(update.params.at(-2), 12);
+});
+
+test('admin approval leaves the budget pending director approval', async () => {
   const poolCalls = [];
   const connectionCalls = [];
   const connection = {
@@ -901,7 +1492,9 @@ test('admin completes the second and final budget approval after the accountant'
         return [[{ id: 12, reference: 'BUD-2026-ABCDEF1234', status: 'pending_administrator', version: 1, createdBy: 4 }], {}];
       }
       if (sql.includes('FROM budget_evaluations')) return [[{ id: 20 }], {}];
-      if (sql.includes('FROM budget_approvals')) return [[{ decidedBy: 9 }], {}];
+      if (sql.includes('FROM budget_approvals')) {
+        return [[{ role: 'accountant', decision: 'approved', decidedBy: 9 }], {}];
+      }
       if (sql.includes('FROM users') && sql.includes('WHERE id = ?')) return [[{ id: 4 }], {}];
       return [[], {}];
     },
@@ -916,12 +1509,119 @@ test('admin completes the second and final budget approval after the accountant'
   }, response);
 
   assert.equal(response.statusCode, 200);
-  assert.equal(response.body.status, 'active');
-  assert.match(response.body.message, /accountant and admin/);
+  assert.equal(response.body.status, 'pending_director');
   const approvalInsert = connectionCalls.find(({ sql }) => sql.includes('INSERT INTO budget_approvals'));
   assert.equal(approvalInsert.params[4], 'school_admin');
+  const statusUpdate = connectionCalls.find(({ sql }) => sql.includes('UPDATE school_budgets'));
+  assert.equal(statusUpdate.params[0], 'pending_director');
+});
+
+test('director approval activates a budget only after the previous roles approved', async () => {
+  const connectionCalls = [];
+  const connection = {
+    async beginTransaction() {},
+    async commit() {},
+    async rollback() {},
+    release() {},
+    async query(sql, params = []) {
+      connectionCalls.push({ sql, params });
+      if (sql.includes('FROM users')) return [[{ id: 4 }], {}];
+      return [{ insertId: 31 }, {}];
+    },
+  };
+  const handler = getHandler({
+    async query(sql) {
+      if (sql.includes('SELECT id, budget_reference AS reference, status, version')) {
+        return [[{ id: 12, reference: 'BUD-2026-ABCDEF1234', status: 'pending_director', version: 1, createdBy: 4 }], {}];
+      }
+      if (sql.includes('FROM budget_evaluations')) return [[{ id: 20 }], {}];
+      if (sql.includes('FROM budget_approvals')) {
+        return [[
+          { role: 'accountant', decision: 'approved', decidedBy: 9 },
+          { role: 'school_admin', decision: 'approved', decidedBy: 10 },
+        ], {}];
+      }
+      return [[], {}];
+    },
+    async getConnection() { return connection; },
+  }, '/budgets/:id/approval');
+  const response = createResponse();
+
+  await handler({
+    user: { role: 'school_director', sub: 11, schoolId: 4 },
+    params: { id: '12' },
+    body: { decision: 'approved' },
+  }, response);
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.status, 'active');
+  assert.match(response.body.message, /accountant, administrator, and director/);
+  const approvalInsert = connectionCalls.find(({ sql }) => sql.includes('INSERT INTO budget_approvals'));
+  assert.equal(approvalInsert.params[4], 'school_director');
   const activateUpdate = connectionCalls.find(({ sql }) => sql.includes('UPDATE school_budgets'));
   assert.equal(activateUpdate.params[0], 'active');
+});
+
+test('budget approval rejects reuse of a prior approver', async () => {
+  let connectionRequested = false;
+  const handler = getHandler({
+    async query(sql) {
+      if (sql.includes('SELECT id, budget_reference AS reference, status, version')) {
+        return [[{ id: 12, reference: 'BUD-2026-ABCDEF1234', status: 'pending_administrator', version: 1, createdBy: 4 }], {}];
+      }
+      if (sql.includes('FROM budget_evaluations')) return [[{ id: 20 }], {}];
+      if (sql.includes('FROM budget_approvals')) {
+        return [[{ role: 'accountant', decision: 'approved', decidedBy: 10 }], {}];
+      }
+      return [[], {}];
+    },
+    async getConnection() {
+      connectionRequested = true;
+      throw new Error('Approval by the same person must be rejected before starting a transaction.');
+    },
+  }, '/budgets/:id/approval');
+  const response = createResponse();
+
+  await handler({
+    user: { role: 'school_admin', sub: 10, schoolId: 4 },
+    params: { id: '12' },
+    body: { decision: 'approved' },
+  }, response);
+
+  assert.equal(response.statusCode, 403);
+  assert.match(response.body.error, /different authorized person/);
+  assert.equal(connectionRequested, false);
+});
+
+test('director approval cannot skip the administrator stage', async () => {
+  let connectionRequested = false;
+  const handler = getHandler({
+    async query(sql) {
+      if (sql.includes('SELECT id, budget_reference AS reference, status, version')) {
+        return [[{ id: 12, reference: 'BUD-2026-ABCDEF1234', status: 'pending_director', version: 1, createdBy: 4 }], {}];
+      }
+      if (sql.includes('FROM budget_evaluations')) return [[{ id: 20 }], {}];
+      if (sql.includes('FROM budget_approvals')) {
+        return [[{ role: 'accountant', decision: 'approved', decidedBy: 9 }], {}];
+      }
+      return [[], {}];
+    },
+    async getConnection() {
+      connectionRequested = true;
+      throw new Error('Director approval must not start before the administrator approval is present.');
+    },
+  }, '/budgets/:id/approval');
+  const response = createResponse();
+
+  await handler({
+    user: { role: 'school_director', sub: 11, schoolId: 4 },
+    params: { id: '12' },
+    body: { decision: 'approved' },
+  }, response);
+
+  assert.equal(response.statusCode, 409);
+  assert.match(response.body.error, /Previous approval stages/);
+  assert.equal(connectionRequested, false);
 });
 
 test('budget detail identifies the real users who are pending the next approval', async () => {
@@ -957,11 +1657,72 @@ test('budget detail identifies the real users who are pending the next approval'
   assert.match(documentsQuery, /ORDER BY document\.uploaded_at DESC, document\.id DESC/);
 });
 
+test('budget evaluation history is bounded and scoped to the authorized school', async () => {
+  let evaluationQuery;
+  const handler = getHandler({
+    async query(sql, params) {
+      if (sql.includes('FROM budget_evaluations evaluation')) {
+        evaluationQuery = { sql, params };
+        return [[{
+          id: 8, budgetId: 2, budgetReference: 'BUD-2026-ABCDEF1234',
+          budgetTitle: 'Feeding plan', version: 1, actualIncome: '50000.00',
+          outstandingIncome: '10000.00', existingAllocations: '20000.00',
+          commitments: '5000.00', paidExpenses: '3000.00', unpaidExpenses: '2000.00',
+          proposedAmount: '15000.00', availableBefore: '30000.00',
+          availableAfter: '15000.00', fundingShortfall: '0.00',
+          allocationPercent: '50.00', thresholdPercent: '85.00',
+          warningConfirmed: false, withinFundingLimit: true,
+          evaluatedAt: '2026-10-01', evaluatedBy: 8, evaluatedByName: 'Accountant',
+        }], {}];
+      }
+      return [[], {}];
+    },
+  }, '/evaluations', 'get');
+  const response = createResponse();
+
+  await handler({
+    user: { role: 'accountant', sub: 8, schoolId: 4 },
+  }, response);
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.evaluations[0].budgetReference, 'BUD-2026-ABCDEF1234');
+  assert.match(evaluationQuery.sql, /evaluation\.school_id = \?/);
+  assert.match(evaluationQuery.sql, /ORDER BY evaluation\.evaluated_at DESC, evaluation\.id DESC LIMIT 500/);
+  assert.deepEqual(evaluationQuery.params, [4]);
+});
+
+test('budget audit history includes the real school-scoped actor name', async () => {
+  let auditQuery;
+  const handler = getHandler({
+    async query(sql, params) {
+      auditQuery = { sql, params };
+      return [[{
+        id: 44, recordType: 'budget', recordId: 2, reference: 'BUD-1',
+        action: 'budget_approved', actorId: 8, actorName: 'Accountant User',
+        actorRole: 'accountant', createdAt: '2026-10-01',
+      }], {}];
+    },
+  }, '/audit', 'get');
+  const response = createResponse();
+
+  await handler({
+    user: { role: 'accountant', sub: 8, schoolId: 4 },
+  }, response);
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.events[0].actorName, 'Accountant User');
+  assert.match(auditQuery.sql, /actor\.id = event\.actor_id AND actor\.school_id = event\.school_id/);
+  assert.match(auditQuery.sql, /WHERE event\.school_id = \?/);
+  assert.deepEqual(auditQuery.params, [4]);
+});
+
 test('official budget PDF is generated from a school-scoped saved record and audited', async () => {
   const auditWrites = [];
+  let budgetRecordQuery;
   const handler = getHandler({
     async query(sql) {
       if (sql.includes('FROM school_budgets budget') && sql.includes('school.school_name')) {
+        budgetRecordQuery = sql;
         return [[{
           id: 2, budget_reference: 'BUD-2026-ABCDEF1234', title: 'Annual plan',
           finance_category: 'Feeding', academic_year: '2026/2027', academic_term: '',
@@ -994,6 +1755,7 @@ test('official budget PDF is generated from a school-scoped saved record and aud
   assert.equal(response.headers['Content-Disposition'], 'attachment; filename="BUD-2026-ABCDEF1234.pdf"');
   assert.equal(response.body.subarray(0, 5).toString(), '%PDF-');
   assert.match(response.body.toString('latin1'), /\/Subtype \/Image/);
+  assert.match(budgetRecordQuery, /school\.logo_url/);
   assert.equal(auditWrites.length, 1);
 });
 
@@ -1039,6 +1801,195 @@ test('official expense PDF includes saved expense and payment data and is audite
   assert.equal(response.body.subarray(0, 5).toString(), '%PDF-');
   assert.match(response.body.toString('latin1'), /\/Subtype \/Image/);
   assert.equal(auditWrites.length, 1);
+});
+
+test('official payment PDF includes the linked expense and reversal status and is audited', async () => {
+  const auditWrites = [];
+  let paymentRecordQuery;
+  const handler = getHandler({
+    async query(sql, params) {
+      if (sql.includes('FROM budget_expense_payments payment') && sql.includes('school.school_name')) {
+        paymentRecordQuery = { sql, params };
+        return [[{
+          id: 12, payment_reference: 'PAY-2026-ABC123', amount: '15000.00',
+          payment_method: 'bank_transfer', paid_at: '2026-10-11 09:30:00',
+          expense_reference: 'EXP-2026-1234567890', expense_title: 'Rice purchase',
+          requested_amount: '15000.00', approved_amount: '15000.00',
+          expense_status: 'paid', budget_reference: 'BUD-2026-ABCDEF1234',
+          budget_title: 'Feeding plan', academic_year: '2026/2027',
+          academic_term: 'Term 1', department: 'Catering',
+          finance_category: 'Feeding', payer_name: 'Cashier User',
+          reversal_reason: 'Duplicate entry', reversed_at: '2026-10-12 10:00:00',
+          reversed_by: 'Finance Manager', school_name: 'Sample School',
+          address: 'Kigali', phone: '+250700000000', email: 'school@example.test',
+        }], {}];
+      }
+      if (sql.includes('SELECT full_name FROM users WHERE id = ? AND school_id = ?')) {
+        return [[{ full_name: 'Authorized Accountant' }], {}];
+      }
+      if (sql.includes('INSERT INTO budget_audit_events')) auditWrites.push({ sql, params });
+      return [[], {}];
+    },
+  }, '/payments/:id/document.pdf', 'get');
+  const response = createResponse();
+
+  await handler({
+    user: { role: 'accountant', sub: 8, schoolId: 4 },
+    params: { id: '12' },
+  }, response);
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.headers['Content-Type'], 'application/pdf');
+  assert.equal(response.headers['Content-Disposition'], 'attachment; filename="PAY-2026-ABC123.pdf"');
+  assert.equal(response.body.subarray(0, 5).toString(), '%PDF-');
+  assert.match(paymentRecordQuery.sql, /payment\.school_id = \?/);
+  assert.deepEqual(paymentRecordQuery.params, [12, 4]);
+  assert.equal(auditWrites.length, 1);
+  assert.equal(auditWrites[0].params[1], 'expense_payment');
+  assert.equal(auditWrites[0].params[4], 'official_pdf_generated');
+});
+
+test('payment PDF filenames cannot inject response headers', async () => {
+  const handler = getHandler({
+    async query(sql) {
+      if (sql.includes('FROM budget_expense_payments payment') && sql.includes('school.school_name')) {
+        return [[{
+          id: 12, payment_reference: 'PAY-2026\r\nX-Injected: yes', amount: '1.00',
+          payment_method: 'cash', paid_at: '2026-10-11', expense_reference: 'EXP-1',
+          expense_title: 'Expense', requested_amount: '1.00', approved_amount: '1.00',
+          expense_status: 'paid', budget_reference: 'BUD-1', budget_title: 'Budget',
+          academic_year: '2026/2027', academic_term: '', department: '',
+          finance_category: 'Operations', payer_name: 'Cashier', school_name: 'Sample School',
+        }], {}];
+      }
+      if (sql.includes('SELECT full_name FROM users WHERE id = ? AND school_id = ?')) {
+        return [[{ full_name: 'Authorized Accountant' }], {}];
+      }
+      return [[], {}];
+    },
+  }, '/payments/:id/document.pdf', 'get');
+  const response = createResponse();
+
+  await handler({
+    user: { role: 'accountant', sub: 8, schoolId: 4 },
+    params: { id: '12' },
+  }, response);
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.headers['Content-Disposition'], 'attachment; filename="PAY-2026__X-Injected__yes.pdf"');
+});
+
+test('payment receipt QR verification is scoped to the current school', async () => {
+  const queries = [];
+  const handler = getHandler({
+    async query(sql, params) {
+      queries.push({ sql, params });
+      if (sql.includes('FROM budget_expense_payments payment')) {
+        return [[{ reference: 'PAY-2026-ABC123', status: 'reversed', updatedAt: '2026-10-12' }], {}];
+      }
+      return [[], {}];
+    },
+  }, '/verify/:reference', 'get');
+  const response = createResponse();
+
+  await handler({
+    user: { role: 'accountant', sub: 8, schoolId: 4 },
+    params: { reference: 'PAY-2026-ABC123' },
+  }, response);
+
+  assert.deepEqual(response.body, {
+    type: 'payment', reference: 'PAY-2026-ABC123', status: 'reversed',
+    updatedAt: '2026-10-12', verified: true,
+  });
+  assert.deepEqual(queries[2].params, [4, 'PAY-2026-ABC123']);
+});
+
+test('official budget revision PDF includes the proposal, reason, approvals and audit', async () => {
+  const auditWrites = [];
+  let revisionRecordQuery;
+  const handler = getHandler({
+    async query(sql, params) {
+      if (sql.includes('FROM budget_revisions revision') && sql.includes('school.school_name')) {
+        revisionRecordQuery = { sql, params };
+        return [[{
+          id: 21, revision_number: 2, base_version: 3,
+          proposed_title: 'Expanded feeding plan', proposed_planned_amount: '18000.00',
+          proposed_start_date: '2026-10-01', proposed_end_date: '2027-06-30',
+          proposed_description: 'Updated supplier prices', actual_income: '50000.00',
+          existing_allocations: '20000.00', available_funding: '30000.00',
+          allocation_percent: '60.00', threshold_percent: '85.00',
+          warning_confirmed: false, reason: 'Increased food costs',
+          status: 'pending_director', created_at: '2026-09-20',
+          decided_at: null, budget_reference: 'BUD-2026-ABCDEF1234',
+          current_title: 'Feeding plan', current_planned_amount: '15000.00',
+          current_version: 3, academic_year: '2026/2027', academic_term: 'Term 1',
+          department: 'Catering', duration: 'annual', funding_source: 'School Fees',
+          finance_category: 'Feeding', requester_name: 'Budget Creator',
+          school_name: 'Sample School', address: 'Kigali', phone: '+250700000000',
+          email: 'school@example.test',
+        }], {}];
+      }
+      if (sql.includes('FROM budget_revision_approvals approval')) {
+        return [[{
+          role: 'accountant', decision: 'approved', comments: 'Reviewed',
+          decidedAt: '2026-09-21', approverName: 'Accountant User',
+        }], {}];
+      }
+      if (sql.includes('FROM budget_documents WHERE school_id = ? AND revision_id = ?')) {
+        return [[{ originalName: 'supplier-quote.pdf', mimeType: 'application/pdf', fileSize: 1024 }], {}];
+      }
+      if (sql.includes('SELECT full_name FROM users WHERE id = ? AND school_id = ?')) {
+        return [[{ full_name: 'Authorized Accountant' }], {}];
+      }
+      if (sql.includes('INSERT INTO budget_audit_events')) auditWrites.push({ sql, params });
+      return [[], {}];
+    },
+  }, '/revisions/:id/document.pdf', 'get');
+  const response = createResponse();
+
+  await handler({
+    user: { role: 'accountant', sub: 8, schoolId: 4 },
+    params: { id: '21' },
+  }, response);
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.headers['Content-Type'], 'application/pdf');
+  assert.equal(response.headers['Content-Disposition'], 'attachment; filename="BUD-2026-ABCDEF1234-R2.pdf"');
+  assert.equal(response.body.subarray(0, 5).toString(), '%PDF-');
+  assert.match(revisionRecordQuery.sql, /revision\.school_id = \?/);
+  assert.deepEqual(revisionRecordQuery.params, [21, 4]);
+  assert.equal(auditWrites.length, 1);
+  assert.equal(auditWrites[0].params[1], 'budget_revision');
+  assert.equal(auditWrites[0].params[4], 'official_pdf_generated');
+});
+
+test('budget revision QR verification returns its version and school-scoped status', async () => {
+  const queries = [];
+  const handler = getHandler({
+    async query(sql, params) {
+      queries.push({ sql, params });
+      if (sql.includes('FROM budget_revisions revision')) {
+        return [[{
+          reference: 'BUD-2026-ABCDEF1234-R2', status: 'approved',
+          version: 2, baseVersion: 3, updatedAt: '2026-09-20',
+        }], {}];
+      }
+      return [[], {}];
+    },
+  }, '/verify/:reference', 'get');
+  const response = createResponse();
+
+  await handler({
+    user: { role: 'accountant', sub: 8, schoolId: 4 },
+    params: { reference: 'BUD-2026-ABCDEF1234-R2' },
+  }, response);
+
+  assert.deepEqual(response.body, {
+    type: 'budget_revision', reference: 'BUD-2026-ABCDEF1234-R2',
+    status: 'approved', version: 2, baseVersion: 3,
+    updatedAt: '2026-09-20', verified: true,
+  });
+  assert.deepEqual(queries[3].params, [4, 'BUD-2026-ABCDEF1234-R2']);
 });
 
 test('notification retry queues only the current recipient school’s failed channels', async () => {
@@ -1106,6 +2057,8 @@ test('notification retry clearly reports when external delivery is not configure
 
 test('feeding source expense linking preserves the source reference and writes an audit event', async () => {
   const writes = [];
+  const notificationRows = [];
+  let feedingExpenses = '85000.00';
   const connection = {
     async beginTransaction() {},
     async commit() {},
@@ -1113,6 +2066,12 @@ test('feeding source expense linking preserves the source reference and writes a
     release() {},
     async query(sql, params = []) {
       writes.push({ sql, params });
+      if (sql.includes('AS approvedExpenses')) {
+        return [[{
+          reference: 'BUD-2026-FEEDING', approvedAmount: '100000.00', threshold: '85.00',
+          approvedExpenses: '0.00', feedingExpenses, financeExpenses: '0.00',
+        }], {}];
+      }
       if (sql.includes('FROM school_budgets budget')) {
         return [[{
           id: 9, reference: 'BUD-2026-FEEDING', startDate: '2026-01-01',
@@ -1121,24 +2080,35 @@ test('feeding source expense linking preserves the source reference and writes a
       }
       if (sql.includes('FROM feeding_expenses expense')) {
         return [[{
-          id: 16, occurredAt: '2026-06-12', amount: '12500.00',
-          reference: 'FOOD-INV-16', description: 'Rice purchase',
+          id: Number(params[0]), occurredAt: '2026-06-12', amount: '12500.00',
+          reference: `FOOD-INV-${params[0]}`, description: 'Rice purchase',
         }], {}];
       }
+      if (sql.includes('FROM budget_notifications')) {
+        return [notificationRows.filter((notice) => notice[0] === params[0]
+          && notice[1] === params[1] && notice[2] === params[2]
+          && notice[3] === params[3]).map((notice) => ({ id: notice[4] })), {}];
+      }
+      if (sql.includes('SELECT id FROM users')) return [[{ id: 8 }], {}];
       if (sql.includes('FROM budget_source_expense_links')) return [[], {}];
       if (sql.includes('INSERT INTO budget_source_expense_links')) return [{ insertId: 24 }, []];
+      if (sql.includes('INSERT INTO budget_notifications')) {
+        notificationRows.push([params[0], params[1], params[3], params[5], writes.length]);
+        return [{ insertId: writes.length }, {}];
+      }
       return [{ insertId: 25 }, []];
     },
   };
   const handler = getHandler({
     async getConnection() { return connection; },
   }, '/source-expenses/:id/link');
-  const response = createResponse();
-
-  await handler({
+  const request = {
     user: { role: 'accountant', sub: 8, schoolId: 4 },
-    params: { id: '16' }, body: { budgetId: 9 },
-  }, response);
+    body: { budgetId: 9 },
+  };
+  const response = createResponse();
+  request.params = { id: '16' };
+  await handler(request, response);
 
   assert.equal(response.statusCode, 201);
   assert.match(response.body.message, /stock movement was not counted/);
@@ -1146,4 +2116,96 @@ test('feeding source expense linking preserves the source reference and writes a
   assert.deepEqual(linkWrite.params, [4, 9, 16, 8]);
   const auditWrite = writes.find(({ sql }) => sql.includes('INSERT INTO budget_audit_events'));
   assert.equal(auditWrite.params[2], 24);
+  assert.equal(writes.filter(({ sql, params }) => sql.includes('INSERT INTO budget_notifications')
+    && params[5] === 'budget_approaching_limit').length, 1);
+
+  const secondResponse = createResponse();
+  request.params = { id: '17' };
+  feedingExpenses = '90000.00';
+  await handler(request, secondResponse);
+  assert.equal(secondResponse.statusCode, 201);
+  assert.equal(writes.filter(({ sql, params }) => sql.includes('INSERT INTO budget_notifications')
+    && params[5] === 'budget_approaching_limit').length, 1);
+  assert.equal(writes.filter(({ sql, params }) => sql.includes('INSERT INTO budget_notifications')
+    && params[5] === 'budget_threshold_exceeded').length, 1);
+
+  const thirdResponse = createResponse();
+  request.params = { id: '18' };
+  feedingExpenses = '110000.00';
+  await handler(request, thirdResponse);
+  assert.equal(thirdResponse.statusCode, 201);
+  assert.equal(writes.filter(({ sql, params }) => sql.includes('INSERT INTO budget_notifications')
+    && params[5] === 'budget_limit_exceeded').length, 1);
+});
+
+test('finance source expense linking requires duplicate confirmation and remains school scoped', async () => {
+  const writes = [];
+  let duplicate = false;
+  const connection = {
+    async beginTransaction() {},
+    async commit() {},
+    async rollback() {},
+    release() {},
+    async query(sql, params = []) {
+      writes.push({ sql, params });
+      if (sql.includes('AS approvedExpenses')) {
+        return [[{
+          reference: 'BUD-2026-OFFICE', approvedAmount: '100000.00', threshold: '85.00',
+          approvedExpenses: '0.00', feedingExpenses: '0.00', financeExpenses: '0.00',
+        }], {}];
+      }
+      if (sql.includes('FROM school_budgets budget')) {
+        return [[{
+          id: 21, reference: 'BUD-2026-OFFICE',
+          startDate: '2026-01-01', endDate: '2026-12-31',
+        }], {}];
+      }
+      if (sql.includes('FROM expenses WHERE id = ?')) {
+        return [[{
+          id: 31, category: 'Office supplies', description: 'Paper and pens',
+          amount: '2500.00', occurredAt: '2026-06-12',
+        }], {}];
+      }
+      if (sql.includes('UNION ALL')) return [duplicate ? [{ source: 'feeding' }] : [], {}];
+      if (sql.includes('SELECT id FROM budget_finance_expense_links')) return [[], {}];
+      if (sql.includes('INSERT INTO budget_finance_expense_links')) return [{ insertId: 41 }, []];
+      return [{ insertId: 42 }, []];
+    },
+  };
+  let connectionRequested = false;
+  const handler = getHandler({
+    async getConnection() {
+      connectionRequested = true;
+      return connection;
+    },
+  }, '/finance-expenses/:id/link');
+  const request = {
+    params: { id: '31' },
+    user: { role: 'accountant', sub: 8, schoolId: 4 },
+    body: { budgetId: 21 },
+  };
+  const missingConfirmation = createResponse();
+  await handler(request, missingConfirmation);
+  assert.equal(missingConfirmation.statusCode, 400);
+  assert.equal(connectionRequested, false);
+
+  request.body.confirmNoDuplicate = true;
+  const response = createResponse();
+  await handler(request, response);
+  assert.equal(response.statusCode, 201);
+  const linkWrite = writes.find(({ sql }) => sql.includes('INSERT INTO budget_finance_expense_links'));
+  assert.deepEqual(linkWrite.params, [4, 21, 31, 8]);
+  const duplicateCheck = writes.find(({ sql }) => sql.includes('UNION ALL'));
+  assert.equal(duplicateCheck.params[0], 4);
+  assert.equal(duplicateCheck.params[5], 4);
+  const auditWrite = writes.find(({ sql }) => sql.includes('INSERT INTO budget_audit_events'));
+  assert.equal(auditWrite.params[2], 41);
+
+  duplicate = true;
+  const duplicateResponse = createResponse();
+  request.params = { id: '32' };
+  await handler(request, duplicateResponse);
+  assert.equal(duplicateResponse.statusCode, 409);
+  assert.match(duplicateResponse.body.error, /matching feeding expense/);
+  assert.equal(writes.filter(({ sql }) => sql.includes('INSERT INTO budget_finance_expense_links')).length, 1);
 });

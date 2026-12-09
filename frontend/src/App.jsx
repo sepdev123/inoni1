@@ -130,7 +130,7 @@ function AppContent() {
 
 	const [route, setRoute] = useState(() => readRoute());
 	const [language, setLanguage] = useState(getLanguage);
-	const [colorMode, setColorMode] = useState(() => localStorage.getItem('fkams_color_mode') || 'system');
+	const [colorMode, setColorMode] = useState(() => localStorage.getItem('fkams_color_mode') === 'dark' ? 'dark' : 'light');
 	const [user, setUser] = useState(() => {
 		try { return JSON.parse(localStorage.getItem('fkams_user')) || null; } catch { return null; }
 	});
@@ -145,6 +145,7 @@ function AppContent() {
 	const navigatePublicRef = useRef(null);
 	const t = translations[language];
 	const page = route.page;
+	const isAttendancePage = page === 'attendance' || page.startsWith('attendance-');
 
 	const syncRoute = (nextPage, extra = {}) => {
 		const url = new URL(window.location.href);
@@ -159,15 +160,7 @@ function AppContent() {
 	useEffect(() => localStorage.setItem('fkams_language', language), [language]);
 	useEffect(() => {
 		localStorage.setItem('fkams_color_mode', colorMode);
-		const applyMode = () => {
-			const dark = colorMode === 'dark' || (colorMode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-			document.documentElement.classList.toggle('theme-dark', dark);
-		};
-		applyMode();
-		if (colorMode !== 'system') return undefined;
-		const media = window.matchMedia('(prefers-color-scheme: dark)');
-		media.addEventListener?.('change', applyMode);
-		return () => media.removeEventListener?.('change', applyMode);
+		document.documentElement.classList.toggle('theme-dark', colorMode === 'dark');
 	}, [colorMode]);
 	useEffect(() => {
 		if (!user) return undefined;
@@ -329,7 +322,7 @@ function AppContent() {
 		const url = new URL(window.location.href);
 		url.pathname = '/login';
 		window.history.pushState({}, '', `${url.pathname}${url.search}`);
-		setLoginIdentifier(identifier);
+		setLoginIdentifier(typeof identifier === 'string' ? identifier : '');
 		setShowLogin(true);
 	};
 	const openRecruitment = () => {
@@ -377,7 +370,7 @@ function AppContent() {
 						: <WelcomePortalPage onOpenSchool={openSchool} onAddSchool={() => navigatePublic('addSchool')} onLogin={openLogin} onPaySchool={() => navigatePublic('payment')} onRecruitment={openRecruitment} />;
 		return <SchoolProfileProvider value={schoolContext}>{content}<WhatsAppButton /></SchoolProfileProvider>;
 	}
-	if (user.role === 'super_admin') return <><SuperAdminPlatform user={user} onLogout={logout} /><WhatsAppButton /></>;
+	if (user.role === 'super_admin') return <><div className="inoni-super-admin-page-content"><SuperAdminPlatform user={user} onLogout={logout} /></div><WhatsAppButton /></>;
 
 	const workspacePages = ['timetable', 'teachers', 'reports', 'homework', 'expenses', 'assets', 'loans'];
 	const adminRoles = ['admin', 'super_admin', 'school_director', 'school_admin'];
@@ -443,16 +436,16 @@ function AppContent() {
 																	? <SchoolCommunicationsPage user={user} onBack={() => navigate('overview')} />
 																	: page === 'registration'
 																		? <RegistrationPage onBack={() => navigate('overview')} />
-																		: page === 'ai-engine' && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'doc', 'teacher', 'accountant', 'parent', 'student', 'librarian', 'security_guard'].includes(user.role)
-																			? <AIEnginePage user={user} onBack={() => navigate('overview')} onNavigate={navigate} />
+																		: ['ai-engine', 'ai-engine-build-assessment', 'ai-engine-predictive'].includes(page) && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'doc', 'teacher', 'accountant', 'parent', 'student', 'librarian', 'security_guard'].includes(user.role)
+																			? <AIEnginePage user={user} activePage={page} onBack={() => navigate('overview')} onNavigate={navigate} />
 																			: page === 'profile' && user.role === 'student'
 																				? <StudentProfilePage user={user} onBack={() => navigate('overview')} onUserUpdated={updateUser} />
 																				: page === 'discipline'
 																					? <DisciplinePage user={user} t={t} onBack={() => navigate('overview')} />
-																					: page === 'attendance' && user.role === 'doctor'
+																					: isAttendancePage && user.role === 'doctor'
 																						? <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-700">Doctors and health workers cannot access student attendance.</div>
-																						: page === 'attendance'
-																							? <AttendancePage user={user} t={t} onBack={() => navigate('overview')} />
+																						: isAttendancePage
+																							? <AttendancePage user={user} t={t} activePage={page} onBack={() => navigate('overview')} />
 																							: page === 'permission'
 																								? <PermissionPage user={user} t={t} onBack={() => navigate('overview')} />
 																								: (page === 'security-guard' || page === 'security') && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'doc', 'security_guard'].includes(user.role)
@@ -463,17 +456,17 @@ function AppContent() {
 																											? <UploadTestPage t={t} onBack={() => navigate('overview')} />
 																											: page === 'test-runner'
 																												? <TestRunnerPage t={t} onBack={() => navigate('overview')} />
-																												: page === 'exam-allocation' && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'teacher', 'student', 'parent'].includes(user.role)
-																													? <ExamAllocationPage user={user} />
+																												: (page === 'exam-allocation' || page.startsWith('exam-allocation-')) && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'teacher', 'student', 'parent'].includes(user.role)
+																													? <ExamAllocationPage user={user} activePage={page} onNavigate={navigate} />
 																													: page === 'reports' && ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'teacher', 'student', 'parent'].includes(user.role)
 																														? <ReportPage user={user} t={t} onBack={() => navigate('overview')} onNavigate={navigate} />
 																														: page === 'our-programs'
 																															? <OurProgramsPage user={user} onBack={() => navigate('overview')} />
 																															: page === 'my-courses'
 																																? <OurProgramsPage user={user} autoOpenSubjects onBack={() => navigate('overview')} />
-																																: page === 'budget-master' && ['admin', 'school_director', 'school_admin', 'accountant'].includes(user.role)
-																																	? <BudgetMasterPage user={user} t={t} onNavigate={navigate} onBack={() => navigate('finance-dashboard')} />
-																																	: page === 'budget-master'
+																																: (page === 'budget-master' || page.startsWith('budget-master-')) && ['admin', 'school_director', 'school_admin', 'accountant'].includes(user.role)
+																																	? <BudgetMasterPage user={user} activePage={page} onNavigate={navigate} onBack={() => navigate('finance-dashboard')} />
+																																	: (page === 'budget-master' || page.startsWith('budget-master-'))
 																																		? <section role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-800">Budget management is available to school finance administrators and accountants only.</section>
 																																		: (page === 'finance' || page === 'finance-dashboard')
 																																			? <FinanceDashboardPage user={user} onNavigate={navigate} />

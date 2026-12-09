@@ -164,11 +164,11 @@ export default function UploadTestSidebar({ t, onClose, classId, subjectId, full
     }
 
     return (
-        <div className={`flex flex-col bg-white transition-all duration-200 ${fullPage ? 'min-h-[70vh] w-full overflow-hidden rounded-3xl border border-slate-200 shadow-sm' : isExpanded ? 'h-full w-full sm:w-[min(42rem,calc(100vw-2rem))]' : 'h-auto w-[min(22rem,calc(100vw-2rem))]'}`}>
+        <div className={`inoni-sidebar-workflow flex flex-col bg-white transition-all duration-200 ${fullPage ? 'min-h-[70vh] w-full overflow-hidden rounded-3xl border' : isExpanded ? 'h-full w-full sm:w-[min(42rem,calc(100vw-2rem))]' : 'h-auto w-[min(22rem,calc(100vw-2rem))]'}`}>
             {/* Header */}
-            <div className={`flex items-center justify-between gap-3 border-b border-slate-200 ${fullPage ? 'bg-white px-4 py-4 sm:px-6 lg:px-8' : 'p-5'}`}>
+            <div className={`inoni-sidebar-workflow-header flex items-center justify-between gap-3 border-b ${fullPage ? 'px-4 py-4 sm:px-6 lg:px-8' : 'p-5'}`}>
                 <div className="flex min-w-0 items-center gap-3">
-                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-cyan-50 text-cyan-800"><FileText size={19} /></span>
+                    <span className="inoni-sidebar-workflow-icon grid h-10 w-10 shrink-0 place-items-center rounded-xl"><FileText size={19} /></span>
                     <div className="min-w-0">
                         <h2 className="font-display text-base font-bold text-slate-800">{fullPage ? 'Test setup' : 'Upload test'}</h2>
                         {fullPage && <p className="mt-0.5 text-xs text-slate-500">Enter the test details and continue to question building.</p>}
@@ -641,9 +641,9 @@ function TestBuilderWizard({ test, questionPlan, onBack, onSave, isExpanded, onT
     };
 
     return (
-        <div className={`flex flex-col bg-white transition-all duration-200 ${fullPage ? 'min-h-[70vh] w-full' : isExpanded ? 'h-full w-full sm:w-[min(42rem,calc(100vw-2rem))]' : 'h-auto w-[min(22rem,calc(100vw-2rem))]'}`}>
+        <div className={`inoni-sidebar-workflow flex flex-col bg-white transition-all duration-200 ${fullPage ? 'min-h-[70vh] w-full' : isExpanded ? 'h-full w-full sm:w-[min(42rem,calc(100vw-2rem))]' : 'h-auto w-[min(22rem,calc(100vw-2rem))]'}`}>
             {/* Header with Navigation */}
-            <div className="border-b border-slate-200 p-5 space-y-3">
+            <div className="inoni-sidebar-workflow-header border-b p-5 space-y-3">
                 <div className="flex items-center gap-2">
                     <button
                         onClick={onBack}

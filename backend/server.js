@@ -7169,23 +7169,41 @@ app.post('/api/finance/invoices', requireAuth, authorize('admin', 'dos', 'accoun
   res.status(201).json({ id: result.insertId, message: 'Invoice created.' });
 });
 
-app.get('/api/finance/expenses', requireAuth, authorize('admin', 'dos', 'accountant'), async (_req, res) => { const [rows] = await pool.query('SELECT id, category, description, amount, spent_at AS spentAt, photo_url AS photoUrl, document_url AS documentUrl, video_url AS videoUrl, budget_status AS budgetStatus FROM expenses ORDER BY spent_at DESC'); res.json({ expenses: rows }); });
+app.get('/api/finance/expenses', requireAuth, authorize('admin', 'dos', 'accountant'), async (req, res) => {
+  const schoolId = Number(req.user.schoolId ?? req.user.school_id);
+  if (!Number.isSafeInteger(schoolId) || schoolId <= 0) return res.status(403).json({ error: 'Your account must be assigned to a school.' });
+  const [rows] = await pool.query(`SELECT expense.id, expense.category, expense.description, expense.amount,
+    expense.spent_at AS spentAt, expense.photo_url AS photoUrl, expense.document_url AS documentUrl,
+    expense.video_url AS videoUrl, expense.budget_status AS budgetStatus,
+    link.budget_id AS budgetId, budget.budget_reference AS budgetReference
+    FROM expenses expense
+    LEFT JOIN budget_finance_expense_links link
+      ON link.school_id = expense.school_id AND link.source_expense_id = expense.id
+    LEFT JOIN school_budgets budget
+      ON budget.school_id = link.school_id AND budget.id = link.budget_id
+    WHERE expense.school_id = ? ORDER BY expense.spent_at DESC, expense.id DESC`, [schoolId]);
+  res.json({ expenses: rows });
+});
 app.post('/api/finance/expenses', requireAuth, authorize('admin', 'dos', 'accountant'), async (req, res) => {
   const amount = Number(req.body?.amount); const error = bodyErrors(req.body, [['category', 'Category', 100], ['description', 'Description', 180]]);
+  const schoolId = Number(req.user.schoolId ?? req.user.school_id);
+  if (!Number.isSafeInteger(schoolId) || schoolId <= 0) return res.status(403).json({ error: 'Your account must be assigned to a school.' });
   if (error || !Number.isFinite(amount) || amount <= 0 || !req.body.spentAt) return res.status(400).json({ error: error || 'Category, description, positive amount and date are required.' });
-  const [result] = await pool.query('INSERT INTO expenses (category, description, amount, spent_at, recorded_by) VALUES (?, ?, ?, ?, ?)', [req.body.category.trim(), req.body.description.trim(), amount, req.body.spentAt, req.user.sub]); res.status(201).json({ id: result.insertId, message: 'Expense recorded.' });
+  const [result] = await pool.query('INSERT INTO expenses (school_id, category, description, amount, spent_at, recorded_by) VALUES (?, ?, ?, ?, ?, ?)', [schoolId, req.body.category.trim(), req.body.description.trim(), amount, req.body.spentAt, req.user.sub]); res.status(201).json({ id: result.insertId, message: 'Expense recorded.' });
 });
 app.post('/api/finance/expenses/upload', requireAuth, authorize('admin', 'dos', 'accountant'), upload.fields([{ name: 'photo', maxCount: 1 }, { name: 'document', maxCount: 1 }, { name: 'video', maxCount: 1 }]), async (req, res) => {
   const amount = Number(req.body?.amount);
   const error = bodyErrors(req.body, [['category', 'Budget', 100], ['description', 'Description', 180]]);
+  const schoolId = Number(req.user.schoolId ?? req.user.school_id);
   const files = req.files || {};
-  if (error || !Number.isFinite(amount) || amount <= 0 || !req.body.spentAt) {
+  if (error || !Number.isFinite(amount) || amount <= 0 || !req.body.spentAt || !Number.isSafeInteger(schoolId) || schoolId <= 0) {
     Object.values(files).flat().forEach((file) => fs.rmSync(file.path, { force: true }));
+    if (!Number.isSafeInteger(schoolId) || schoolId <= 0) return res.status(403).json({ error: 'Your account must be assigned to a school.' });
     return res.status(400).json({ error: error || 'Budget, description, positive amount and date are required.' });
   }
   const fileUrl = (file) => file ? `${process.env.PUBLIC_API_URL || `http://localhost:${port}`}/uploads/${file.filename}` : null;
   try {
-    const [result] = await pool.query('INSERT INTO expenses (category, description, amount, spent_at, recorded_by, photo_url, document_url, video_url, budget_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [req.body.category.trim(), req.body.description.trim(), amount, req.body.spentAt, req.user.sub, fileUrl(files.photo?.[0]), fileUrl(files.document?.[0]), fileUrl(files.video?.[0]), ['greater', 'equal', 'less'].includes(req.body.budgetStatus) ? req.body.budgetStatus : 'less']);
+    const [result] = await pool.query('INSERT INTO expenses (school_id, category, description, amount, spent_at, recorded_by, photo_url, document_url, video_url, budget_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [schoolId, req.body.category.trim(), req.body.description.trim(), amount, req.body.spentAt, req.user.sub, fileUrl(files.photo?.[0]), fileUrl(files.document?.[0]), fileUrl(files.video?.[0]), ['greater', 'equal', 'less'].includes(req.body.budgetStatus) ? req.body.budgetStatus : 'less']);
     res.status(201).json({ id: result.insertId, message: 'Expense evidence saved.' });
   } catch (error) {
     Object.values(files).flat().forEach((file) => fs.rmSync(file.path, { force: true }));

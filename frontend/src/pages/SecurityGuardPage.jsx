@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, CheckCircle2, Clock3, DoorOpen, ImagePlus, Mail, Phone, Search, ShieldCheck, UploadCloud, UserPlus, Users, XCircle } from 'lucide-react';
 import api from '../lib/api';
+import TablePaginationControls from '../components/TablePagination';
+import useTablePagination from '../components/useTablePagination';
 
 const storageKey = 'fkams_security_requests_v1';
 const securityGuardPermissionKey = 'fkams_security_guard_review_permission';
@@ -167,6 +169,8 @@ export default function SecurityGuardPage({ user, onBack, language = 'en' }) {
     const rejected = requests.filter((request) => request.status === 'rejected').length;
     return { total: requests.length, pending, approved, rejected };
   }, [requests]);
+  const assignmentPagination = useTablePagination(guardAssignments.length);
+  const visibleGuardAssignments = guardAssignments.slice(assignmentPagination.startIndex, assignmentPagination.endIndex);
 
   const handleFileToBase64 = (file, callback) => {
     if (!file) return callback('');
@@ -342,13 +346,13 @@ export default function SecurityGuardPage({ user, onBack, language = 'en' }) {
     <div className="space-y-6 p-4 sm:p-8">
       <button onClick={onBack} className="flex items-center gap-2 text-sm font-bold text-cyan-700 transition hover:text-cyan-900"><AlertCircle size={17} />Overview</button>
 
-      <header className="relative overflow-hidden rounded-3xl bg-[#17333d] p-6 text-white shadow-xl sm:p-8">
+      <header className="inoni-page-heading relative overflow-hidden rounded-3xl p-6 text-white shadow-xl sm:p-8">
         <div className="absolute -right-12 -top-16 h-56 w-56 rounded-full bg-cyan-400/10 blur-3xl" />
         <div className="relative flex flex-col items-center gap-5 text-center sm:flex-row sm:items-center sm:justify-between sm:text-left">
           <div>
-            <p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-200">Security guard</p>
-            <h1 className="mt-3 font-display text-3xl font-bold sm:text-4xl">Visitor management dashboard</h1>
-            <p className="mt-3 max-w-2xl text-base leading-7 text-slate-300">Track visit requests, review new arrivals, approve or reject entries, and mark exit times for guests and parents.</p>
+            <p className="inoni-page-heading-eyebrow">Security guard</p>
+            <h1 className="inoni-page-heading-title font-display">Visitor management dashboard</h1>
+            <p className="inoni-page-heading-description max-w-2xl">Track visit requests, review new arrivals, approve or reject entries, and mark exit times for guests and parents.</p>
           </div>
           <div className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl border border-white/10 bg-white/10 text-teal-200 shadow-inner">
             <ShieldCheck size={34} />
@@ -486,9 +490,9 @@ export default function SecurityGuardPage({ user, onBack, language = 'en' }) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {guardAssignments.map((item, index) => (
-                    <tr key={item.id} className={`transition hover:bg-cyan-100/60 ${index % 2 === 0 ? 'bg-cyan-50/70' : ''}`}>
-                      <td className="whitespace-nowrap px-5 py-5 font-bold text-cyan-800">{index + 1}</td>
+                  {visibleGuardAssignments.map((item, index) => (
+                    <tr key={item.id} className={`transition hover:bg-cyan-100/60 ${(assignmentPagination.startIndex + index) % 2 === 0 ? 'bg-cyan-50/70' : ''}`}>
+                      <td className="whitespace-nowrap px-5 py-5 font-bold text-cyan-800">{assignmentPagination.startIndex + index + 1}</td>
                       <td className="whitespace-nowrap px-5 py-5 font-semibold text-slate-800">{item.title || '—'}</td>
                       <td className="min-w-64 px-5 py-5 leading-6 text-slate-700">{item.description || 'No description provided.'}</td>
                       <td className="whitespace-nowrap px-5 py-5 text-slate-700">{formatPermissionDate(item.permissionStart)}</td>
@@ -499,6 +503,7 @@ export default function SecurityGuardPage({ user, onBack, language = 'en' }) {
               </table>
             </div>
           </div>
+          <TablePaginationControls pagination={assignmentPagination} />
         </section>
       )}
     </div>

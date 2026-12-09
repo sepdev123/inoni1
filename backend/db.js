@@ -227,14 +227,14 @@ function buildArchivePoolConfig() {
 
 function createPool(overrides = {}) {
     const connectionString = overrides.connectionString ?? process.env.DATABASE_URL;
-    const host = overrides.host ?? process.env.DB_HOST;
+    const host = overrides.host ?? process.env.DB_HOST ?? process.env.host;
     const archiveConfig = Object.prototype.hasOwnProperty.call(overrides, 'archive') && overrides.archive === true;
     const resolvedConnectionString = overrides.connectionString ?? (archiveConfig ? process.env.ARCHIVE_DATABASE_URL : process.env.DATABASE_URL);
-    const resolvedHost = overrides.host ?? (archiveConfig ? process.env.ARCHIVE_DB_HOST : process.env.DB_HOST);
-    const resolvedPort = overrides.port ?? (archiveConfig ? process.env.ARCHIVE_DB_PORT : process.env.DB_PORT) ?? 5432;
-    const resolvedUser = overrides.user ?? (archiveConfig ? process.env.ARCHIVE_DB_USER : process.env.DB_USER);
+    const resolvedHost = overrides.host ?? (archiveConfig ? process.env.ARCHIVE_DB_HOST : (process.env.DB_HOST || process.env.host));
+    const resolvedPort = overrides.port ?? (archiveConfig ? process.env.ARCHIVE_DB_PORT : (process.env.DB_PORT || process.env.port)) ?? 5432;
+    const resolvedUser = overrides.user ?? (archiveConfig ? process.env.ARCHIVE_DB_USER : (process.env.DB_USER || process.env.user));
     const resolvedPassword = overrides.password ?? (archiveConfig ? process.env.ARCHIVE_DB_PASSWORD : process.env.DB_PASSWORD);
-    const resolvedDatabase = overrides.database ?? (archiveConfig ? process.env.ARCHIVE_DB_DATABASE : process.env.DB_NAME) ?? 'postgres';
+    const resolvedDatabase = overrides.database ?? (archiveConfig ? process.env.ARCHIVE_DB_DATABASE : (process.env.DB_NAME || process.env.database)) ?? 'postgres';
     const resolvedSslValue = overrides.ssl ?? (archiveConfig ? process.env.ARCHIVE_DB_SSL : process.env.DB_SSL) ?? 'true';
     const effectiveDatabaseUrl = resolvedConnectionString || null;
     if (!effectiveDatabaseUrl && !resolvedHost) {

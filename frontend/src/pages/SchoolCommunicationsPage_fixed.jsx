@@ -254,16 +254,16 @@ export default function SchoolCommunicationsPageFixed({ user, onBack }) {
         <span aria-hidden="true">←</span> Back to overview
       </button>
 
-      <header className="communications-hero relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#17333d] via-[#175365] to-[#168594] p-6 text-white shadow-xl sm:p-8">
+      <header className="communications-hero inoni-page-heading relative overflow-hidden rounded-3xl p-6 text-white shadow-xl sm:p-8">
         <div className="pointer-events-none absolute -right-12 -top-16 h-60 w-60 rounded-full border-[36px] border-white/5" />
         <div className="relative flex items-start gap-4">
-          <div className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl border border-white/15 bg-white/10 text-teal-100">
+          <div className="inoni-page-heading-icon grid h-16 w-16 shrink-0 place-items-center rounded-2xl">
             <Megaphone size={29} />
           </div>
           <div>
-        <p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-200">School communications</p>
-        <h1 className="mt-2 font-display text-3xl font-bold sm:text-4xl">Announcements and meetings</h1>
-        <p className="mt-3 max-w-2xl text-base leading-7 text-slate-200">
+        <p className="inoni-page-heading-eyebrow">School communications</p>
+        <h1 className="inoni-page-heading-title font-display">Announcements and meetings</h1>
+        <p className="inoni-page-heading-description max-w-2xl">
           Publish targeted updates, track views, and confirm meeting attendance.
         </p>
           </div>

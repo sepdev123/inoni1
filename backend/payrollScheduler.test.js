@@ -4,9 +4,11 @@ const { processScheduledPayrolls } = require('./payrollScheduler');
 
 test('scheduled payroll creates a draft for staff on the configured pay date', async () => {
     const inserts = [];
+    const queries = [];
     const connection = {
         async beginTransaction() { }, async commit() { }, async rollback() { }, release() { },
         async query(sql, params = []) {
+            queries.push(sql);
             if (sql.includes('SELECT id FROM payroll_runs')) return [[], {}];
             if (sql.includes('FROM payroll_salary_settings setting')) return [[{
                 userId: 7, role: 'teacher', salary: '50000.00', allowances: '1000.00',
@@ -19,6 +21,7 @@ test('scheduled payroll creates a draft for staff on the configured pay date', a
     };
     const pool = {
         async query(sql) {
+            queries.push(sql);
             if (sql.includes('SELECT DISTINCT setting.school_id')) return [[{
                 schoolId: 4, paymentDay: 30, payDate: '2026-10-30', periodMonth: '2026-10-01',
             }], {}];
@@ -35,6 +38,12 @@ test('scheduled payroll creates a draft for staff on the configured pay date', a
     assert.equal(inserts[0][15], '3000.00');
     assert.equal(inserts[0][16], '3000.00');
     assert.equal(inserts[0].length, 34);
+    const salarySettingQueries = queries.filter((sql) => sql.includes('FROM payroll_salary_settings setting'));
+    assert.equal(salarySettingQueries.length, 2);
+    for (const sql of salarySettingQueries) {
+        assert.match(sql, /JOIN users AS staff_user/);
+        assert.doesNotMatch(sql, /\buser\./);
+    }
 });
 
 test('scheduled payroll does not duplicate an existing school and payment date run', async () => {

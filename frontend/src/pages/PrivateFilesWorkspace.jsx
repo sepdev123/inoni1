@@ -699,23 +699,23 @@ export default function PrivateFilesWorkspace({ user, superAdmin = false }) {
   }
 
   return <div className={`private-files-workspace ${superAdmin ? 'min-h-screen' : ''} grid gap-5 xl:grid-cols-[220px_minmax(0,1fr)]`}>
-    <aside className="h-fit rounded-2xl border border-slate-200 bg-white p-3 shadow-sm xl:sticky xl:top-24">
-      <div className="mb-4 rounded-xl bg-gradient-to-br from-cyan-800 to-blue-900 p-4 text-white">
+    <aside className="inoni-sidebar-panel h-fit rounded-2xl p-3 xl:sticky xl:top-24">
+      <div className="inoni-sidebar-panel-header mb-4 rounded-xl p-4">
         <div className="flex items-center gap-2"><LockKeyhole size={18} /><span className="text-xs font-black uppercase tracking-wide">Private Files</span></div>
-        <p className="mt-2 text-[11px] leading-relaxed text-cyan-50">Your documents are private to your account.</p>
+        <p className="mt-2 text-[11px] leading-relaxed">Your documents are private to your account.</p>
       </div>
       <nav className="grid gap-1">
-        {navigation.filter(([id]) => id !== 'admin' || superAdmin).map(([id, label, Icon]) => <button key={id} type="button" onClick={() => setSection(id)} className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold ${section === id ? 'bg-cyan-50 text-cyan-900' : 'text-slate-600 hover:bg-slate-50'}`}>
+        {navigation.filter(([id]) => id !== 'admin' || superAdmin).map(([id, label, Icon]) => <button key={id} type="button" onClick={() => setSection(id)} className={`inoni-sidebar-item flex items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold ${section === id ? 'is-active' : ''}`}>
           <Icon size={17} />{label}
         </button>)}
       </nav>
-      <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-3">
-        <div className="flex items-center gap-2 text-xs font-bold text-slate-700"><HardDrive size={15} /> Upload allowance</div>
-        <p className="mt-2 text-2xl font-black text-slate-900">{stats?.uploadsRemaining ?? '—'}</p>
-        <p className="text-[11px] text-slate-500">uploads available</p>
-        <button type="button" onClick={() => setShowUpgrade(true)} className="mt-3 w-full rounded-lg bg-white px-3 py-2 text-xs font-bold text-cyan-800 ring-1 ring-cyan-200 hover:bg-cyan-50">Get more uploads</button>
+      <div className="inoni-sidebar-panel-info mt-5 rounded-xl border p-3">
+        <div className="flex items-center gap-2 text-xs font-bold"><HardDrive size={15} /> Upload allowance</div>
+        <p className="mt-2 text-2xl font-black text-white">{stats?.uploadsRemaining ?? '—'}</p>
+        <p className="text-[11px]">uploads available</p>
+        <button type="button" onClick={() => setShowUpgrade(true)} className="mt-3 w-full rounded-lg border border-white/20 bg-white/10 px-3 py-2 text-xs font-bold text-white hover:bg-white/20">Get more uploads</button>
       </div>
-      <p className="mt-4 flex items-start gap-2 px-1 text-[10px] leading-relaxed text-slate-400"><ShieldCheck size={14} className="shrink-0" />Uploads are stored privately and accessed through your authenticated account.</p>
+      <p className="inoni-sidebar-user-muted mt-4 flex items-start gap-2 px-1 text-[10px] leading-relaxed"><ShieldCheck size={14} className="shrink-0" />Uploads are stored privately and accessed through your authenticated account.</p>
     </aside>
 
     <main className="min-w-0 space-y-5">

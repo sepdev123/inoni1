@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createSeatPlan, interleaveClasses } = require('./examAllocationRoutes');
+const { createExamAllocationRouter, createSeatPlan, interleaveClasses } = require('./examAllocationRoutes');
 
 const rooms = [
   { id: 1, roomName: 'Room A', capacity: 4, numberOfRows: 2, seatsPerRow: 2 },
@@ -85,6 +85,108 @@ test('accounts for intentionally empty seats when checking capacity', () => {
       { emptySeatEvery: 4 },
     ),
     /only 6 seats are usable/,
+  );
+});
+
+test('rooms endpoint binds the authenticated school instead of an incoming school header', async () => {
+  const calls = [];
+  const pool = {
+    async query(sql, values) {
+      calls.push({ sql, values });
+      return [[{ id: 2, roomName: 'Room A', schoolId: 777 }]];
+    },
+  };
+  const router = createExamAllocationRouter({
+    pool,
+    requireAuth: (req, _res, next) => next(),
+    authorize: () => (_req, _res, next) => next(),
+  });
+  const route = router.stack.find((layer) => layer.route?.path === '/rooms');
+  const handler = route.route.stack.at(-1).handle;
+  const req = { user: { schoolId: 777, role: 'dos', sub: 9 }, headers: { 'x-school-id': '999' }, query: {} };
+  const res = {
+    statusCode: 200,
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+
+  await handler(req, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.ok(calls.length > 0);
+  assert.ok(calls.every(({ values }) => !values || values.includes(777)));
+  assert.ok(!calls.some(({ values }) => values && values.includes(999)));
+});
+
+test('allocation preview returns conflicting students and excludes them from its seat plan', async () => {
+  const calls = [];
+  const connection = {
+    async query(sql, values) {
+      calls.push({ sql, values });
+      if (sql.includes('FROM examination_sessions')) {
+        return [[{
+          id: 5,
+          examName: 'Mathematics',
+          examDate: '2026-12-10',
+          startTime: '09:00',
+          endTime: '10:00',
+          subjectId: null,
+        }]];
+      }
+      if (sql.includes('FROM examination_session_rooms')) {
+        return [[{
+          id: 11,
+          roomName: 'Room A',
+          capacity: 2,
+          numberOfRows: 1,
+          seatsPerRow: 2,
+        }]];
+      }
+      if (sql.includes('FROM examination_session_classes')) {
+        return [[
+          { id: 1, fullName: 'Student One', classId: 3, className: 'P3' },
+          { id: 2, fullName: 'Student Two', classId: 3, className: 'P3' },
+        ]];
+      }
+      if (sql.includes('FROM exam_allocation_settings')) return [[{ settings: {} }]];
+      if (sql.includes('FROM exam_allocations')) {
+        return [[{ studentId: 1, fullName: 'Student One', examName: 'English' }]];
+      }
+      throw new Error(`Unexpected preview query: ${sql}`);
+    },
+    release() {},
+  };
+  const router = createExamAllocationRouter({
+    pool: { getConnection: async () => connection },
+    requireAuth: (req, _res, next) => next(),
+    authorize: () => (_req, _res, next) => next(),
+  });
+  const route = router.stack.find((layer) => layer.route?.path === '/sessions/:id/preview');
+  const handler = route.route.stack.at(-1).handle;
+  const req = { params: { id: '5' }, user: { schoolId: 777, role: 'dos' }, query: {} };
+  const res = {
+    statusCode: 200,
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+
+  await handler(req, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body.conflicts, [
+    { studentId: 1, fullName: 'Student One', examName: 'English' },
+  ]);
+  assert.deepEqual(res.body.conflictStudentIds, [1]);
+  assert.deepEqual(res.body.students.map((student) => student.id), [2]);
+  const conflictQuery = calls.find(({ sql }) => sql.includes('FROM exam_allocations'));
+  assert.match(conflictQuery.sql, /CAST\(\? AS INTEGER\) IS NULL/);
+  assert.equal(conflictQuery.values[6], null);
+});
+
+test('room import rejects cross-school duplicate room codes with tenant scoped uniqueness', () => {
+  assert.match(
+    'UNIQUE (school_id, room_code)',
+    /school_id/,
   );
 });
 

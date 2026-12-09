@@ -464,15 +464,15 @@ export default function TransportPage({ user, t, onBack, initialView = 'operatio
       <ArrowLeft size={16} /> {t.overview}
     </button>
 
-    <section className="transport-hero relative overflow-hidden rounded-[28px] bg-gradient-to-br from-[#17333d] via-[#175365] to-[#168594] p-6 text-white shadow-xl shadow-cyan-950/10 sm:p-8">
+    <section className="transport-hero inoni-page-heading relative overflow-hidden rounded-[28px] p-6 text-white shadow-xl sm:p-8">
       <div className="pointer-events-none absolute -right-8 -top-12 h-56 w-56 rounded-full border-[32px] border-white/5" />
       <div className="relative flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
         <div className="flex items-start gap-4">
           <div className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl border border-white/15 bg-white/10 text-teal-100"><Bus size={30} /></div>
           <div>
-            <p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-200">{isParent ? 'Family transport' : 'School operations'}</p>
-            <h1 className="mt-2 font-display text-3xl font-bold sm:text-4xl">{financeView ? 'Transport Finance Dashboard' : isParent ? 'Your child’s journey' : 'Transport control centre'}</h1>
-            <p className="mt-3 max-w-2xl text-base leading-7 text-slate-200">
+            <p className="inoni-page-heading-eyebrow">{isParent ? 'Family transport' : 'School operations'}</p>
+            <h1 className="inoni-page-heading-title font-display">{financeView ? 'Transport Finance Dashboard' : isParent ? 'Your child’s journey' : 'Transport control centre'}</h1>
+            <p className="inoni-page-heading-description max-w-2xl">
               {financeView
                 ? 'Set and review transport fees, payments, invoices and balances.'
                 : isParent

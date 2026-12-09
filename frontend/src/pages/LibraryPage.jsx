@@ -154,9 +154,9 @@ export default function LibraryPage({ user, initialSection = 'library' }) {
 
   return <main className="min-h-full bg-[#f5f8fb] px-4 py-6 sm:px-6 lg:px-8">
     <div className="mx-auto max-w-7xl space-y-6">
-      <header className="overflow-hidden rounded-3xl bg-gradient-to-br from-[#143644] via-[#14576a] to-[#138394] p-6 text-white shadow-lg sm:p-8">
+      <header className="inoni-page-heading overflow-hidden rounded-3xl p-6 text-white shadow-lg sm:p-8">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-4"><span className="grid h-14 w-14 place-items-center rounded-2xl bg-white/10 text-cyan-100"><Library size={28} /></span><div><p className="text-xs font-bold uppercase tracking-[0.2em] text-cyan-200">School resources</p><h1 className="mt-1 text-3xl font-bold">Library</h1><p className="mt-1 text-sm text-cyan-50/80">Books, borrowing, digital resources and library operations.</p></div></div>
+          <div className="flex items-center gap-4"><span className="inoni-page-heading-icon grid h-14 w-14 place-items-center rounded-2xl"><Library size={28} /></span><div><p className="inoni-page-heading-eyebrow">School resources</p><h1 className="inoni-page-heading-title">Library</h1><p className="inoni-page-heading-description">Books, borrowing, digital resources and library operations.</p></div></div>
           <button type="button" onClick={() => setRefreshKey((value) => value + 1)} className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-sm font-bold hover:bg-white/20"><RefreshCw size={15} />Refresh</button>
         </div>
       </header>

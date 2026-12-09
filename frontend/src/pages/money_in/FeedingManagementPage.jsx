@@ -1748,9 +1748,9 @@ export default function FeedingManagementPage({ user, t, onBack, activePage, onN
 
   return <main className="feeding-page mx-auto max-w-7xl space-y-6 px-4 pb-10 sm:px-6">
     <button type="button" onClick={onBack} className="inline-flex items-center gap-2 text-xs font-bold text-cyan-800 hover:text-cyan-950"><ArrowLeft size={15} />{t?.overview || 'Overview'}</button>
-    <section className="feeding-hero relative overflow-hidden rounded-[26px] bg-gradient-to-br from-[#17333d] via-[#175365] to-[#168594] p-6 text-white shadow-lg sm:p-8">
+    <section className="feeding-hero inoni-page-heading relative overflow-hidden rounded-[26px] p-6 text-white shadow-lg sm:p-8">
       <div className="pointer-events-none absolute -right-8 -top-16 h-48 w-48 rounded-full border-[30px] border-white/5" />
-      <div className="relative flex items-center gap-4"><div className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl border border-white/15 bg-white/10 text-emerald-100"><Utensils size={29} /></div><div><p className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-200">School meals · {title}</p><h1 className="mt-1 font-display text-3xl font-bold sm:text-4xl">Feeding</h1><p className="mt-2 text-sm text-slate-200">Manage meals, stock, suppliers and feeding finances.</p></div></div>
+      <div className="relative flex items-center gap-4"><div className="inoni-page-heading-icon grid h-16 w-16 shrink-0 place-items-center rounded-2xl"><Utensils size={29} /></div><div><p className="inoni-page-heading-eyebrow">School meals · {title}</p><h1 className="inoni-page-heading-title font-display">Feeding</h1><p className="inoni-page-heading-description">Manage meals, stock, suppliers and feeding finances.</p></div></div>
     </section>
     {!isParent && <nav aria-label="Feeding navigation" className="feeding-nav flex gap-2 overflow-x-auto rounded-2xl border border-cyan-100 bg-white p-3 shadow-sm">
       {navItems.map(([id, label, Icon]) => <button type="button" key={id} onClick={() => navigate(id)} className={`inline-flex shrink-0 items-center gap-2 rounded-xl px-3 py-2.5 text-xs font-bold transition ${section === id ? 'bg-[#0f6a8a] text-white shadow-sm' : 'bg-white text-slate-600 hover:bg-cyan-50 hover:text-cyan-800'}`}><Icon size={15} />{label}<ChevronRight size={12} className="opacity-50" /></button>)}

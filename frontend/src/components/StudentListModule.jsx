@@ -48,11 +48,11 @@ export default function StudentListModule({ rows, loading, error, t, onBack }) {
                 {t.overview}
             </button>
 
-            <section className="relative rounded-3xl bg-[#17333d] p-6 text-center text-white shadow-xl sm:p-8">
+            <section className="inoni-page-heading relative rounded-3xl p-6 text-center text-white shadow-xl sm:p-8">
                 <div>
-                    <p className="text-xs font-bold uppercase tracking-[0.18em] text-teal-200">Students</p>
-                    <h1 className="mt-2 font-display text-3xl font-bold sm:text-4xl">Student directory</h1>
-                    <p className="mt-3 text-base leading-7 text-slate-300">Search students, filter by class, and print the current list.</p>
+                    <p className="inoni-page-heading-eyebrow">Students</p>
+                    <h1 className="inoni-page-heading-title font-display">Student directory</h1>
+                    <p className="inoni-page-heading-description">Search students, filter by class, and print the current list.</p>
                 </div>
                 <button onClick={printStudents} className="mt-5 inline-flex items-center justify-center gap-2 rounded-xl bg-teal-300 px-5 py-3.5 text-sm font-bold text-[#17333d] transition hover:bg-teal-200 sm:absolute sm:right-8 sm:top-1/2 sm:mt-0 sm:-translate-y-1/2">
                         <Printer size={18} />

@@ -32,7 +32,7 @@ export default function DashboardPage({ t, user, onNavigate }) {
   const handleControl = (target) => target === 'users' ? setUserModal(true) : onNavigate(target);
   return <div className="space-y-7">{toast && <div className="fixed right-5 top-20 z-50 flex items-center gap-2 rounded-xl bg-slate-800 px-4 py-3 text-xs font-semibold text-white shadow-xl"><AlertTriangle size={16} className="text-amber-300" />{toast}</div>}
     <section className="flex flex-col justify-between gap-5 md:flex-row md:items-end"><div><p className="text-[10px] font-bold uppercase tracking-[0.18em] text-cyan-700">Wednesday · 19 August 2026</p><h1 className="mt-2 font-display text-3xl font-bold tracking-tight text-slate-800 sm:text-4xl">Admin Dashboard <span className="text-amber-500">✦</span></h1><p className="mt-2 text-sm text-slate-500">Welcome back, {user?.name || 'Administrator'}. Here is your complete school overview.</p></div><div className="flex flex-wrap gap-2"><button onClick={load} className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs font-bold text-slate-600 shadow-sm hover:border-cyan-300"><RefreshCw size={15} className={loading ? 'animate-spin' : ''} /> Refresh data</button><button onClick={() => showToast('QR scanner is ready.')} className="flex items-center gap-2 rounded-xl bg-[#1d7b91] px-4 py-3 text-xs font-bold text-white shadow-lg shadow-cyan-900/10 hover:bg-[#155f70]"><QrCode size={16} />{t.scanId}</button></div></section>
-    <section aria-label="School overview metrics" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5"><Metric icon={Users} label="Total students" value={data.students} note="Active records" tone="blue" /><Metric icon={GraduationCap} label="Total teachers" value={data.teachers} note="Active staff" tone="green" /><Metric icon={ClipboardList} label="Total classes" value={data.classes} note="Active sections" tone="blue" /><Metric icon={ShieldAlert} label="System users" value={data.users} note="All roles" tone="green" /><Metric icon={Package} label="Deleted records" value="0" note="No records today" tone="yellow" /></section>
+    <section aria-label="School overview metrics" className="grid gap-4 sm:grid-cols-2 md:grid-cols-4"><Metric icon={Users} label="Total students" value={data.students} tone="blue" /><Metric icon={GraduationCap} label="Total teachers" value={data.teachers} tone="green" /><Metric icon={ClipboardList} label="Total classes" value={data.classes} tone="blue" /><Metric icon={ShieldAlert} label="System users" value={data.users} tone="green" /><Metric icon={Package} label="Deleted records" value="0" tone="yellow" /></section>
     <section aria-labelledby="master-control-heading">
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div><p className="text-[10px] font-bold uppercase tracking-[0.16em] text-cyan-700">Administration</p><h2 id="master-control-heading" className="mt-1 font-display text-lg font-bold text-slate-800">Master Control Panel</h2><p className="mt-1 text-xs text-slate-500">Quick access to the tools that keep your academy running.</p></div>
@@ -45,23 +45,19 @@ export default function DashboardPage({ t, user, onNavigate }) {
     {userModal && <UserRolesModal currentUser={user} onClose={() => setUserModal(false)} onToast={showToast} />}</div>;
 }
 
-function Metric({ icon: Icon, label, value, note, tone }) {
+function Metric({ icon: Icon, label, value, tone }) {
   const tones = {
-    blue: { card: 'border-blue-600 bg-gradient-to-br from-[#1685ed] to-[#0864cf] text-white shadow-blue-700/15', icon: 'bg-white/95 text-blue-700 shadow-sm' },
-    green: { card: 'border-emerald-500 bg-gradient-to-br from-[#17bd78] to-[#07985d] text-white shadow-emerald-700/15', icon: 'bg-white/95 text-emerald-700 shadow-sm' },
-    yellow: { card: 'border-amber-400 bg-gradient-to-br from-[#ffc83d] to-[#f0aa00] text-amber-950 shadow-amber-700/10', icon: 'bg-white/95 text-amber-700 shadow-sm' },
+    blue: { card: 'border-blue-600 bg-gradient-to-br from-[#1685ed] to-[#0864cf] text-white shadow-blue-700/15', icon: 'bg-blue-50 text-blue-700' },
+    green: { card: 'border-emerald-500 bg-gradient-to-br from-[#17bd78] to-[#07985d] text-white shadow-emerald-700/15', icon: 'bg-emerald-50 text-emerald-700' },
+    yellow: { card: 'border-amber-400 bg-gradient-to-br from-[#ffc83d] to-[#f0aa00] text-amber-950 shadow-amber-700/10', icon: 'bg-amber-50 text-amber-700' },
   };
   const style = tones[tone] || tones.blue;
-  return <article className={`group relative isolate min-h-[132px] overflow-hidden rounded-2xl border p-4 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-lg ${style.card}`}>
-    <span aria-hidden="true" className="absolute -bottom-6 -right-5 flex h-16 items-end gap-1 opacity-15 transition group-hover:opacity-25">
-      <i className="h-7 w-2 rounded-t bg-current" /><i className="h-11 w-2 rounded-t bg-current" /><i className="h-14 w-2 rounded-t bg-current" /><i className="h-10 w-2 rounded-t bg-current" />
-    </span>
+  return <article className={`inoni-card inoni-stat-card inoni-card--${tone} group relative isolate min-h-[132px] overflow-hidden rounded-2xl border p-4 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-lg ${style.card}`}>
     <div className="relative flex items-center justify-between gap-3">
-      <span className="text-xs font-bold leading-5">{label}</span>
-      <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${style.icon}`}><Icon size={20} strokeWidth={2.1} /></span>
+      <span className="inoni-stat-card-label">{label}</span>
+      <span className={`inoni-stat-card-icon grid h-10 w-10 shrink-0 place-items-center rounded-xl ${style.icon}`}><Icon size={20} strokeWidth={2.1} /></span>
     </div>
-    <strong className="relative mt-2 block truncate font-display text-3xl font-extrabold tracking-tight">{Number(value || 0).toLocaleString()}</strong>
-    <p className="relative mt-1 text-[10px] font-semibold opacity-75">{note}</p>
+    <strong className="inoni-stat-card-value relative mt-5 block truncate font-display font-extrabold tracking-tight">{Number(value || 0).toLocaleString()}</strong>
   </article>;
 }
 function ControlCard({ title, icon: Icon, description, tone, actions, index, onClick }) {
@@ -74,7 +70,7 @@ function ControlCard({ title, icon: Icon, description, tone, actions, index, onC
     amber: { accent: 'bg-amber-500', icon: 'bg-amber-50 text-amber-700 ring-amber-100', soft: 'bg-amber-50 text-amber-800 hover:bg-amber-100', halo: 'bg-amber-100/60' },
   };
   const style = tones[tone] || tones.blue;
-  return <article className="group relative isolate flex h-full min-h-[218px] flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_2px_10px_rgba(15,23,42,0.04)] transition duration-200 hover:-translate-y-1 hover:border-slate-300 hover:shadow-[0_14px_30px_rgba(15,23,42,0.09)]">
+  return <article className={`inoni-card inoni-card--${tone} group relative isolate flex h-full min-h-[218px] flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_2px_10px_rgba(15,23,42,0.04)] transition duration-200 hover:-translate-y-1 hover:border-slate-300 hover:shadow-[0_14px_30px_rgba(15,23,42,0.09)]`}>
     <span aria-hidden="true" className={`absolute inset-x-0 top-0 h-1 ${style.accent}`} />
     <span aria-hidden="true" className={`absolute -right-10 -top-12 -z-10 h-36 w-36 rounded-full ${style.halo} opacity-60 blur-2xl transition duration-300 group-hover:scale-125`} />
     <div className="flex items-start justify-between gap-3">

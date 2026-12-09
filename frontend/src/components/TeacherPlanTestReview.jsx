@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BarChart3, CheckCircle2, Clock3, Download, Eye, Filter, Share2, X } from 'lucide-react';
 import api from '../lib/api';
+import TablePaginationControls from './TablePagination';
+import useTablePagination from './useTablePagination';
 
 const formatDateTime = (value) => {
   if (!value) return 'Not set';
@@ -80,6 +82,8 @@ function TestDetails({ test, onClose }) {
   }, [test.id]);
 
   const results = details?.results || [];
+  const resultsPagination = useTablePagination(results.length);
+  const visibleResults = results.slice(resultsPagination.startIndex, resultsPagination.endIndex);
   const submittedResults = results.filter((result) => result.status !== 'in_progress');
   const passRate = submittedResults.length && test.passPercentage !== null && test.passPercentage !== undefined
     ? Math.round(submittedResults.filter((result) => result.percentage >= Number(test.passPercentage)).length / submittedResults.length * 100)
@@ -163,10 +167,11 @@ function TestDetails({ test, onClose }) {
         <div className="overflow-x-auto rounded-xl border border-slate-100">
           <table className="w-full min-w-[540px] text-left text-xs">
             <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-2">Student</th><th className="px-3 py-2">Score</th><th className="px-3 py-2">Percentage</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">Submitted</th><th className="px-3 py-2">Answers</th></tr></thead>
-            <tbody className="divide-y divide-slate-100">{results.map((result) => <tr key={result.attemptId}><td className="px-3 py-2"><b className="text-slate-800">{result.studentName}</b><span className="mt-0.5 block text-[10px] text-slate-500">{result.admissionNumber}</span></td><td className="px-3 py-2">{result.score ?? '—'} / {result.maxScore}</td><td className="px-3 py-2">{result.status === 'in_progress' ? '—' : `${result.percentage}%`}</td><td className="px-3 py-2"><span className={`rounded-full px-2 py-1 text-[10px] font-bold ${result.status === 'submitted' ? 'bg-emerald-100 text-emerald-800' : result.status === 'expired' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'}`}>{result.status.replace('_', ' ')}</span></td><td className="px-3 py-2">{formatDateTime(result.submittedAt)}</td><td className="px-3 py-2"><details><summary className="cursor-pointer font-bold text-cyan-800">View</summary><div className="mt-2 min-w-48 space-y-2">{result.breakdown.map((answer, index) => <p key={answer.questionId} className="border-t border-slate-100 pt-2"><b>Q{index + 1}:</b> {formatAnswer(answer.actual)} <span className={answer.correct ? 'text-emerald-700' : 'text-rose-700'}>· {answer.correct ? 'Correct' : 'Review'}</span></p>)}</div></details></td></tr>)}</tbody>
+            <tbody className="divide-y divide-slate-100">{visibleResults.map((result) => <tr key={result.attemptId}><td className="px-3 py-2"><b className="text-slate-800">{result.studentName}</b><span className="mt-0.5 block text-[10px] text-slate-500">{result.admissionNumber}</span></td><td className="px-3 py-2">{result.score ?? '—'} / {result.maxScore}</td><td className="px-3 py-2">{result.status === 'in_progress' ? '—' : `${result.percentage}%`}</td><td className="px-3 py-2"><span className={`rounded-full px-2 py-1 text-[10px] font-bold ${result.status === 'submitted' ? 'bg-emerald-100 text-emerald-800' : result.status === 'expired' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'}`}>{result.status.replace('_', ' ')}</span></td><td className="px-3 py-2">{formatDateTime(result.submittedAt)}</td><td className="px-3 py-2"><details><summary className="cursor-pointer font-bold text-cyan-800">View</summary><div className="mt-2 min-w-48 space-y-2">{result.breakdown.map((answer, index) => <p key={answer.questionId} className="border-t border-slate-100 pt-2"><b>Q{index + 1}:</b> {formatAnswer(answer.actual)} <span className={answer.correct ? 'text-emerald-700' : 'text-rose-700'}>· {answer.correct ? 'Correct' : 'Review'}</span></p>)}</div></details></td></tr>)}</tbody>
           </table>
           {!results.length && <p className="p-4 text-sm text-slate-500">No student attempts have been recorded.</p>}
         </div>
+        <TablePaginationControls pagination={resultsPagination} />
       </>}
       {actionMessage && <p role="status" className="rounded-lg bg-cyan-50 p-3 text-xs font-medium text-cyan-900">{actionMessage}</p>}
       <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-4">
@@ -239,6 +244,8 @@ export default function TeacherPlanTestReview() {
     return total;
   }, { 'Completed': 0, 'In Progress': 0, 'Not Started': 0 }), [enrichedTests]);
   const selectedTest = enrichedTests.find((test) => String(test.id) === selectedTestId) || null;
+  const testsPagination = useTablePagination(filteredTests.length);
+  const visibleTests = filteredTests.slice(testsPagination.startIndex, testsPagination.endIndex);
 
   const updateFilter = (key, value) => setFilters((current) => ({ ...current, [key]: value }));
   const selectClass = (event) => updateFilter('className', event.target.value);
@@ -269,13 +276,16 @@ export default function TeacherPlanTestReview() {
     <div className={`grid items-start gap-5 ${selectedTest ? 'xl:grid-cols-[minmax(0,1.25fr)_minmax(360px,0.9fr)]' : ''}`}>
       <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-display font-bold text-slate-800">List of tests</h2><p className="mt-1 text-xs text-slate-500">{filteredTests.length} matching tests</p></div><button type="button" onClick={() => setFilters({ search: '', teacher: '', subject: '', className: '', unit: '', status: '', startDate: '', endDate: '' })} className="rounded-lg border border-slate-200 px-3 py-2 text-[11px] font-bold text-slate-600 hover:bg-slate-50">Clear filters</button></div>
-        {loading ? <p className="py-10 text-center text-sm text-slate-500">Loading tests…</p> : <div className="mt-4 overflow-x-auto">
-          <table className="w-full min-w-[780px] text-left text-xs">
+        {loading ? <p className="py-10 text-center text-sm text-slate-500">Loading tests…</p> : <div className="mt-4">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[780px] text-left text-xs">
             <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-3">#</th><th className="px-3 py-3">Test name</th><th className="px-3 py-3">Teacher</th><th className="px-3 py-3">Subject / class</th><th className="px-3 py-3">Unit</th><th className="px-3 py-3">Test date</th><th className="px-3 py-3">Status</th><th className="px-3 py-3">Action</th></tr></thead>
-            <tbody className="divide-y divide-slate-100">{filteredTests.map((test, index) => <tr key={test.id} className={String(test.id) === selectedTestId ? 'bg-cyan-50/60' : 'hover:bg-slate-50'}>
-              <td className="px-3 py-3 text-slate-400">{index + 1}</td><td className="px-3 py-3 font-semibold text-slate-800">{test.title}</td><td className="px-3 py-3 text-slate-600">{test.teacherName}</td><td className="px-3 py-3 text-slate-600">{test.subjectName}<span className="mt-1 block text-[10px] text-slate-400">{test.className}</span></td><td className="px-3 py-3 text-slate-600">{test.unitTitle || '—'}</td><td className="px-3 py-3 text-slate-600">{test.startsAt ? new Date(test.startsAt).toLocaleDateString() : '—'}</td><td className="px-3 py-3"><span className={`rounded-full px-2 py-1 text-[10px] font-bold ${test.status === 'Completed' ? 'bg-emerald-100 text-emerald-800' : test.status === 'In Progress' ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-800'}`}>{test.status}</span></td><td className="px-3 py-3"><button type="button" aria-label={`View ${test.title}`} title="View test" onClick={() => setSelectedTestId(String(test.id))} className="grid h-8 w-8 place-items-center rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100"><Eye size={15} /></button></td>
+            <tbody className="divide-y divide-slate-100">{visibleTests.map((test, index) => <tr key={test.id} className={String(test.id) === selectedTestId ? 'bg-cyan-50/60' : 'hover:bg-slate-50'}>
+              <td className="px-3 py-3 text-slate-400">{testsPagination.startIndex + index + 1}</td><td className="px-3 py-3 font-semibold text-slate-800">{test.title}</td><td className="px-3 py-3 text-slate-600">{test.teacherName}</td><td className="px-3 py-3 text-slate-600">{test.subjectName}<span className="mt-1 block text-[10px] text-slate-400">{test.className}</span></td><td className="px-3 py-3 text-slate-600">{test.unitTitle || '—'}</td><td className="px-3 py-3 text-slate-600">{test.startsAt ? new Date(test.startsAt).toLocaleDateString() : '—'}</td><td className="px-3 py-3"><span className={`rounded-full px-2 py-1 text-[10px] font-bold ${test.status === 'Completed' ? 'bg-emerald-100 text-emerald-800' : test.status === 'In Progress' ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-800'}`}>{test.status}</span></td><td className="px-3 py-3"><button type="button" aria-label={`View ${test.title}`} title="View test" onClick={() => setSelectedTestId(String(test.id))} className="grid h-8 w-8 place-items-center rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100"><Eye size={15} /></button></td>
             </tr>)}{!filteredTests.length && <tr><td colSpan="8" className="px-4 py-10 text-center text-sm text-slate-500">{enrichedTests.length ? 'No tests match these filters.' : 'No tests have been created in this school yet.'}</td></tr>}</tbody>
-          </table>
+            </table>
+          </div>
+          <TablePaginationControls pagination={testsPagination} />
         </div>}
       </section>
       {selectedTest && <TestDetails key={selectedTest.id} test={selectedTest} onClose={() => setSelectedTestId('')} />}

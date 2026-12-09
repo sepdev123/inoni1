@@ -189,18 +189,15 @@ export default function SalaryDashboardPage({ user, activePage, onNavigate }) {
         || String(selectedRun.run.scheduledPaymentDate).slice(0, 10) <= new Date().toISOString().slice(0, 10);
 
     return <main className="mx-auto w-full max-w-7xl space-y-5 px-4 py-5 sm:px-7">
-        <header className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-4">
-            <div><p className="text-[10px] font-bold uppercase tracking-[0.18em] text-teal-700">Salary workspace</p><h1 className="mt-1 font-display text-2xl font-bold text-slate-900">{pages.find(([id]) => id === view)?.[1]}</h1><p className="mt-1 text-sm text-slate-500">Payroll, savings and employee salary records.</p></div>
-            <label className="text-xs font-semibold text-slate-500">Payroll period<input type="month" value={month} onChange={(event) => { setMonth(event.target.value); setScheduledPaymentDate(''); }} className="ml-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700" /></label>
+        <header className="inoni-page-heading flex flex-wrap items-center justify-between gap-4 rounded-2xl p-4 sm:p-5">
+            <div><p className="inoni-page-heading-eyebrow">Salary workspace</p><h1 className="inoni-page-heading-title font-display">{pages.find(([id]) => id === view)?.[1]}</h1><p className="inoni-page-heading-description">Payroll, savings and employee salary records.</p></div>
+            <label className="text-xs font-semibold text-white">Payroll period<input type="month" value={month} onChange={(event) => { setMonth(event.target.value); setScheduledPaymentDate(''); }} className="ml-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700" /></label>
         </header>
 
-        <nav aria-label="Salary sections" className="flex gap-2 overflow-x-auto border-b border-slate-200 pb-2">
-            {visiblePages(user?.role).map(([id, label]) => <button key={id} type="button" onClick={() => onNavigate(id)} className={`shrink-0 rounded-lg px-3 py-2 text-xs font-semibold ${view === id ? 'bg-[#123b40] text-white' : 'text-slate-600 hover:bg-white'}`}>{label}</button>)}
-        </nav>
         {(error || notice) && <div role={error ? 'alert' : 'status'} className={`flex items-center justify-between rounded-lg border px-4 py-3 text-sm ${error ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}><span>{error || notice}</span><button type="button" aria-label="Dismiss message" onClick={() => { setError(''); setNotice(''); }}><X size={16} /></button></div>}
 
         {view === 'salary-dashboard' && (isManager || isAccountant) && <>
-            <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
+            <section className="grid gap-4 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
                 <Metric label="Net salary paid" value={money(overview.totals?.net_total)} icon={Wallet} tone="teal" />
                 <Metric label="Gross payroll" value={money(overview.totals?.gross_total)} icon={Banknote} tone="blue" />
                 <Metric label="Staff paid" value={Number(overview.totals?.staff_count || 0).toLocaleString()} icon={Users} tone="green" />
@@ -306,19 +303,25 @@ export default function SalaryDashboardPage({ user, activePage, onNavigate }) {
     </main>;
 }
 
-function visiblePages(role) {
-    if (managerRoles.includes(role)) return pages.filter(([id]) => id !== 'salary-generate' && id !== 'salary-payments');
-    if (role === 'accountant') return pages.filter(([id]) => !['salary-structure', 'salary-savings', 'salary-taxes', 'salary-approval'].includes(id));
-    return pages.filter(([id]) => ['salary-payslips', 'salary-reclamations'].includes(id));
-}
-
 function sum(rows, key) { return rows.reduce((total, row) => total + Number(row[key] || 0), 0); }
 function sumEmployeeContributions(rows) { return sum(rows, 'employeePension') + sum(rows, 'employeeMaternity') + sum(rows, 'employeeMedical') + sum(rows, 'employeeCbhi'); }
 function sumEmployerContributions(rows) { return sum(rows, 'employerPension') + sum(rows, 'employerOccupationalHazards') + sum(rows, 'employerMaternity') + sum(rows, 'employerMedical') + sum(rows, 'employerCbhi'); }
 
 function Metric({ label, value, icon: Icon, tone }) {
-    const tones = { teal: 'border-teal-200 bg-teal-50 text-teal-800', blue: 'border-sky-200 bg-sky-50 text-sky-800', green: 'border-emerald-200 bg-emerald-50 text-emerald-800', amber: 'border-amber-200 bg-amber-50 text-amber-800' };
-    return <article className={`rounded-lg border p-4 ${tones[tone]}`}><div className="flex items-center justify-between text-xs font-semibold"><span>{label}</span><Icon size={16} /></div><p className="mt-3 text-xl font-bold">{value}</p></article>;
+    const tones = {
+        teal: { card: 'border-emerald-500 bg-gradient-to-br from-[#17bd78] to-[#07985d] text-white shadow-emerald-700/15', icon: 'bg-emerald-50 text-emerald-700', cardTone: 'green' },
+        blue: { card: 'border-blue-600 bg-gradient-to-br from-[#1685ed] to-[#0864cf] text-white shadow-blue-700/15', icon: 'bg-blue-50 text-blue-700', cardTone: 'blue' },
+        green: { card: 'border-emerald-500 bg-gradient-to-br from-[#17bd78] to-[#07985d] text-white shadow-emerald-700/15', icon: 'bg-emerald-50 text-emerald-700', cardTone: 'green' },
+        amber: { card: 'border-amber-400 bg-gradient-to-br from-[#ffc83d] to-[#f0aa00] text-amber-950 shadow-amber-700/10', icon: 'bg-amber-50 text-amber-700', cardTone: 'yellow' },
+    };
+    const style = tones[tone] || tones.blue;
+    return <article className={`inoni-card inoni-stat-card inoni-card--${style.cardTone} group relative isolate min-h-[132px] overflow-hidden rounded-2xl border p-4 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-lg ${style.card}`}>
+        <div className="relative flex items-center justify-between gap-3">
+            <span className="inoni-stat-card-label">{label}</span>
+            <span className={`inoni-stat-card-icon grid h-10 w-10 shrink-0 place-items-center rounded-xl ${style.icon}`}><Icon size={20} strokeWidth={2.1} /></span>
+        </div>
+        <strong className="inoni-stat-card-value relative mt-5 block truncate font-display font-extrabold tracking-tight">{value}</strong>
+    </article>;
 }
 
 function Panel({ title, action, children }) {

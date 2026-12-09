@@ -172,72 +172,76 @@ export default function SuperAdminPlatform({ user, onLogout }) {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800">
       {mobileMenu && <button type="button" aria-label="Close navigation" onClick={() => setMobileMenu(false)} className="fixed inset-0 z-30 bg-slate-950/40 lg:hidden" />}
-      <aside className={`fixed inset-y-0 left-0 z-40 flex w-72 flex-col border-r border-slate-200 bg-gradient-to-b from-[#dfeff6] via-[#eaf5ff] to-[#f7fbff] px-3 py-5 shadow-[0_20px_40px_rgba(9,90,120,0.15)] backdrop-blur-lg transition-all duration-200 ${collapsed ? 'lg:w-[90px]' : ''} ${mobileMenu ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}>
-        <div className={`flex items-center gap-3 px-1 ${collapsed ? 'lg:justify-center' : ''}`}>
+      <aside className={`inoni-sidebar fixed inset-y-0 left-0 z-40 flex w-[264px] flex-col border-r px-0 py-0 transition-all duration-200 ${collapsed ? 'lg:w-[90px]' : ''} ${mobileMenu ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}>
+        <div className={`inoni-sidebar-brand flex min-h-[86px] items-center gap-3 px-4 ${collapsed ? 'lg:justify-center lg:px-2' : ''}`}>
           {!collapsed && <BrandLogo tone="light" />}
           {collapsed && <BrandLogo tone="light" showName={false} className="hidden lg:inline-flex" />}
-          <button type="button" className="ml-auto hidden rounded-lg p-2 text-slate-400 transition hover:bg-white/70 hover:text-slate-700 lg:inline-flex" aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={() => setCollapsed((value) => !value)}>{collapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}</button>
-          <button type="button" className="ml-auto rounded-lg p-2 text-slate-400 transition hover:bg-white/70 hover:text-slate-700 lg:hidden" aria-label="Close navigation" onClick={() => setMobileMenu(false)}><X size={18} /></button>
+          <button type="button" className="ml-auto rounded-lg p-2 text-blue-800 transition hover:bg-blue-100 lg:hidden" aria-label="Close navigation" onClick={() => setMobileMenu(false)}><X size={18} /></button>
         </div>
-        <div className="mt-5 h-px w-full bg-gradient-to-r from-slate-200 via-slate-300 to-slate-200" />
-        <div className={`mt-5 flex items-center gap-3 rounded-xl border border-white/70 bg-white/60 p-3 shadow-sm backdrop-blur ${collapsed ? 'justify-center px-2' : ''}`}>
-          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-cyan-100 bg-white text-cyan-800 shadow-sm"><Shield size={19} /></span>
-          {!collapsed && <div className="min-w-0 flex-1"><span className="block text-[9px] font-bold uppercase tracking-[0.14em] text-cyan-700">Platform control</span><p className="mt-0.5 truncate text-xs font-bold text-slate-800">{user?.name || 'Super Administrator'}</p><span className="mt-0.5 block text-[10px] text-slate-500">Super Admin</span></div>}
-        </div>
-        {!collapsed && <p className="mb-2 mt-6 px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">Workspace</p>}
-        <nav className="mt-2 flex-1 space-y-1 overflow-y-auto overscroll-contain pr-1">
+        <div className="flex min-h-0 flex-1 flex-col px-4 pb-0 pt-5">
+          <div className={`inoni-sidebar-user mt-4 flex items-center gap-3 rounded-xl border p-3 ${collapsed ? 'justify-center px-2' : ''}`}>
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-white/20 bg-white/10 text-white"><Shield size={19} /></span>
+            {!collapsed && <div className="min-w-0 flex-1"><span className="inoni-sidebar-user-muted block text-[9px] font-bold uppercase tracking-[0.14em]">Platform control</span><p className="mt-0.5 truncate text-xs font-bold text-white">{user?.name || 'Super Administrator'}</p><span className="inoni-sidebar-user-muted mt-0.5 block text-[10px]">Super Admin</span></div>}
+          </div>
+          <div className="inoni-sidebar-section mt-4 flex items-center justify-between gap-2">
+            {!collapsed && <p className="text-[10px] font-extrabold uppercase tracking-[0.18em]">Workspace</p>}
+            <button type="button" className={`inoni-sidebar-collapse hidden h-9 w-9 items-center justify-center rounded-xl transition hover:bg-white/10 lg:inline-flex ${collapsed ? 'mx-auto' : ''}`} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={() => setCollapsed((value) => !value)}>{collapsed ? <ChevronRight size={17} /> : <ChevronLeft size={17} />}</button>
+          </div>
+          <nav className="inoni-sidebar-nav mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain pr-1 scroll-smooth">
           {sections.map(([id, label, Icon]) => (
-            <button key={id} type="button" title={collapsed ? label : undefined} onClick={() => { navigateSection(id); setMobileMenu(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-600 ${collapsed ? 'justify-center px-2' : ''} ${section === id ? 'bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
-              <Icon size={17} className={section === id ? 'text-white' : 'text-slate-500'} />{!collapsed && <span>{label}</span>}
+            <button key={id} type="button" title={collapsed ? label : undefined} onClick={() => { navigateSection(id); setMobileMenu(false); }} className={`inoni-sidebar-item flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${section === id ? 'is-active' : ''} ${collapsed ? 'justify-center px-2' : ''}`}>
+              <Icon size={17} className={section === id ? 'text-white' : 'text-blue-100'} />{!collapsed && <span>{label}</span>}
               {id === 'applications' && !collapsed && <span className={`ml-auto rounded-full px-2 py-0.5 text-[9px] ${section === id ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'}`}>Review</span>}
             </button>
           ))}
-          <button type="button" title={collapsed ? 'SDMS' : undefined} onClick={() => { navigateSection('sdms-dashboard'); setMobileMenu(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-600 ${collapsed ? 'justify-center px-2' : ''} ${section.startsWith('sdms-') ? 'bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
-            <Layers3 size={17} className={section.startsWith('sdms-') ? 'text-white' : 'text-slate-500'} />{!collapsed && <span>SDMS</span>}
+          <button type="button" title={collapsed ? 'SDMS' : undefined} onClick={() => { navigateSection('sdms-dashboard'); setMobileMenu(false); }} className={`inoni-sidebar-item flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${section.startsWith('sdms-') ? 'is-active' : ''} ${collapsed ? 'justify-center px-2' : ''}`}>
+            <Layers3 size={17} className={section.startsWith('sdms-') ? 'text-white' : 'text-blue-100'} />{!collapsed && <span>SDMS</span>}
           </button>
-          {section.startsWith('sdms-') && !collapsed && <div className="ml-4 space-y-1 border-l border-cyan-200 pl-2">
-            {sdmsSections.map(([id, label, Icon]) => <button key={id} type="button" onClick={() => { navigateSection(id); setMobileMenu(false); }} className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[11px] font-semibold transition ${section === id ? 'bg-cyan-100 text-cyan-900' : 'text-slate-500 hover:bg-white/70 hover:text-slate-800'}`}>
+          {section.startsWith('sdms-') && !collapsed && <div className="inoni-sidebar-subnav ml-4 space-y-1 border-l pl-2">
+            {sdmsSections.map(([id, label, Icon]) => <button key={id} type="button" onClick={() => { navigateSection(id); setMobileMenu(false); }} className={`inoni-sidebar-subitem flex w-full items-center gap-2 px-3 py-2 text-left text-[11px] font-semibold transition ${section === id ? 'is-active' : ''}`}>
               <Icon size={14} /><span>{label}</span>
             </button>)}
           </div>}
-          <button type="button" title={collapsed ? 'Storage Monitoring' : undefined} onClick={() => { navigateSection('storage-dashboard'); setMobileMenu(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-600 ${collapsed ? 'justify-center px-2' : ''} ${section.startsWith('storage-') ? 'bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
-            <HardDrive size={17} className={section.startsWith('storage-') ? 'text-white' : 'text-slate-500'} />{!collapsed && <span>Storage Monitoring</span>}
+          <button type="button" title={collapsed ? 'Storage Monitoring' : undefined} onClick={() => { navigateSection('storage-dashboard'); setMobileMenu(false); }} className={`inoni-sidebar-item flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${section.startsWith('storage-') ? 'is-active' : ''} ${collapsed ? 'justify-center px-2' : ''}`}>
+            <HardDrive size={17} className={section.startsWith('storage-') ? 'text-white' : 'text-blue-100'} />{!collapsed && <span>Storage Monitoring</span>}
           </button>
-          {section.startsWith('storage-') && !collapsed && <div className="ml-4 space-y-1 border-l border-cyan-200 pl-2">
-            {storageSections.map(([id, label, Icon]) => <button key={id} type="button" onClick={() => { navigateSection(id); setMobileMenu(false); }} className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[11px] font-semibold transition ${section === id ? 'bg-cyan-100 text-cyan-900' : 'text-slate-500 hover:bg-white/70 hover:text-slate-800'}`}>
+          {section.startsWith('storage-') && !collapsed && <div className="inoni-sidebar-subnav ml-4 space-y-1 border-l pl-2">
+            {storageSections.map(([id, label, Icon]) => <button key={id} type="button" onClick={() => { navigateSection(id); setMobileMenu(false); }} className={`inoni-sidebar-subitem flex w-full items-center gap-2 px-3 py-2 text-left text-[11px] font-semibold transition ${section === id ? 'is-active' : ''}`}>
               <Icon size={14} /><span>{label}</span>
             </button>)}
           </div>}
-          <button type="button" title={collapsed ? 'Finance' : undefined} onClick={() => { navigateSection('finance-overview'); setMobileMenu(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-600 ${collapsed ? 'justify-center px-2' : ''} ${section.startsWith('finance-') ? 'bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
-            <Banknote size={17} className={section.startsWith('finance-') ? 'text-white' : 'text-slate-500'} />{!collapsed && <span>Finance</span>}
+          <button type="button" title={collapsed ? 'Finance' : undefined} onClick={() => { navigateSection('finance-overview'); setMobileMenu(false); }} className={`inoni-sidebar-item flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${section.startsWith('finance-') ? 'is-active' : ''} ${collapsed ? 'justify-center px-2' : ''}`}>
+            <Banknote size={17} className={section.startsWith('finance-') ? 'text-white' : 'text-blue-100'} />{!collapsed && <span>Finance</span>}
           </button>
-          {section.startsWith('finance-') && !collapsed && <div className="ml-4 space-y-1 border-l border-cyan-200 pl-2">
-            {financeSections.map(([id, label, Icon]) => <button key={id} type="button" onClick={() => { navigateSection(id); setMobileMenu(false); }} className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[11px] font-semibold transition ${section === id ? 'bg-cyan-100 text-cyan-900' : 'text-slate-500 hover:bg-white/70 hover:text-slate-800'}`}>
+          {section.startsWith('finance-') && !collapsed && <div className="inoni-sidebar-subnav ml-4 space-y-1 border-l pl-2">
+            {financeSections.map(([id, label, Icon]) => <button key={id} type="button" onClick={() => { navigateSection(id); setMobileMenu(false); }} className={`inoni-sidebar-subitem flex w-full items-center gap-2 px-3 py-2 text-left text-[11px] font-semibold transition ${section === id ? 'is-active' : ''}`}>
               <Icon size={14} /><span>{label}</span>
             </button>)}
           </div>}
-          <button type="button" title={collapsed ? 'Salary' : undefined} onClick={() => { navigateSection('salary-dashboard'); setMobileMenu(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-600 ${collapsed ? 'justify-center px-2' : ''} ${section.startsWith('salary-') ? 'bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
-            <CircleDollarSign size={17} className={section.startsWith('salary-') ? 'text-white' : 'text-slate-500'} />{!collapsed && <span>Salary</span>}
+          <button type="button" title={collapsed ? 'Salary' : undefined} onClick={() => { navigateSection('salary-dashboard'); setMobileMenu(false); }} className={`inoni-sidebar-item flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${section.startsWith('salary-') ? 'is-active' : ''} ${collapsed ? 'justify-center px-2' : ''}`}>
+            <CircleDollarSign size={17} className={section.startsWith('salary-') ? 'text-white' : 'text-blue-100'} />{!collapsed && <span>Salary</span>}
           </button>
-          {section.startsWith('salary-') && !collapsed && <div className="ml-4 space-y-1 border-l border-cyan-200 pl-2">
-            {salarySections.map(([id, label, Icon]) => <button key={id} type="button" onClick={() => { navigateSection(id); setMobileMenu(false); }} className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[11px] font-semibold transition ${section === id ? 'bg-cyan-100 text-cyan-900' : 'text-slate-500 hover:bg-white/70 hover:text-slate-800'}`}><Icon size={14} /><span>{label}</span></button>)}
+          {section.startsWith('salary-') && !collapsed && <div className="inoni-sidebar-subnav ml-4 space-y-1 border-l pl-2">
+            {salarySections.map(([id, label, Icon]) => <button key={id} type="button" onClick={() => { navigateSection(id); setMobileMenu(false); }} className={`inoni-sidebar-subitem flex w-full items-center gap-2 px-3 py-2 text-left text-[11px] font-semibold transition ${section === id ? 'is-active' : ''}`}><Icon size={14} /><span>{label}</span></button>)}
           </div>}
-          <button type="button" title={collapsed ? 'School Settlement Management' : undefined} onClick={() => { navigateSection('settlement-overview'); setMobileMenu(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-600 ${collapsed ? 'justify-center px-2' : ''} ${section.startsWith('settlement-') ? 'bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
-            <Banknote size={17} className={section.startsWith('settlement-') ? 'text-white' : 'text-slate-500'} />{!collapsed && <span>School Settlement Management</span>}
+          <button type="button" title={collapsed ? 'School Settlement Management' : undefined} onClick={() => { navigateSection('settlement-overview'); setMobileMenu(false); }} className={`inoni-sidebar-item flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${section.startsWith('settlement-') ? 'is-active' : ''} ${collapsed ? 'justify-center px-2' : ''}`}>
+            <Banknote size={17} className={section.startsWith('settlement-') ? 'text-white' : 'text-blue-100'} />{!collapsed && <span>School Settlement Management</span>}
           </button>
-          <button type="button" title={collapsed ? 'Payment' : undefined} onClick={() => { navigateSection('payment-summary'); setMobileMenu(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-600 ${collapsed ? 'justify-center px-2' : ''} ${section.startsWith('payment-') ? 'bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
-            <CreditCard size={17} className={section.startsWith('payment-') ? 'text-white' : 'text-slate-500'} />{!collapsed && <span>Payment</span>}
+          <button type="button" title={collapsed ? 'Payment' : undefined} onClick={() => { navigateSection('payment-summary'); setMobileMenu(false); }} className={`inoni-sidebar-item flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${section.startsWith('payment-') ? 'is-active' : ''} ${collapsed ? 'justify-center px-2' : ''}`}>
+            <CreditCard size={17} className={section.startsWith('payment-') ? 'text-white' : 'text-blue-100'} />{!collapsed && <span>Payment</span>}
           </button>
-          {section.startsWith('payment-') && !collapsed && <div className="ml-4 space-y-1 border-l border-cyan-200 pl-2">
-            {paymentSections.map(([id, label, Icon]) => <button key={id} type="button" onClick={() => { navigateSection(id); setMobileMenu(false); }} className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[11px] font-semibold transition ${section === id ? 'bg-cyan-100 text-cyan-900' : 'text-slate-500 hover:bg-white/70 hover:text-slate-800'}`}>
+          {section.startsWith('payment-') && !collapsed && <div className="inoni-sidebar-subnav ml-4 space-y-1 border-l pl-2">
+            {paymentSections.map(([id, label, Icon]) => <button key={id} type="button" onClick={() => { navigateSection(id); setMobileMenu(false); }} className={`inoni-sidebar-subitem flex w-full items-center gap-2 px-3 py-2 text-left text-[11px] font-semibold transition ${section === id ? 'is-active' : ''}`}>
               <Icon size={14} /><span>{label}</span>
             </button>)}
           </div>}
-        </nav>
-        <div className="mt-4 h-px w-full bg-gradient-to-r from-slate-200 via-slate-300 to-slate-200" />
-        <button type="button" onClick={onLogout} title={collapsed ? 'Log out' : undefined} className={`mt-3 flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold text-rose-600 transition hover:bg-rose-50/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 ${collapsed ? 'justify-center px-2' : ''}`}><LogOut size={17} />{!collapsed && 'Log out'}</button>
+          </nav>
+          <div className="inoni-sidebar-footer mt-auto">
+            <button type="button" onClick={onLogout} title={collapsed ? 'Log out' : undefined} className={`flex min-h-10 w-full items-center gap-3 rounded-lg px-1 text-left text-xs font-medium transition hover:bg-white/10 ${collapsed ? 'justify-center' : ''}`}><LogOut size={17} />{!collapsed && 'Log out'}</button>
+          </div>
+        </div>
       </aside>
-      <main className={`min-h-screen transition-all ${collapsed ? 'lg:pl-[90px]' : 'lg:pl-72'}`}>
+      <main className={`min-h-screen transition-all ${collapsed ? 'lg:pl-[90px]' : 'lg:pl-[264px]'}`}>
         <header className="sticky top-0 z-20 flex h-[72px] items-center justify-between border-b border-slate-200 bg-white/90 px-4 backdrop-blur sm:px-7">
           <div className="flex items-center gap-3">
             <button type="button" className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 lg:hidden" aria-label="Open navigation" onClick={() => setMobileMenu(true)}><Menu size={20} /></button>

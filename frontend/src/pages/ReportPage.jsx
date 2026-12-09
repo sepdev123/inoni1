@@ -79,10 +79,10 @@ function TeacherReports({ onBack, onNavigate, t }) {
     return (
         <div className="student-reports-page space-y-6">
             <button onClick={onBack} className="flex items-center gap-2 text-xs font-bold text-cyan-700"><ArrowLeft size={16} />{t.overview}</button>
-            <section className="report-admin-hero relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#17333d] via-[#175365] to-[#168594] p-6 text-white shadow-xl sm:p-8">
+            <section className="report-admin-hero inoni-page-heading relative overflow-hidden rounded-3xl p-6 text-white shadow-xl sm:p-8">
                 <div className="pointer-events-none absolute -right-12 -top-16 h-60 w-60 rounded-full border-[36px] border-white/5" />
                 <div className="relative flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
-                    <div><p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-200">Teacher report</p><h1 className="mt-2 font-display text-3xl font-bold text-white sm:text-4xl">Tests and student reports</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-200">Review marks, add or remove test scores from reports, and open each learner's report card.</p></div>
+                    <div><p className="inoni-page-heading-eyebrow">Teacher report</p><h1 className="inoni-page-heading-title font-display">Tests and student reports</h1><p className="inoni-page-heading-description max-w-2xl">Review marks, add or remove test scores from reports, and open each learner's report card.</p></div>
                     <div className="flex flex-wrap gap-2">
                         <button onClick={() => setShowAcademicGrading(true)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-amber-300 px-4 py-3 text-sm font-bold text-[#17333d] shadow-sm transition hover:bg-amber-200"><BookOpen size={16} /> Academic-year gradebook</button>
                         <button onClick={() => onNavigate('upload-test')} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-white px-4 py-3 text-sm font-bold text-cyan-800 shadow-sm transition hover:bg-cyan-50"><Upload size={16} /> View upload test</button>
@@ -121,10 +121,10 @@ function DosReports({ onBack, t }) {
     const visibleStudents = filterReportStudents(students, search);
     return <div className="student-reports-page space-y-6">
         <button onClick={onBack} className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-cyan-800 transition hover:text-cyan-950"><ArrowLeft size={17} />{t.overview}</button>
-        <section className="report-admin-hero relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#17333d] via-[#175365] to-[#168594] p-6 text-white shadow-xl sm:p-8">
+        <section className="report-admin-hero inoni-page-heading relative overflow-hidden rounded-3xl p-6 text-white shadow-xl sm:p-8">
             <div className="pointer-events-none absolute -right-12 -top-16 h-60 w-60 rounded-full border-[36px] border-white/5" />
             <div className="relative flex flex-wrap items-end justify-between gap-4">
-                <div><p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-200">DOS report cards</p><h1 className="mt-2 font-display text-3xl font-bold text-white sm:text-4xl">Student reports</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-200">View and update report cards for students across the school. Test management is available to teachers.</p></div>
+                <div><p className="inoni-page-heading-eyebrow">DOS report cards</p><h1 className="inoni-page-heading-title font-display">Student reports</h1><p className="inoni-page-heading-description max-w-2xl">View and update report cards for students across the school. Test management is available to teachers.</p></div>
                 <button onClick={() => setShowAcademicGrading(true)} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-amber-300 px-4 py-3 text-sm font-bold text-[#17333d] shadow-sm transition hover:bg-amber-200"><BookOpen size={16} /> Academic-year grading</button>
             </div>
         </section>

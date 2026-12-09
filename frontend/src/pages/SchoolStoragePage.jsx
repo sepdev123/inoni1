@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, ArrowLeft, CheckCircle2, CircleDollarSign, Clock3, Database, FileText, HardDrive, LifeBuoy, LoaderCircle, LockKeyhole, Mail, Phone, Play, RefreshCw, ShieldCheck, Wallet, X } from 'lucide-react';
+import ChartPair from '../components/ChartPair';
 import api from '../lib/api';
 
 const money = (value) => `${Number(value || 0).toLocaleString()} RWF`;
@@ -169,7 +170,7 @@ export default function SchoolStoragePage({ user, onBack }) {
 
   return <main className="mx-auto min-h-[calc(100vh-80px)] w-full max-w-6xl px-3 py-5 sm:px-6 sm:py-8">
     <button type="button" onClick={onBack} className="mb-4 inline-flex items-center gap-2 rounded-lg px-2 py-2 text-xs font-bold text-slate-600 hover:bg-white"><ArrowLeft size={15} />Back to overview</button>
-    <section className="overflow-hidden rounded-3xl bg-gradient-to-br from-[#17333d] via-[#175365] to-[#168594] p-6 text-white shadow-lg sm:p-8"><p className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-teal-200">School account · {school.schoolName || 'Storage Monitoring'}</p><h1 className="mt-2 font-display text-2xl font-bold sm:text-3xl">Storage Monitoring</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-200">See how much school storage you use, review charges and payments, and get help from the platform team.</p></section>
+    <section className="inoni-page-heading overflow-hidden rounded-3xl p-6 text-white shadow-lg sm:p-8"><p className="inoni-page-heading-eyebrow">School account · {school.schoolName || 'Storage Monitoring'}</p><h1 className="inoni-page-heading-title font-display">Storage Monitoring</h1><p className="inoni-page-heading-description max-w-2xl">See how much school storage you use, review charges and payments, and get help from the platform team.</p></section>
     {error && <div role="alert" className="mt-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800"><AlertCircle size={15} className="mt-0.5 shrink-0" />{error}<button type="button" onClick={() => setError('')} aria-label="Dismiss" className="ml-auto"><X size={15} /></button></div>}
     {notice && <div role="status" className="mt-4 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800"><CheckCircle2 size={15} className="mt-0.5 shrink-0" />{notice}<button type="button" onClick={() => setNotice('')} aria-label="Dismiss" className="ml-auto"><X size={15} /></button></div>}
 
@@ -204,12 +205,18 @@ function SummaryCard({ label, value, detail, icon: Icon }) {
 }
 
 function UsageChart({ history }) {
-  if (!history.length) return <div className="mt-5 grid h-48 place-items-center rounded-xl bg-slate-50 text-center"><p className="max-w-xs px-4 text-xs leading-5 text-slate-500">No historical snapshots yet. Storage history starts accumulating after Storage Monitoring is activated.</p></div>;
+  if (!history.length) return <ChartPair rows={[]}><div className="mt-5 grid h-48 place-items-center rounded-xl bg-slate-50 text-center"><p className="max-w-xs px-4 text-xs leading-5 text-slate-500">No historical snapshots yet. Storage history starts accumulating after Storage Monitoring is activated.</p></div></ChartPair>;
   const values = history.map((item) => Number(item.usedBytes || 0));
   const max = Math.max(1, ...values);
   const min = Math.min(0, ...values);
   const points = values.map((value, index) => `${values.length === 1 ? 50 : index * 100 / (values.length - 1)},${95 - (value - min) * 80 / (max - min || 1)}`).join(' ');
-  return <div className="mt-4"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Storage usage trend chart" className="h-48 w-full overflow-visible"><defs><linearGradient id="storage-area" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#0891b2" stopOpacity=".25" /><stop offset="100%" stopColor="#0891b2" stopOpacity="0" /></linearGradient></defs><polygon points={`0,100 ${points} 100,100`} fill="url(#storage-area)" /><polyline points={points} fill="none" stroke="#0e7490" strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinejoin="round" strokeLinecap="round" /></svg><div className="flex justify-between text-[9px] text-slate-400"><span>{date(history[0].date)}</span><span>{date(history.at(-1).date)}</span></div><div className="mt-2 flex justify-between text-[10px] text-slate-500"><span>Peak {gb(max)}</span><span>Latest {gb(values.at(-1))}</span></div></div>;
+  return <ChartPair
+    rows={history.map((item, index) => ({ label: date(item.date), value: Number(item.usedBytes || 0), color: ['#1768a9', '#20a8d7', '#16b79c', '#8b4ef7', '#f4c900'][index % 5] }))}
+    formatValue={gb}
+    otherLabel="Other snapshots"
+  >
+    <div className="mt-4"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Storage usage trend chart" className="h-48 w-full overflow-visible"><defs><linearGradient id="storage-area" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#0891b2" stopOpacity=".25" /><stop offset="100%" stopColor="#0891b2" stopOpacity="0" /></linearGradient></defs><polygon points={`0,100 ${points} 100,100`} fill="url(#storage-area)" /><polyline points={points} fill="none" stroke="#0e7490" strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinejoin="round" strokeLinecap="round" /></svg><div className="flex justify-between text-[9px] text-slate-400"><span>{date(history[0].date)}</span><span>{date(history.at(-1).date)}</span></div><div className="mt-2 flex justify-between text-[10px] text-slate-500"><span>Peak {gb(max)}</span><span>Latest {gb(values.at(-1))}</span></div></div>
+  </ChartPair>;
 }
 
 function InvoiceList({ invoices, onPay }) {

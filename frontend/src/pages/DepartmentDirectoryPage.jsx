@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { CheckCircle2, Eye, GraduationCap, Pencil, Printer, Search, ShieldCheck, Trash2, UserPlus, X } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import api from '../lib/api';
+import TablePaginationControls from '../components/TablePagination';
+import useTablePagination from '../components/useTablePagination';
 
 const roles = ['admin', 'dos', 'teacher', 'doctor', 'parent', 'student', 'accountant', 'librarian', 'security_guard'];
 const viewRoles = roles;
@@ -30,6 +32,8 @@ export default function DepartmentDirectoryPage({ user, onBack }) {
     const submit = async (event) => { event.preventDefault(); setNotice({ type: '', text: '' }); if (!editing && form.password !== form.repassword) return setNotice({ type: 'error', text: 'Passwords do not match.' }); setSaving(true); try { if (editing) { await api.patch(`/users/${editing.id}`, { fullName: form.fullName, email: form.email, phone: form.phone, ...(form.password ? { password: form.password } : {}) }); setNotice({ type: 'success', text: 'Person updated successfully.' }); } else { const endpoint = form.role === 'student' ? '/students' : form.role === 'teacher' ? '/teachers/register' : '/users'; const payload = form.role === 'student' ? { fullName: form.fullName, username: form.username, email: form.email, password: form.password, repassword: form.repassword, admissionNumber: form.admissionNumber, className: form.className, parentPhone: form.parentPhone, gender: form.gender, birthday: form.birthday, academicYear: currentYear?.name || '', ...(form.dateOfBirth ? { dateOfBirth: form.dateOfBirth } : {}), ...(form.photoKey ? { photoKey: form.photoKey } : {}) } : form.role === 'teacher' ? { fullName: form.fullName, username: form.username, email: form.email, phone: form.phone, password: form.password, repassword: form.repassword, gender: form.gender, birthday: form.birthday, employeeNumber: form.employeeNumber, subjectOrModule: form.subjectOrModule, diplomaKey: form.diplomaKey } : { fullName: form.fullName, username: form.username, email: form.email, phone: form.phone, password: form.password, role: form.role }; await api.post(endpoint, payload); setNotice({ type: 'success', text: `${form.role.toUpperCase()} account created successfully.` }); } reset(); load(); } catch (error) { setNotice({ type: 'error', text: error.response?.data?.error || 'Unable to save this person.' }); } finally { setSaving(false); } };
     const remove = async (person) => { if (person.id === user?.id) return setNotice({ type: 'error', text: 'You cannot delete your own admin account.' }); if (!window.confirm(`Delete ${person.fullName}'s account?`)) return; try { await api.delete(`/users/${person.id}`); setNotice({ type: 'success', text: 'Person deleted successfully.' }); load(); } catch (error) { setNotice({ type: 'error', text: error.response?.data?.error || 'Unable to delete this person.' }); } };
     const visible = people.filter((person) => (filter === 'all' || person.role === filter) && `${person.fullName} ${person.email} ${person.username}`.toLowerCase().includes(search.toLowerCase()));
+    const peoplePagination = useTablePagination(visible.length);
+    const visiblePeople = visible.slice(peoplePagination.startIndex, peoplePagination.endIndex);
     if (selectedRole) return <RoleDetailPage role={selectedRole} people={people} loading={loading} search={search} onSearch={setSearch} onBack={() => setSelectedRole(null)} onAdd={() => startAdd(selectedRole)} onEdit={edit} onDelete={remove} />;
     return <div className="space-y-7" id="department-directory"><button onClick={onBack} className="text-sm font-bold text-cyan-700 hover:text-cyan-900">← Back to dashboard</button><section className="rounded-3xl bg-[#17333d] p-7 text-white shadow-xl shadow-cyan-950/10 sm:p-10"><div className="flex items-start justify-between gap-6"><div><p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-200">Admin only · full privilege</p><h1 className="mt-3 font-display text-3xl font-bold sm:text-4xl">Add Department</h1><p className="mt-4 max-w-2xl text-base leading-7 text-slate-300">Register every school community member and manage their complete system access from one clear directory.</p></div><ShieldCheck className="hidden text-teal-300 sm:block" size={34} /></div></section>{notice.text && <div role="status" className={`flex items-center gap-3 rounded-xl px-5 py-4 text-sm ${notice.type === 'error' ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700'}`}>{notice.type === 'error' ? <X size={19} /> : <CheckCircle2 size={19} />}{notice.text}</div>}<section className="department-role-grid grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{viewRoles.map((role, index) => { const meta = roleMeta[role]; const tone = ['blue', 'orange', 'purple'][index % 3]; const count = people.filter((person) => person.role === role).length; return <button key={role} onClick={() => viewRole(role)} className={`department-role-card department-role-card--${tone} ${filter === role ? 'ring-2 ring-cyan-500' : ''}`}><div className="flex items-start justify-between gap-3"><span className={`rounded-xl px-3 py-2 text-xs font-extrabold capitalize ${meta.tone}`}>{role}</span><Eye size={19} className="text-slate-400" /></div><strong className="mt-5 block text-base font-bold text-slate-800">{meta.label}</strong><span className="mt-2 block text-sm text-slate-500">{count} {count === 1 ? 'person' : 'people'} registered</span></button>; })}</section>    <section className="register-person-panel rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
       <div className="register-person-heading">
@@ -67,12 +71,110 @@ export default function DepartmentDirectoryPage({ user, onBack }) {
           </button>
         </div>
       </form>
-      </section><section className="department-directory-list rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8"><div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center"><div><h2 className="font-display text-2xl font-bold text-slate-800">People directory</h2><p className="mt-2 text-sm text-slate-500">View, edit and delete every registered account.</p></div><label className="flex items-center gap-3 rounded-xl border border-slate-200 px-4 py-3 text-sm text-slate-400"><Search size={18} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search people" className="w-full bg-transparent text-sm text-slate-700 outline-none sm:w-56" /></label></div><div className="mt-6 flex flex-wrap gap-2"><button onClick={() => setFilter('all')} className={`rounded-lg px-3 py-2 text-sm font-bold ${filter === 'all' ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-600'}`}>All</button>{viewRoles.map((role) => <button key={role} onClick={() => setFilter(role)} className={`rounded-lg px-3 py-2 text-sm font-bold capitalize ${filter === role ? 'bg-cyan-700 text-white' : 'bg-slate-100 text-slate-600'}`}>{role}</button>)}</div><div className="mt-6 overflow-x-auto rounded-xl border border-slate-200">    <table className="min-w-full text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-400"><tr><th className="px-4 py-4"><span className="block text-[9px] text-cyan-700">00</span>No.</th><th className="px-5 py-4"><span className="block text-[9px] text-cyan-700">01</span>Person</th><th className="px-5 py-4"><span className="block text-[9px] text-cyan-700">02</span>Username</th><th className="px-5 py-4"><span className="block text-[9px] text-cyan-700">03</span>Role</th><th className="px-5 py-4 text-right"><span className="block text-[9px] text-cyan-700">04</span>Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{loading ? <tr><td colSpan="5" className="px-5 py-12 text-center text-slate-400">Loading people...</td></tr> : visible.length ? visible.map((person, index) => <tr key={person.id} className="hover:bg-cyan-50/30"><td className="px-4 py-4"><span className="inline-grid h-8 min-w-8 place-items-center rounded-lg bg-slate-100 px-2 text-xs font-bold tabular-nums text-slate-600">{String(index + 1).padStart(2, '0')}</span></td><td className="px-5 py-4 font-semibold text-slate-700">{person.fullName}<span className="mt-1 block text-xs font-normal text-slate-400">{person.email}</span></td><td className="px-5 py-4 text-slate-500">{person.username}</td><td className="px-5 py-4"><span className="rounded-full bg-cyan-50 px-3 py-1.5 text-xs font-bold capitalize text-cyan-700">{person.role}</span></td><td className="px-5 py-4"><div className="flex justify-end gap-2"><button onClick={() => viewRole(person.role)} title={`View ${person.role}`} aria-label={`View ${person.role}`} className="rounded-lg p-2 text-cyan-700 hover:bg-cyan-50"><Eye size={18} /></button><button onClick={() => edit(person)} title="Edit" aria-label="Edit" className="rounded-lg p-2 text-amber-600 hover:bg-amber-50"><Pencil size={18} /></button><button onClick={() => remove(person)} title="Delete" aria-label="Delete" className="rounded-lg p-2 text-rose-600 hover:bg-rose-50"><Trash2 size={18} /></button></div></td></tr>) : <tr><td colSpan="5" className="px-5 py-12 text-center text-slate-400">No people match this view.</td></tr>}</tbody></table></div></section></div>;
+      </section>
+      <section className="department-directory-list rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="font-display text-2xl font-bold text-slate-800">People directory</h2>
+            <p className="mt-2 text-sm text-slate-500">View, edit and delete every registered account.</p>
+          </div>
+          <label className="flex items-center gap-3 rounded-xl border border-slate-200 px-4 py-3 text-sm text-slate-400">
+            <Search size={18} />
+            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search people" className="w-full bg-transparent text-sm text-slate-700 outline-none sm:w-56" />
+          </label>
+        </div>
+        <div className="mt-6 flex flex-wrap gap-2">
+          <button onClick={() => setFilter('all')} className={`rounded-lg px-3 py-2 text-sm font-bold ${filter === 'all' ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-600'}`}>All</button>
+          {viewRoles.map((role) => <button key={role} onClick={() => setFilter(role)} className={`rounded-lg px-3 py-2 text-sm font-bold capitalize ${filter === role ? 'bg-cyan-700 text-white' : 'bg-slate-100 text-slate-600'}`}>{role}</button>)}
+        </div>
+        <div className="mt-6 overflow-x-auto rounded-xl border border-slate-200">
+          <table className="min-w-full text-left text-sm">
+            <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-400">
+              <tr>
+                <th className="px-4 py-4"><span className="block text-[9px] text-cyan-700">00</span>No.</th>
+                <th className="px-5 py-4"><span className="block text-[9px] text-cyan-700">01</span>Person</th>
+                <th className="px-5 py-4"><span className="block text-[9px] text-cyan-700">02</span>Username</th>
+                <th className="px-5 py-4"><span className="block text-[9px] text-cyan-700">03</span>Role</th>
+                <th className="px-5 py-4 text-right"><span className="block text-[9px] text-cyan-700">04</span>Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {loading ? <tr><td colSpan="5" className="px-5 py-12 text-center text-slate-400">Loading people...</td></tr> : visible.length ? visiblePeople.map((person, index) => <tr key={person.id} className="hover:bg-cyan-50/30">
+                <td className="px-4 py-4"><span className="inline-grid h-8 min-w-8 place-items-center rounded-lg bg-slate-100 px-2 text-xs font-bold tabular-nums text-slate-600">{String(peoplePagination.startIndex + index + 1).padStart(2, '0')}</span></td>
+                <td className="px-5 py-4 font-semibold text-slate-700">{person.fullName}<span className="mt-1 block text-xs font-normal text-slate-400">{person.email}</span></td>
+                <td className="px-5 py-4 text-slate-500">{person.username}</td>
+                <td className="px-5 py-4"><span className="rounded-full bg-cyan-50 px-3 py-1.5 text-xs font-bold capitalize text-cyan-700">{person.role}</span></td>
+                <td className="px-5 py-4"><div className="flex justify-end gap-2"><button onClick={() => viewRole(person.role)} title={`View ${person.role}`} aria-label={`View ${person.role}`} className="rounded-lg p-2 text-cyan-700 hover:bg-cyan-50"><Eye size={18} /></button><button onClick={() => edit(person)} title="Edit" aria-label="Edit" className="rounded-lg p-2 text-amber-600 hover:bg-amber-50"><Pencil size={18} /></button><button onClick={() => remove(person)} title="Delete" aria-label="Delete" className="rounded-lg p-2 text-rose-600 hover:bg-rose-50"><Trash2 size={18} /></button></div></td>
+              </tr>) : <tr><td colSpan="5" className="px-5 py-12 text-center text-slate-400">No people match this view.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        {!loading && <TablePaginationControls pagination={peoplePagination} />}
+      </section>
+    </div>;
 }
 
 function RoleDetailPage({ role, people, loading, search, onSearch, onBack, onAdd, onEdit, onDelete }) {
-    const meta = roleMeta[role]; const visible = people.filter((person) => person.role === role && `${person.fullName} ${person.email} ${person.username}`.toLowerCase().includes(search.toLowerCase()));
-    return <div className="printable-area space-y-7"><div className="print-header"><div className="flex items-center gap-3">    <span className="grid h-12 w-12 place-items-center rounded-lg bg-slate-100 text-slate-700"><GraduationCap size={25} /></span><div><strong className="block">Forever King Academy · FKAMS</strong><span>Official {role.toUpperCase()} directory</span></div></div><div className="print-qr"><QRCodeSVG value={window.location.origin} size={64} includeMargin bgColor="#ffffff" fgColor="#17333d" /><small>Scan for website</small></div></div><button onClick={onBack} className="no-print text-sm font-bold text-cyan-700 hover:text-cyan-900">← Back to Add Department</button><section className="no-print flex flex-col justify-between gap-5 rounded-3xl bg-[#17333d] p-7 text-white shadow-xl shadow-cyan-950/10 sm:flex-row sm:items-center sm:p-10"><div><p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-200">Admin directory</p><h1 className="mt-3 font-display text-3xl font-bold sm:text-4xl">{meta.label}</h1><p className="mt-3 text-base text-slate-300">Manage every {role} account in one focused page.</p></div><div className="flex shrink-0 gap-3"><button onClick={() => window.print()} className="flex items-center justify-center gap-2 rounded-xl border border-white/30 px-5 py-3.5 text-sm font-extrabold text-white hover:bg-white/10"><Printer size={18} /> Print</button><button onClick={onAdd} className="flex items-center justify-center gap-2 rounded-xl bg-teal-300 px-5 py-3.5 text-sm font-extrabold text-[#123441] hover:bg-white"><UserPlus size={18} /> Add {role}</button></div></section><section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8"><div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center"><div><h2 className="font-display text-2xl font-bold text-slate-800">{role.toUpperCase()} directory</h2><p className="mt-2 text-sm text-slate-500">{visible.length} {visible.length === 1 ? 'record' : 'records'} available to view.</p></div><label className="no-print flex items-center gap-3 rounded-xl border border-slate-200 px-4 py-3 text-sm text-slate-400"><Search size={18} /><input value={search} onChange={(event) => onSearch(event.target.value)} placeholder={`Search ${role}`} className="w-full bg-transparent text-sm text-slate-700 outline-none sm:w-56" /></label></div><div className="mt-6 overflow-x-auto rounded-xl border border-slate-200"><table className="min-w-full text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-400"><tr><th className="px-5 py-4">Person</th><th className="px-5 py-4">Username</th><th className="px-5 py-4">Email</th><th className="px-5 py-4">Phone</th><th className="no-print px-5 py-4 text-right">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{loading ? <tr><td colSpan="5" className="px-5 py-12 text-center text-slate-400">Loading records...</td></tr> : visible.length ? visible.map((person) => <tr key={person.id} className="hover:bg-cyan-50/30"><td className="px-5 py-4 font-semibold text-slate-700">{person.fullName}</td><td className="px-5 py-4 text-slate-500">{person.username}</td><td className="px-5 py-4 text-slate-500">{person.email}</td><td className="px-5 py-4 text-slate-500">{person.phone || '-'}</td><td className="no-print px-5 py-4"><div className="flex justify-end gap-2"><button onClick={() => onEdit(person)} title="Edit person" aria-label="Edit person" className="rounded-lg bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700 hover:bg-blue-100">Edit</button><button onClick={() => onDelete(person)} title="Delete person" aria-label="Delete person" className="rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-100">Delete</button></div></td></tr>) : <tr><td colSpan="5" className="px-5 py-12 text-center text-slate-400">No {role} records found.</td></tr>}</tbody></table></div></section></div>;
+    const meta = roleMeta[role];
+    const visible = people.filter((person) => person.role === role && `${person.fullName} ${person.email} ${person.username}`.toLowerCase().includes(search.toLowerCase()));
+    const pagination = useTablePagination(visible.length);
+
+    return <div className="printable-area space-y-7">
+        <div className="print-header">
+            <div className="flex items-center gap-3">
+                <span className="grid h-12 w-12 place-items-center rounded-lg bg-slate-100 text-slate-700"><GraduationCap size={25} /></span>
+                <div><strong className="block">Forever King Academy · FKAMS</strong><span>Official {role.toUpperCase()} directory</span></div>
+            </div>
+            <div className="print-qr"><QRCodeSVG value={window.location.origin} size={64} includeMargin bgColor="#ffffff" fgColor="#17333d" /><small>Scan for website</small></div>
+        </div>
+        <button onClick={onBack} className="no-print text-sm font-bold text-cyan-700 hover:text-cyan-900">← Back to Add Department</button>
+        <section className="no-print flex flex-col justify-between gap-5 rounded-3xl bg-[#17333d] p-7 text-white shadow-xl shadow-cyan-950/10 sm:flex-row sm:items-center sm:p-10">
+            <div>
+                <p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-200">Admin directory</p>
+                <h1 className="mt-3 font-display text-3xl font-bold sm:text-4xl">{meta.label}</h1>
+                <p className="mt-3 text-base text-slate-300">Manage every {role} account in one focused page.</p>
+            </div>
+            <div className="flex shrink-0 gap-3">
+                <button onClick={() => window.print()} className="flex items-center justify-center gap-2 rounded-xl border border-white/30 px-5 py-3.5 text-sm font-extrabold text-white hover:bg-white/10"><Printer size={18} /> Print</button>
+                <button onClick={onAdd} className="flex items-center justify-center gap-2 rounded-xl bg-teal-300 px-5 py-3.5 text-sm font-extrabold text-[#123441] hover:bg-white"><UserPlus size={18} /> Add {role}</button>
+            </div>
+        </section>
+        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                <div>
+                    <h2 className="font-display text-2xl font-bold text-slate-800">{role.toUpperCase()} directory</h2>
+                    <p className="mt-2 text-sm text-slate-500">{visible.length} {visible.length === 1 ? 'record' : 'records'} available to view.</p>
+                </div>
+                <label className="no-print flex items-center gap-3 rounded-xl border border-slate-200 px-4 py-3 text-sm text-slate-400">
+                    <Search size={18} />
+                    <input value={search} onChange={(event) => onSearch(event.target.value)} placeholder={`Search ${role}`} className="w-full bg-transparent text-sm text-slate-700 outline-none sm:w-56" />
+                </label>
+            </div>
+            <div className="mt-6 overflow-x-auto rounded-xl border border-slate-200">
+                <table className="min-w-full text-left text-sm">
+                    <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-400">
+                        <tr>
+                            <th className="px-5 py-4">Person</th>
+                            <th className="px-5 py-4">Username</th>
+                            <th className="px-5 py-4">Email</th>
+                            <th className="px-5 py-4">Phone</th>
+                            <th className="no-print px-5 py-4 text-right">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                        {loading ? <tr><td colSpan="5" className="px-5 py-12 text-center text-slate-400">Loading records...</td></tr> : visible.length ? visible.map((person, index) => <tr key={person.id} className={`hover:bg-cyan-50/30 ${index < pagination.startIndex || index >= pagination.endIndex ? 'inoni-pagination-row-hidden' : ''}`}>
+                            <td className="px-5 py-4 font-semibold text-slate-700">{person.fullName}</td>
+                            <td className="px-5 py-4 text-slate-500">{person.username}</td>
+                            <td className="px-5 py-4 text-slate-500">{person.email}</td>
+                            <td className="px-5 py-4 text-slate-500">{person.phone || '-'}</td>
+                            <td className="no-print px-5 py-4"><div className="flex justify-end gap-2"><button onClick={() => onEdit(person)} title="Edit person" aria-label="Edit person" className="rounded-lg bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700 hover:bg-blue-100">Edit</button><button onClick={() => onDelete(person)} title="Delete person" aria-label="Delete person" className="rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-100">Delete</button></div></td>
+                        </tr>) : <tr><td colSpan="5" className="px-5 py-12 text-center text-slate-400">No {role} records found.</td></tr>}
+                    </tbody>
+                </table>
+            </div>
+            {!loading && <TablePaginationControls pagination={pagination} />}
+        </section>
+    </div>;
 }
 
 function field(label, key, form, update, required = false, type = 'text') {

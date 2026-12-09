@@ -6,10 +6,10 @@ async function processScheduledPayrolls(pool) {
     setting.payment_day AS "paymentDay", CURRENT_DATE AS "payDate",
     date_trunc('month', CURRENT_DATE)::date AS "periodMonth"
     FROM payroll_salary_settings setting
-    JOIN users user ON user.id = setting.user_id AND user.school_id = setting.school_id
+    JOIN users AS staff_user ON staff_user.id = setting.user_id AND staff_user.school_id = setting.school_id
     JOIN schools school ON school.id = setting.school_id AND school.status = 'active'
     WHERE setting.payment_frequency = 'monthly' AND setting.payment_day = EXTRACT(DAY FROM CURRENT_DATE)::integer
-      AND user.is_active = TRUE AND user.role NOT IN ('student', 'parent', 'super_admin')`);
+      AND staff_user.is_active = TRUE AND staff_user.role NOT IN ('student', 'parent', 'super_admin')`);
     if (!schedules.length) return 0;
 
     const [[commission]] = await pool.query('SELECT commission_per_employee AS amount FROM payroll_platform_settings WHERE id = 1');
@@ -27,7 +27,7 @@ async function processScheduledPayrolls(pool) {
                 await connection.rollback();
                 continue;
             }
-            const [staff] = await connection.query(`SELECT setting.user_id AS "userId", user.role,
+            const [staff] = await connection.query(`SELECT setting.user_id AS "userId",
         setting.base_salary AS salary, setting.allowances, setting.savings_enabled AS "savingsEnabled",
         setting.savings_amount AS savings, setting.manual_deduction AS deduction,
         setting.taxable_allowances AS "taxableAllowances", setting.tax_relief AS "taxRelief",
@@ -39,11 +39,13 @@ async function processScheduledPayrolls(pool) {
         setting.cbhi_employee_rate AS "cbhiEmployeeRate", setting.cbhi_employer_rate AS "cbhiEmployerRate",
         setting.bank_name AS "bankName", setting.bank_account_name AS "bankAccountName",
         setting.bank_account_last4 AS "bankAccountLast4", setting.bank_account_ciphertext AS "bankAccountCiphertext",
-        setting.bank_account_iv AS "bankAccountIv", setting.bank_account_tag AS "bankAccountTag"
-        FROM payroll_salary_settings setting JOIN users user ON user.id = setting.user_id AND user.school_id = setting.school_id
+        setting.bank_account_iv AS "bankAccountIv", setting.bank_account_tag AS "bankAccountTag",
+        staff_user.role
+        FROM payroll_salary_settings setting
+        JOIN users AS staff_user ON staff_user.id = setting.user_id AND staff_user.school_id = setting.school_id
         WHERE setting.school_id = ? AND setting.payment_day = ? AND setting.payment_frequency = 'monthly'
-          AND user.is_active = TRUE AND user.role NOT IN ('student', 'parent', 'super_admin')
-        ORDER BY user.role, user.full_name`, [schedule.schoolId, schedule.paymentDay]);
+          AND staff_user.is_active = TRUE AND staff_user.role NOT IN ('student', 'parent', 'super_admin')
+        ORDER BY staff_user.role, staff_user.full_name`, [schedule.schoolId, schedule.paymentDay]);
             const [created] = await connection.query(`INSERT INTO payroll_runs
         (school_id, period_month, scheduled_payment_date, status)
         VALUES (?, ?, ?, 'draft') RETURNING id`, [schedule.schoolId, schedule.periodMonth, schedule.payDate]);

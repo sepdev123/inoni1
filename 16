@@ -1,0 +1,535 @@
+0000	0d 0a 6e 73 68 61 6b 61  6b 75 67 69 72 61 6e 67   ..nshakakugirang
+0010	6f 20 6d 75 72 69 20 45  78 61 6d 20 61 6c 6c 6f   o muri Exam allo
+0020	63 61 74 69 6f 6e 20 75  72 65 6d 65 6d 6f 20 61   cation urememo a
+0030	6d 61 20 73 75 62 73 69  64 65 62 61 72 20 20 20   ma subsidebar   
+0040	75 6b 6f 72 65 6d 6f 20  20 6b 75 62 75 72 79 6f   ukoremo  kuburyo
+0050	20 69 62 79 6f 62 79 6f  73 65 20 62 69 72 61 62    ibyobyose birab
+0060	61 20 62 69 6b 6f 72 61  20 6e 65 7a 61 20 20 62   a bikora neza  b
+0070	69 6b 6f 72 65 6e 65 7a  61 20 20 62 79 6f 73 65   ikoreneza  byose
+0080	20 62 69 62 65 20 62 69  6b 6f 72 61 20 20 0d 0a    bibe bikora  ..
+0090	0d 0a 49 6d 69 74 65 72  65 72 65 20 79 61 77 65   ..Imiterere yawe
+00a0	20 79 61 20 45 78 61 6d  20 41 6c 6c 6f 63 61 74    ya Exam Allocat
+00b0	69 6f 6e 20 69 72 69 6d  6f 20 69 62 79 69 6e 67   ion irimo ibying
+00c0	65 6e 7a 69 20 62 79 6f  73 65 20 6b 61 6e 64 69   enzi byose kandi
+00d0	20 69 74 65 67 75 79 65  20 6e 65 7a 61 20 63 79    iteguye neza cy
+00e0	61 6e 65 20 28 62 79 e2  80 99 75 6d 77 69 68 61   ane (by...umwiha
+00f0	72 69 6b 6f 20 6b 75 62  61 20 62 75 72 69 20 6b   riko kuba buri k
+0100	69 67 6f 20 6b 69 67 69  72 61 20 61 6d 61 6b 75   igo kigira amaku
+0110	72 75 20 79 61 63 79 6f  20 75 6b 77 61 63 79 6f   ru yacyo ukwacyo
+0120	20 6d 75 72 69 20 6d 75  6c 74 69 73 63 68 6f 6f    muri multischoo
+0130	6c 2c 20 6e 6f 20 6b 75  62 61 20 68 61 72 69 20   l, no kuba hari 
+0140	75 62 75 72 79 6f 20 62  77 6f 20 67 75 68 69 6e   uburyo bwo guhin
+0150	64 75 72 61 20 69 6e 74  65 62 65 20 6b 75 20 79   dura intebe ku y
+0160	69 6e 64 69 20 6d 62 65  72 65 20 79 6f 20 67 75   indi mbere yo gu
+0170	73 6f 68 6f 72 61 20 75  72 75 74 6f 6e 64 65 29   sohora urutonde)
+0180	2e 49 63 79 61 6b 6f 72  61 2c 20 6b 75 67 69 72   .Icyakora, kugir
+0190	61 20 6e 67 6f 20 69 79  69 20 73 69 73 69 74 65   a ngo iyi sisite
+01a0	6d 65 20 69 62 65 20 79  75 7a 75 79 65 2c 20 79   me ibe yuzuye, y
+01b0	6f 72 6f 68 65 72 65 7a  65 20 44 65 61 6e 20 6f   orohereze Dean o
+01c0	66 20 53 74 75 64 69 65  73 20 28 44 4f 53 29 2c   f Studies (DOS),
+01d0	20 6b 61 6e 64 69 20 79  69 72 69 6e 64 65 20 61    kandi yirinde a
+01e0	6d 61 6b 6f 73 61 20 61  6b 75 6e 7a 65 20 6b 75   makosa akunze ku
+01f0	62 61 68 6f 20 6d 75 20  62 69 67 6f 20 62 79 e2   baho mu bigo by.
+0200	80 99 61 6d 61 73 68 75  72 69 2c 20 64 6f 72 65   ..amashuri, dore
+0210	20 69 62 79 61 6b 77 69  79 6f 6e 67 65 72 61 6d    ibyakwiyongeram
+0220	6f 2c 20 69 62 79 61 6b  6f 73 6f 72 77 61 2c 20   o, ibyakosorwa, 
+0230	6e e2 80 99 69 6e 61 6d  61 20 7a e2 80 99 69 6e   n...inama z...in
+0240	67 65 6e 7a 69 20 7a 6f  20 6b 75 6e 6f 7a 61 20   genzi zo kunoza 
+0250	69 6d 69 6b 6f 72 65 72  65 20 79 61 79 6f 3a 31   imikorere yayo:1
+0260	2e 20 49 62 69 6e 74 75  20 62 79 61 6b 77 69 79   . Ibintu byakwiy
+0270	6f 6e 67 65 72 61 6d 6f  20 6b 75 67 69 72 61 20   ongeramo kugira 
+0280	6e 67 6f 20 73 69 73 69  74 65 6d 65 20 69 62 65   ngo sisiteme ibe
+0290	20 79 75 7a 75 79 65 47  75 70 61 6e 67 61 20 41    yuzuyeGupanga A
+02a0	62 61 72 69 6d 75 20 42  61 68 61 67 61 72 61 72   barimu Bahagarar
+02b0	69 79 65 20 49 62 69 7a  61 6d 69 6e 69 20 28 49   iye Ibizamini (I
+02c0	6e 76 69 67 69 6c 61 74  6f 72 73 20 2f 20 53 75   nvigilators / Su
+02d0	70 65 72 76 69 73 6f 72  73 29 3a 20 4b 75 67 65   pervisors): Kuge
+02e0	7a 61 20 75 62 75 20 73  69 73 69 74 65 6d 65 20   za ubu sisiteme 
+02f0	69 70 61 6e 67 61 20 61  62 61 6e 79 65 73 68 75   ipanga abanyeshu
+0300	72 69 20 67 75 73 61 2c  20 61 72 69 6b 6f 20 44   ri gusa, ariko D
+0310	4f 53 20 61 62 61 20 61  6b 65 6e 65 79 65 20 6e   OS aba akeneye n
+0320	6f 20 67 75 70 61 6e 67  61 20 61 62 61 72 69 6d   o gupanga abarim
+0330	75 20 62 61 68 61 67 61  72 61 72 69 72 61 20 62   u bahagararira b
+0340	75 72 69 20 63 79 75 6d  62 61 2e 20 42 79 61 62   uri cyumba. Byab
+0350	61 20 62 79 69 7a 61 20  68 6f 6e 67 65 72 65 77   a byiza hongerew
+0360	65 6d 6f 20 75 62 75 72  79 6f 20 62 77 6f 20 67   emo uburyo bwo g
+0370	75 68 69 74 61 6d 6f 20  61 62 61 72 69 6d 75 20   uhitamo abarimu 
+0380	62 61 7a 61 68 61 67 61  72 61 72 69 72 61 20 69   bazahagararira i
+0390	6b 69 7a 61 6d 69 6e 69  2c 20 73 69 73 69 74 65   kizamini, sisite
+03a0	6d 65 20 69 6b 61 62 61  73 61 72 61 6e 67 61 6e   me ikabasarangan
+03b0	79 61 20 6d 75 20 62 79  75 6d 62 61 20 6b 75 20   ya mu byumba ku 
+03c0	62 75 72 79 6f 20 75 6d  77 61 72 69 6d 75 20 61   buryo umwarimu a
+03d0	74 61 68 61 67 61 72 61  72 69 72 61 20 69 62 69   tahagararira ibi
+03e0	7a 61 6d 69 6e 69 20 62  69 62 69 72 69 20 69 63   zamini bibiri ic
+03f0	79 61 72 69 6d 77 65 20  63 79 61 6e 67 77 61 20   yarimwe cyangwa 
+0400	6e 67 6f 20 61 68 61 67  61 72 61 72 69 72 65 20   ngo ahagararire 
+0410	69 73 6f 6d 6f 20 79 69  67 69 73 68 61 2e 47 75   isomo yigisha.Gu
+0420	63 75 6e 67 61 20 49 62  69 7a 61 6d 69 6e 69 20   cunga Ibizamini 
+0430	62 79 e2 80 99 41 6d 61  73 6f 6d 6f 20 28 53 75   by...Amasomo (Su
+0440	62 6a 65 63 74 20 2f 20  45 78 61 6d 20 54 69 6d   bject / Exam Tim
+0450	65 74 61 62 6c 65 20 49  6e 74 65 67 72 61 74 69   etable Integrati
+0460	6f 6e 29 3a 20 55 62 75  20 75 67 61 72 61 67 61   on): Ubu ugaraga
+0470	7a 61 20 6b 6f 20 44 4f  53 20 61 68 69 74 61 6d   za ko DOS ahitam
+0480	6f 20 22 61 6d 61 6b 6c  61 73 69 20 61 66 61 74   o "amaklasi afat
+0490	61 20 69 6b 69 7a 61 6d  69 6e 69 22 2e 20 41 72   a ikizamini". Ar
+04a0	69 6b 6f 20 6d 75 20 6d  61 73 68 75 72 69 20 79   iko mu mashuri y
+04b0	69 73 75 6d 62 75 79 65  20 28 63 79 61 6e 65 20   isumbuye (cyane 
+04c0	63 79 61 6e 65 20 6d 75  20 6d 61 73 68 61 6d 69   cyane mu mashami
+04d0	2f 63 6f 6d 62 69 6e 61  74 69 6f 6e 73 20 63 79   /combinations cy
+04e0	61 6e 67 77 61 20 61 6d  61 73 6f 6d 6f 20 79 6f   angwa amasomo yo
+04f0	20 67 75 68 69 74 61 6d  6f 20 2d 20 65 6c 65 63    guhitamo - elec
+0500	74 69 76 65 73 29 2c 20  61 62 61 6e 79 65 73 68   tives), abanyesh
+0510	75 72 69 20 62 6f 20 6d  75 20 6b 6c 61 73 69 20   uri bo mu klasi 
+0520	69 6d 77 65 20 62 61 73  68 6f 62 6f 72 61 20 6b   imwe bashobora k
+0530	75 64 61 6b 6f 72 61 20  69 6b 69 7a 61 6d 69 6e   udakora ikizamin
+0540	69 20 6b 69 6d 77 65 20  6b 75 20 69 73 61 68 61   i kimwe ku isaha
+0550	20 69 6d 77 65 2e 20 53  69 73 69 74 65 6d 65 20    imwe. Sisiteme 
+0560	69 6b 77 69 79 65 20 6b  77 65 6d 65 72 65 72 61   ikwiye kwemerera
+0570	20 67 75 68 69 74 61 6d  6f 20 69 73 6f 6d 6f 20    guhitamo isomo 
+0580	28 73 75 62 6a 65 63 74  29 20 6b 75 20 62 75 72   (subject) ku bur
+0590	79 6f 20 61 62 61 6e 79  65 73 68 75 72 69 20 62   yo abanyeshuri b
+05a0	61 72 79 69 67 61 20 61  72 69 20 62 6f 20 62 6f   aryiga ari bo bo
+05b0	6e 79 69 6e 65 20 62 61  68 61 62 77 61 20 69 6e   nyine bahabwa in
+05c0	74 65 62 65 2e 41 62 61  6e 79 65 73 68 75 72 69   tebe.Abanyeshuri
+05d0	20 62 61 66 69 74 65 20  69 62 69 62 61 7a 6f 20    bafite ibibazo 
+05e0	62 79 69 68 61 72 69 79  65 20 28 53 70 65 63 69   byihariye (Speci
+05f0	61 6c 20 4e 65 65 64 73  20 2f 20 41 63 63 65 73   al Needs / Acces
+0600	73 69 62 69 6c 69 74 79  29 3a 20 48 61 6b 77 69   sibility): Hakwi
+0610	79 65 20 6b 75 62 61 68  6f 20 61 6b 61 64 69 72   ye kubaho akadir
+0620	69 73 68 79 61 20 28 66  6c 61 67 29 20 6b 75 72   ishya (flag) kur
+0630	69 20 70 72 6f 66 69 6c  20 79 e2 80 99 75 6d 75   i profil y...umu
+0640	6e 79 65 73 68 75 72 69  20 6b 65 72 65 6b 61 6e   nyeshuri kerekan
+0650	61 20 6e 69 62 61 20 61  66 69 74 65 20 75 62 75   a niba afite ubu
+0660	6d 75 67 61 20 63 79 61  6e 67 77 61 20 69 6b 69   muga cyangwa iki
+0670	62 61 7a 6f 20 63 79 69  68 61 72 69 79 65 20 28   bazo cyihariye (
+0680	75 72 75 67 65 72 6f 3a  20 6b 75 74 61 62 6f 6e   urugero: kutabon
+0690	61 20 6e 65 7a 61 20 62  69 73 61 62 61 20 6b 77   a neza bisaba kw
+06a0	69 63 61 72 61 20 69 6d  62 65 72 65 2c 20 63 79   icara imbere, cy
+06b0	61 6e 67 77 61 20 6b 75  74 61 62 61 73 68 61 20   angwa kutabasha 
+06c0	6b 75 7a 61 6d 75 6b 61  20 65 74 61 6a 65 29 2c   kuzamuka etaje),
+06d0	20 6d 61 7a 65 20 73 69  73 69 74 65 6d 65 20 69    maze sisiteme i
+06e0	6b 61 62 61 68 61 20 69  6e 74 65 62 65 20 7a e2   kabaha intebe z.
+06f0	80 99 69 6d 62 65 72 65  20 63 79 61 6e 67 77 61   ..imbere cyangwa
+0700	20 69 62 79 75 6d 62 61  20 62 79 6f 20 68 61 73    ibyumba byo has
+0710	69 20 28 67 72 6f 75 6e  64 20 66 6c 6f 6f 72 29   i (ground floor)
+0720	20 6d 75 20 62 75 72 79  6f 20 62 77 69 6b 6f 72    mu buryo bwikor
+0730	61 2e 47 75 6b 75 6d 69  72 61 20 75 6b 77 69 63   a.Gukumira ukwic
+0740	61 72 61 6e 61 20 6b 77  e2 80 99 61 62 69 67 61   arana kw...abiga
+0750	20 69 73 6f 6d 6f 20 72  69 6d 77 65 20 28 53 75    isomo rimwe (Su
+0760	62 6a 65 63 74 2d 62 61  73 65 64 20 53 65 70 61   bject-based Sepa
+0770	72 61 74 69 6f 6e 29 3a  20 55 73 69 62 79 65 20   ration): Usibye 
+0780	67 75 74 61 6e 64 75 6b  61 6e 79 61 20 61 62 6f   gutandukanya abo
+0790	20 6d 75 20 6b 6c 61 73  69 20 69 6d 77 65 20 28    mu klasi imwe (
+07a0	53 65 70 61 72 61 74 65  20 73 61 6d 65 20 63 6c   Separate same cl
+07b0	61 73 73 29 2c 20 68 61  72 69 20 69 67 69 68 65   ass), hari igihe
+07c0	20 61 6d 61 6b 6c 61 73  69 20 61 62 69 72 69 20    amaklasi abiri 
+07d0	61 74 61 6e 64 75 6b 61  6e 79 65 20 28 75 72 75   atandukanye (uru
+07e0	67 65 72 6f 3a 20 53 34  20 4d 43 42 20 6e 61 20   gero: S4 MCB na 
+07f0	53 34 20 50 43 42 29 20  61 6b 6f 72 61 20 69 6b   S4 PCB) akora ik
+0800	69 7a 61 6d 69 6e 69 20  63 79 e2 80 99 55 62 75   izamini cy...Ubu
+0810	74 61 62 69 72 65 20 28  43 68 65 6d 69 73 74 72   tabire (Chemistr
+0820	79 29 20 6b 75 20 69 73  61 68 61 20 69 6d 77 65   y) ku isaha imwe
+0830	2e 20 53 69 73 69 74 65  6d 65 20 69 6b 77 69 79   . Sisiteme ikwiy
+0840	65 20 6b 75 62 75 7a 61  20 6b 6f 20 75 6d 75 6e   e kubuza ko umun
+0850	79 65 73 68 75 72 69 20  77 61 20 53 34 20 4d 43   yeshuri wa S4 MC
+0860	42 20 79 69 63 61 72 61  6e 61 20 6e e2 80 99 75   B yicarana n...u
+0870	77 61 20 53 34 20 50 43  42 20 62 61 6b 6f 72 61   wa S4 PCB bakora
+0880	20 69 73 6f 6d 6f 20 72  69 6d 77 65 2e 4b 75 6d    isomo rimwe.Kum
+0890	65 6e 79 65 73 68 61 20  6d 75 20 62 75 72 79 6f   enyesha mu buryo
+08a0	20 62 77 69 6b 6f 72 61  20 28 41 75 74 6f 6d 61    bwikora (Automa
+08b0	74 65 64 20 4e 6f 74 69  66 69 63 61 74 69 6f 6e   ted Notification
+08c0	73 29 3a 20 4e 79 75 6d  61 20 79 6f 20 67 75 6b   s): Nyuma yo guk
+08d0	61 6e 64 61 20 50 75 62  6c 69 73 68 2c 20 73 69   anda Publish, si
+08e0	73 69 74 65 6d 65 20 69  73 68 6f 62 6f 72 61 20   siteme ishobora 
+08f0	67 75 68 69 74 61 20 79  6f 68 65 72 65 7a 61 20   guhita yohereza 
+0900	53 4d 53 2c 20 45 6d 61  69 6c 2c 20 63 79 61 6e   SMS, Email, cyan
+0910	67 77 61 20 41 70 70 20  6e 6f 74 69 66 69 63 61   gwa App notifica
+0920	74 69 6f 6e 20 6b 75 20  62 61 62 79 65 79 69 2c   tion ku babyeyi,
+0930	20 61 62 61 6e 79 65 73  68 75 72 69 2c 20 6e e2    abanyeshuri, n.
+0940	80 99 61 62 61 72 69 6d  75 20 62 61 68 61 67 61   ..abarimu bahaga
+0950	72 61 72 69 79 65 20 69  62 69 7a 61 6d 69 6e 69   rariye ibizamini
+0960	2c 20 69 6b 61 62 61 6d  65 6e 79 65 73 68 61 20   , ikabamenyesha 
+0970	69 63 79 75 6d 62 61 20  6e e2 80 99 69 6e 74 65   icyumba n...inte
+0980	62 65 2e 32 2e 20 49 62  69 6e 74 75 20 62 79 61   be.2. Ibintu bya
+0990	6b 6f 73 6f 72 77 61 20  63 79 61 6e 67 77 61 20   kosorwa cyangwa 
+09a0	62 79 61 6e 6f 7a 77 61  20 28 49 62 69 64 61 6b   byanozwa (Ibidak
+09b0	6f 72 61 20 6e 65 7a 61  20 6d 75 20 62 75 72 79   ora neza mu bury
+09c0	6f 20 62 75 68 61 72 69  29 41 6d 61 74 65 67 65   o buhari)Amatege
+09d0	6b 6f 20 61 67 6f 6e 67  61 6e 61 20 6d 75 72 69   ko agongana muri
+09e0	20 41 6c 6c 6f 63 61 74  69 6f 6e 20 53 65 74 74    Allocation Sett
+09f0	69 6e 67 73 3a 4d 75 72  69 20 74 61 62 20 79 61   ings:Muri tab ya
+0a00	20 41 6c 6c 6f 63 61 74  69 6f 6e 20 53 65 74 74    Allocation Sett
+0a10	69 6e 67 73 2c 20 75 66  69 74 65 3a 20 22 4d 69   ings, ufite: "Mi
+0a20	78 20 63 6c 61 73 73 65  73 22 20 28 6b 75 76 61   x classes" (kuva
+0a30	6e 67 61 20 61 6d 61 6b  6c 61 73 69 29 20 6e 61   nga amaklasi) na
+0a40	20 22 4b 65 65 70 20 63  6c 61 73 73 65 73 20 74    "Keep classes t
+0a50	6f 67 65 74 68 65 72 22  20 28 67 75 73 68 79 69   ogether" (gushyi
+0a60	72 61 20 69 6b 6c 61 73  69 20 69 6d 77 65 20 68   ra iklasi imwe h
+0a70	61 6d 77 65 29 2e 20 49  62 69 20 62 79 6f 6d 62   amwe). Ibi byomb
+0a80	69 20 62 69 72 61 76 75  67 75 72 75 7a 61 6e 79   i biravuguruzany
+0a90	61 2e 20 4e 69 62 61 20  44 4f 53 20 61 62 69 6b   a. Niba DOS abik
+0aa0	61 6e 64 69 79 65 68 6f  20 62 79 6f 6d 62 69 20   andiyeho byombi 
+0ab0	69 63 79 61 72 69 6d 77  65 2c 20 73 69 73 69 74   icyarimwe, sisit
+0ac0	65 6d 65 20 69 73 68 6f  62 6f 72 61 20 67 75 6b   eme ishobora guk
+0ad0	6f 72 61 20 6e 61 62 69  2e 55 6b 6f 20 62 79 61   ora nabi.Uko bya
+0ae0	6b 6f 73 6f 72 77 61 3a  20 42 69 6b 6f 72 65 20   kosorwa: Bikore 
+0af0	6e 6b 27 61 6d 61 68 69  74 61 6d 6f 20 61 76 75   nk'amahitamo avu
+0b00	67 75 72 75 7a 61 6e 79  61 20 28 52 61 64 69 6f   guruzanya (Radio
+0b10	20 62 75 74 74 6f 6e 73  20 63 79 61 6e 67 77 61    buttons cyangwa
+0b20	20 44 72 6f 70 64 6f 77  6e 29 2c 20 61 68 6f 20    Dropdown), aho 
+0b30	44 4f 53 20 61 68 69 74  61 6d 6f 20 6b 69 6d 77   DOS ahitamo kimw
+0b40	65 20 67 75 73 61 3a 20  22 56 61 6e 67 61 20 61   e gusa: "Vanga a
+0b50	6d 61 6b 6c 61 73 69 22  20 43 59 41 4e 47 57 41   maklasi" CYANGWA
+0b60	20 22 47 75 6d 61 20 6b  75 20 6b 6c 61 73 69 20    "Guma ku klasi 
+0b70	69 6d 77 65 22 2e 47 75  6b 6f 73 6f 72 61 20 50   imwe".Gukosora P
+0b80	6c 61 6e 20 6e 79 75 6d  61 20 79 61 20 50 75 62   lan nyuma ya Pub
+0b90	6c 69 73 68 20 28 52 65  73 65 74 20 76 73 2e 20   lish (Reset vs. 
+0ba0	45 64 69 74 29 3a 4b 75  62 61 20 62 69 73 61 62   Edit):Kuba bisab
+0bb0	61 20 67 75 6b 61 6e 64  61 20 52 65 73 65 74 20   a gukanda Reset 
+0bc0	6d 62 65 72 65 20 79 6f  20 6b 75 67 69 72 61 20   mbere yo kugira 
+0bd0	69 63 79 6f 20 75 68 69  6e 64 75 72 61 20 69 79   icyo uhindura iy
+0be0	6f 20 50 6c 61 6e 20 79  61 6d 61 7a 65 20 6b 75   o Plan yamaze ku
+0bf0	62 61 20 50 75 62 6c 69  73 68 65 64 20 62 69 72   ba Published bir
+0c00	61 67 6f 79 65 2e 20 54  65 6b 65 72 65 7a 61 20   agoye. Tekereza 
+0c10	68 61 62 61 79 65 68 6f  20 69 6b 69 62 61 7a 6f   habayeho ikibazo
+0c20	20 67 69 74 6f 20 6b 75  20 6d 75 6e 73 69 20 77    gito ku munsi w
+0c30	e2 80 99 69 6b 69 7a 61  6d 69 6e 69 20 28 75 72   ...ikizamini (ur
+0c40	75 67 65 72 6f 3a 20 69  6e 74 65 62 65 20 69 6d   ugero: intebe im
+0c50	77 65 20 69 72 61 76 75  6e 69 74 73 65 20 63 79   we iravunitse cy
+0c60	61 6e 67 77 61 20 75 6d  75 6e 79 65 73 68 75 72   angwa umunyeshur
+0c70	69 20 75 6d 77 65 20 61  72 61 72 77 61 79 65 29   i umwe ararwaye)
+0c80	20 6d 61 7a 65 20 44 4f  53 20 61 67 61 73 61 62    maze DOS agasab
+0c90	77 61 20 67 75 6b 6f 72  61 20 52 65 73 65 74 20   wa gukora Reset 
+0ca0	62 69 67 61 68 69 6e 64  75 72 61 20 69 6e 74 65   bigahindura inte
+0cb0	62 65 20 7a e2 80 99 69  6b 69 67 6f 20 63 79 6f   be z...ikigo cyo
+0cc0	73 65 20 6b 61 6e 64 69  20 69 6d 70 61 70 75 72   se kandi impapur
+0cd0	6f 20 7a 61 6d 61 7a 65  20 67 75 63 61 70 77 61   o zamaze gucapwa
+0ce0	21 55 6b 6f 20 62 79 61  6b 6f 73 6f 72 77 61 3a   !Uko byakosorwa:
+0cf0	20 53 68 79 69 72 61 68  6f 20 75 62 75 72 79 6f    Shyiraho uburyo
+0d00	20 62 77 61 20 22 55 6e  6c 6f 63 6b 20 2f 20 45    bwa "Unlock / E
+0d10	64 69 74 20 53 69 6e 67  6c 65 20 53 65 61 74 22   dit Single Seat"
+0d20	20 28 47 75 68 69 6e 64  75 72 61 20 69 6e 74 65    (Guhindura inte
+0d30	62 65 20 69 6d 77 65 20  67 75 73 61 29 20 62 75   be imwe gusa) bu
+0d40	74 69 73 68 65 20 67 61  68 75 6e 64 61 20 79 6f   tishe gahunda yo
+0d50	73 65 2c 20 61 68 6f 20  44 4f 53 20 61 73 61 62   se, aho DOS asab
+0d60	77 61 20 6b 77 61 6e 64  69 6b 61 20 69 6d 70 61   wa kwandika impa
+0d70	6d 76 75 20 79 e2 80 99  69 6d 70 69 6e 64 75 6b   mvu y...impinduk
+0d80	61 20 28 41 75 64 69 74  20 6c 6f 67 29 2c 20 6d   a (Audit log), m
+0d90	61 7a 65 20 73 69 73 69  74 65 6d 65 20 69 67 61   aze sisiteme iga
+0da0	68 69 74 61 20 69 76 75  67 75 72 75 72 61 20 75   hita ivugurura u
+0db0	72 75 74 6f 6e 64 65 20  72 77 e2 80 99 69 63 79   rutonde rw...icy
+0dc0	6f 20 63 79 75 6d 62 61  20 67 75 73 61 2e 49 6d   o cyumba gusa.Im
+0dd0	69 62 61 72 65 20 79 61  20 43 61 70 61 63 69 74   ibare ya Capacit
+0de0	79 2c 20 52 6f 77 73 2c  20 6e 61 20 53 65 61 74   y, Rows, na Seat
+0df0	73 3a 4d 75 20 6e 67 65  72 6f 20 77 61 74 61 6e   s:Mu ngero watan
+0e00	7a 65 3a 20 52 6f 77 73  3a 20 35 2c 20 53 65 61   ze: Rows: 5, Sea
+0e10	74 73 20 70 65 72 20 72  6f 77 3a 20 36 20 62 69   ts per row: 6 bi
+0e20	68 69 74 61 20 62 69 74  61 6e 67 61 20 43 61 70   hita bitanga Cap
+0e30	61 63 69 74 79 3a 20 33  30 2e 20 4e 69 62 61 20   acity: 30. Niba 
+0e40	44 4f 53 20 79 69 79 61  6e 64 69 6b 69 72 61 20   DOS yiyandikira 
+0e50	43 61 70 61 63 69 74 79  20 61 6b 61 6e 64 69 6b   Capacity akandik
+0e60	61 20 32 38 20 6b 61 6e  64 69 20 79 61 73 68 79   a 28 kandi yashy
+0e70	69 7a 65 6d 6f 20 35 78  36 2c 20 62 69 73 68 6f   izemo 5x6, bisho
+0e80	62 6f 72 61 20 67 75 74  65 72 61 20 69 6b 69 62   bora gutera ikib
+0e90	61 7a 6f 20 6d 75 20 69  62 61 72 61 2e 55 6b 6f   azo mu ibara.Uko
+0ea0	20 62 79 61 6b 6f 73 6f  72 77 61 3a 20 52 65 6b    byakosorwa: Rek
+0eb0	61 20 43 61 70 61 63 69  74 79 20 79 69 62 61 72   a Capacity yibar
+0ec0	65 20 6d 75 20 62 75 72  79 6f 20 62 77 69 6b 6f   e mu buryo bwiko
+0ed0	72 61 20 28 24 52 6f 77  73 20 5c 74 69 6d 65 73   ra ($Rows \times
+0ee0	20 53 65 61 74 73 5c 20  70 65 72 5c 20 72 6f 77    Seats\ per\ row
+0ef0	24 29 2e 20 4e 69 62 61  20 68 61 72 69 20 69 6e   $). Niba hari in
+0f00	74 65 62 65 20 32 20 7a  69 64 61 6b 6f 72 61 2c   tebe 2 zidakora,
+0f10	20 44 4f 53 20 61 7a 69  6b 75 72 65 68 6f 20 61    DOS azikureho a
+0f20	6b 6f 72 65 73 68 65 6a  65 20 77 61 20 6d 77 61   koresheje wa mwa
+0f30	6e 79 61 20 77 6f 20 22  47 75 73 68 79 69 72 61   nya wo "Gushyira
+0f40	68 6f 20 73 65 61 74 73  20 7a 61 62 75 7a 65 20   ho seats zabuze 
+0f50	63 79 61 6e 67 77 61 20  7a 69 64 61 6b 6f 72 65   cyangwa zidakore
+0f60	73 68 77 61 22 2c 20 6d  61 7a 65 20 55 73 61 62   shwa", maze Usab
+0f70	6c 65 20 73 65 61 74 73  20 69 62 65 20 32 38 2e   le seats ibe 28.
+0f80	49 62 69 7a 61 6d 69 6e  69 20 62 69 67 6f 6e 67   Ibizamini bigong
+0f90	61 6e 61 20 28 4f 76 65  72 6c 61 70 70 69 6e 67   ana (Overlapping
+0fa0	20 65 78 61 6d 73 29 3a  57 61 76 75 7a 65 20 6b    exams):Wavuze k
+0fb0	6f 20 22 53 61 6d 65 2d  74 69 6d 65 20 6f 76 65   o "Same-time ove
+0fc0	72 6c 61 70 70 69 6e 67  20 65 78 61 6d 20 79 61   rlapping exam ya
+0fd0	20 6d 75 6e 79 65 73 68  75 72 69 20 69 72 65 6e    munyeshuri iren
+0fe0	7a 77 61 22 20 28 69 72  69 72 65 6e 67 61 67 69   zwa" (irirengagi
+0ff0	7a 77 61 20 2f 20 73 6b  69 70 70 65 64 29 2e 20   zwa / skipped). 
+1000	49 62 69 20 62 69 73 68  6f 62 6f 72 61 20 67 75   Ibi bishobora gu
+1010	74 65 72 61 20 69 6b 69  62 61 7a 6f 20 6b 75 6b   tera ikibazo kuk
+1020	6f 20 44 4f 53 20 61 73  68 6f 62 6f 72 61 20 6b   o DOS ashobora k
+1030	75 74 61 6d 65 6e 79 61  20 6b 6f 20 68 61 72 69   utamenya ko hari
+1040	20 75 6d 75 6e 79 65 73  68 75 72 69 20 75 74 61    umunyeshuri uta
+1050	68 61 77 65 20 69 6e 74  65 62 65 20 6b 75 62 65   hawe intebe kube
+1060	72 61 20 6b 6f 20 79 61  72 69 20 61 66 69 74 65   ra ko yari afite
+1070	20 69 62 69 7a 61 6d 69  6e 69 20 62 69 62 69 72    ibizamini bibir
+1080	69 20 69 63 79 61 72 69  6d 77 65 2e 55 6b 6f 20   i icyarimwe.Uko 
+1090	62 79 61 6b 6f 73 6f 72  77 61 3a 20 41 68 6f 20   byakosorwa: Aho 
+10a0	6b 75 62 69 72 65 6e 67  61 67 69 7a 61 20 62 75   kubirengagiza bu
+10b0	63 65 63 65 2c 20 73 69  73 69 74 65 6d 65 20 69   cece, sisiteme i
+10c0	6b 77 69 79 65 20 6b 75  62 69 73 68 79 69 72 61   kwiye kubishyira
+10d0	20 61 68 61 67 61 72 61  67 61 72 61 20 6d 75 20    ahagaragara mu 
+10e0	69 62 61 72 61 20 72 69  74 75 6b 75 72 61 20 28   ibara ritukura (
+10f0	43 6f 6e 66 6c 69 63 74  20 57 61 72 6e 69 6e 67   Conflict Warning
+1100	29 20 6d 62 65 72 65 20  79 61 20 50 75 62 6c 69   ) mbere ya Publi
+1110	73 68 2c 20 69 6b 65 72  65 6b 61 6e 61 20 61 62   sh, ikerekana ab
+1120	61 6e 79 65 73 68 75 72  69 20 62 61 66 69 74 65   anyeshuri bafite
+1130	20 61 6d 61 73 6f 6d 6f  20 61 67 6f 6e 67 61 6e    amasomo agongan
+1140	61 20 6b 75 67 69 72 61  20 6e 67 6f 20 44 4f 53   a kugira ngo DOS
+1150	20 61 62 61 73 68 61 6b  69 72 65 20 75 6d 77 61    abashakire umwa
+1160	6e 79 61 20 77 69 68 61  72 69 79 65 20 28 53 70   nya wihariye (Sp
+1170	65 63 69 61 6c 20 73 65  73 73 69 6f 6e 29 2e 33   ecial session).3
+1180	2e 20 49 6e 61 6d 61 20  7a e2 80 99 69 6e 67 65   . Inama z...inge
+1190	6e 7a 69 20 6b 75 20 62  69 6a 79 61 6e 79 65 20   nzi ku bijyanye 
+11a0	6e 61 20 4d 75 6c 74 69  73 63 68 6f 6f 6c 20 6e   na Multischool n
+11b0	e2 80 99 49 6d 69 6b 6f  72 65 73 68 65 72 65 7a   ...Imikoresherez
+11c0	65 20 28 55 58 29 47 75  6b 6f 70 6f 72 6f 72 61   e (UX)Gukoporora
+11d0	20 49 67 65 6e 61 6d 69  74 65 72 65 72 65 20 28    Igenamiterere (
+11e0	54 65 6d 70 6c 61 74 65  73 20 2f 20 43 6f 70 79   Templates / Copy
+11f0	20 50 72 65 76 69 6f 75  73 20 45 78 61 6d 29 3a    Previous Exam):
+1200	4d 75 72 69 20 62 75 72  69 20 67 69 68 65 6d 62   Muri buri gihemb
+1210	77 65 2c 20 61 6d 61 73  68 75 72 69 20 61 6b 6f   we, amashuri ako
+1220	72 65 73 68 61 20 69 62  79 75 6d 62 61 20 62 69   resha ibyumba bi
+1230	6d 77 65 20 6e e2 80 99  61 6d 61 74 65 67 65 6b   mwe n...amategek
+1240	6f 20 61 6d 77 65 2e 20  46 61 73 68 61 20 44 4f   o amwe. Fasha DO
+1250	53 20 6b 75 67 69 72 61  20 62 75 74 6f 20 79 61   S kugira buto ya
+1260	20 22 43 6c 6f 6e 65 20  2f 20 43 6f 70 79 20 53    "Clone / Copy S
+1270	65 74 74 69 6e 67 73 20  66 72 6f 6d 20 50 72 65   ettings from Pre
+1280	76 69 6f 75 73 20 45 78  61 6d 22 2c 20 6b 75 67   vious Exam", kug
+1290	69 72 61 20 6e 67 6f 20  61 74 6f 6e 67 65 72 61   ira ngo atongera
+12a0	20 67 75 73 68 79 69 72  61 6d 6f 20 69 62 79 75    gushyiramo ibyu
+12b0	6d 62 61 20 6e e2 80 99  69 6e 74 65 62 65 20 7a   mba n...intebe z
+12c0	69 64 61 6b 6f 72 61 20  62 75 72 69 20 67 69 68   idakora buri gih
+12d0	65 6d 62 77 65 2e 47 75  73 68 75 73 68 61 6e 79   embwe.Gushushany
+12e0	61 20 49 63 79 75 6d 62  61 20 28 56 69 73 75 61   a Icyumba (Visua
+12f0	6c 20 52 6f 6f 6d 20 4c  61 79 6f 75 74 20 2f 20   l Room Layout / 
+1300	44 72 61 67 20 26 20 44  72 6f 70 29 3a 41 68 6f   Drag & Drop):Aho
+1310	20 6b 75 62 61 20 69 6d  69 62 61 72 65 20 67 75    kuba imibare gu
+1320	73 61 20 28 52 6f 77 20  31 2c 20 53 65 61 74 20   sa (Row 1, Seat 
+1330	32 29 2c 20 65 72 65 6b  61 20 44 4f 53 20 69 73   2), ereka DOS is
+1340	68 75 73 68 6f 20 79 e2  80 99 69 63 79 75 6d 62   husho y...icyumb
+1350	61 20 28 47 72 69 64 29  20 79 65 72 65 6b 61 6e   a (Grid) yerekan
+1360	61 20 61 68 6f 20 69 6b  69 62 61 68 6f 20 28 42   a aho ikibaho (B
+1370	6c 61 63 6b 62 6f 61 72  64 2f 46 72 6f 6e 74 29   lackboard/Front)
+1380	20 6b 69 72 69 2c 20 61  68 6f 20 75 6d 75 72 79    kiri, aho umury
+1390	61 6e 67 6f 20 75 72 69  2c 20 6e e2 80 99 61 68   ango uri, n...ah
+13a0	6f 20 62 75 72 69 20 6d  75 6e 79 65 73 68 75 72   o buri munyeshur
+13b0	69 20 79 69 63 61 79 65  2e 20 49 62 69 20 62 69   i yicaye. Ibi bi
+13c0	74 75 6d 61 20 69 79 6f  20 61 68 69 6e 64 75 72   tuma iyo ahindur
+13d0	61 20 69 6e 74 65 62 65  20 69 6d 77 65 20 6b 75   a intebe imwe ku
+13e0	20 79 69 6e 64 69 20 28  53 77 61 70 20 73 65 61    yindi (Swap sea
+13f0	74 73 29 2c 20 61 62 69  6b 6f 72 61 20 61 6b 75   ts), abikora aku
+1400	72 75 72 61 20 28 44 72  61 67 20 61 6e 64 20 64   rura (Drag and d
+1410	72 6f 70 29 20 6d 75 20  62 75 72 79 6f 20 62 77   rop) mu buryo bw
+1420	6f 72 6f 73 68 79 65 2e  4b 77 69 6e 6a 69 7a 61   oroshye.Kwinjiza
+1430	20 49 62 79 75 6d 62 61  20 6d 75 20 4b 69 76 75    Ibyumba mu Kivu
+1440	6e 67 65 20 28 42 75 6c  6b 20 49 6d 70 6f 72 74   nge (Bulk Import
+1450	29 3a 4d 75 20 67 69 68  65 20 69 6b 69 67 6f 20   ):Mu gihe ikigo 
+1460	6b 69 6e 69 6e 69 20 63  79 69 6e 6a 69 79 65 20   kinini cyinjiye 
+1470	6d 75 72 69 20 73 69 73  69 74 65 6d 65 20 79 61   muri sisiteme ya
+1480	20 6d 75 6c 74 69 73 63  68 6f 6f 6c 20 62 77 61    multischool bwa
+1490	20 6d 62 65 72 65 2c 20  67 75 73 68 79 69 72 61    mbere, gushyira
+14a0	6d 6f 20 69 62 79 75 6d  62 61 20 34 30 20 6b 69   mo ibyumba 40 ki
+14b0	6d 77 65 20 6b 75 20 6b  69 6e 64 69 20 62 69 72   mwe ku kindi bir
+14c0	61 76 75 6e 61 2e 20 53  68 79 69 72 61 68 6f 20   avuna. Shyiraho 
+14d0	75 62 75 72 79 6f 20 62  77 6f 20 6b 77 69 6e 6a   uburyo bwo kwinj
+14e0	69 7a 61 20 69 62 79 75  6d 62 61 20 75 6b 6f 72   iza ibyumba ukor
+14f0	65 73 68 65 6a 65 20 45  78 63 65 6c 20 2f 20 43   esheje Excel / C
+1500	53 56 20 74 65 6d 70 6c  61 74 65 2e 4b 75 67 65   SV template.Kuge
+1510	6e 7a 75 72 61 20 6b 6f  20 52 6f 6f 6d 20 43 6f   nzura ko Room Co
+1520	64 65 73 20 7a 69 64 61  73 75 62 69 72 77 61 6d   des zidasubirwam
+1530	6f 20 6d 75 20 6b 69 67  6f 20 6b 69 6d 77 65 3a   o mu kigo kimwe:
+1540	4d 75 72 69 20 6d 75 6c  74 69 73 63 68 6f 6f 6c   Muri multischool
+1550	2c 20 69 6b 69 67 6f 20  41 20 6e e2 80 99 69 6b   , ikigo A n...ik
+1560	69 67 6f 20 42 20 62 79  6f 73 65 20 62 69 73 68   igo B byose bish
+1570	6f 62 6f 72 61 20 6b 75  67 69 72 61 20 69 63 79   obora kugira icy
+1580	75 6d 62 61 20 63 79 69  74 77 61 20 52 4f 4f 4d   umba cyitwa ROOM
+1590	2d 30 31 2e 20 52 69 6e  64 61 20 6b 6f 20 73 69   -01. Rinda ko si
+15a0	73 69 74 65 6d 65 20 79  61 6e 67 61 20 6b 6f 20   siteme yanga ko 
+15b0	69 6b 69 67 6f 20 42 20  67 69 6b 6f 72 65 73 68   ikigo B gikoresh
+15c0	61 20 69 7a 69 6e 61 20  72 79 61 6b 6f 72 65 73   a izina ryakores
+15d0	68 65 6a 77 65 20 6e e2  80 99 69 6b 69 67 6f 20   hejwe n...ikigo 
+15e0	41 20 28 69 62 79 6f 20  62 69 74 61 20 74 65 6e   A (ibyo bita ten
+15f0	61 6e 74 20 69 73 6f 6c  61 74 69 6f 6e 20 6d 75   ant isolation mu
+1600	72 69 20 64 61 74 61 62  61 73 65 29 2c 20 61 72   ri database), ar
+1610	69 6b 6f 20 75 62 75 7a  65 20 6b 6f 20 69 6b 69   iko ubuze ko iki
+1620	67 6f 20 6b 69 6d 77 65  20 6b 69 67 69 72 61 20   go kimwe kigira 
+1630	69 62 79 75 6d 62 61 20  62 69 62 69 72 69 20 62   ibyumba bibiri b
+1640	69 66 69 74 65 20 52 6f  6f 6d 20 63 6f 64 65 20   ifite Room code 
+1650	69 6d 77 65 2e 55 6d 75  74 65 6b 61 6e 6f 20 77   imwe.Umutekano w
+1660	e2 80 99 41 6d 61 6b 75  72 75 20 28 41 75 64 69   ...Amakuru (Audi
+1670	74 20 54 72 61 69 6c 29  3a 4b 75 62 65 72 61 20   t Trail):Kubera 
+1680	6b 6f 20 61 72 69 20 73  69 73 69 74 65 6d 65 20   ko ari sisiteme 
+1690	79 e2 80 99 69 62 69 7a  61 6d 69 6e 69 2c 20 62   y...ibizamini, b
+16a0	75 72 69 20 67 69 6b 6f  72 77 61 20 63 79 6f 73   uri gikorwa cyos
+16b0	65 20 28 47 65 6e 65 72  61 74 65 2c 20 53 77 61   e (Generate, Swa
+16c0	70 20 73 65 61 74 2c 20  52 65 73 65 74 2c 20 50   p seat, Reset, P
+16d0	75 62 6c 69 73 68 2c 20  4d 61 72 6b 20 63 6f 6d   ublish, Mark com
+16e0	70 6c 65 74 65 64 29 20  6b 69 67 6f 6d 62 61 20   pleted) kigomba 
+16f0	6b 75 62 69 6b 77 61 20  6d 75 20 6d 61 74 65 6b   kubikwa mu matek
+1700	61 20 28 4c 6f 67 73 29  20 62 69 67 61 72 61 67   a (Logs) bigarag
+1710	61 7a 61 20 75 77 61 62  69 6b 6f 7a 65 20 6e e2   aza uwabikoze n.
+1720	80 99 69 73 61 68 61 20  79 61 62 69 6b 6f 72 65   ..isaha yabikore
+1730	79 65 68 6f 2c 20 6b 75  67 69 72 61 20 6e 67 6f   yeho, kugira ngo
+1740	20 68 69 72 69 6e 64 77  65 20 75 62 75 72 69 67    hirindwe uburig
+1750	61 6e 79 61 20 63 79 61  6e 67 77 61 20 69 6d 70   anya cyangwa imp
+1760	61 6b 61 20 6d 75 20 67  69 68 65 20 63 79 e2 80   aka mu gihe cy..
+1770	99 69 62 69 7a 61 6d 69  6e 69 2e 0d 0a 49 6e 74   .ibizamini...Int
+1780	61 6d 62 77 65 20 5a e2  80 99 69 6e 67 65 6e 7a   ambwe Z...ingenz
+1790	69 20 7a 61 20 4c 6f 67  69 63 20 28 55 6b 6f 20   i za Logic (Uko 
+17a0	53 69 73 69 74 65 6d 65  20 49 74 65 6b 65 72 65   Sisiteme Itekere
+17b0	7a 61 29 0d 0a 4b 75 67  65 6e 7a 75 72 61 20 53   za)..Kugenzura S
+17c0	63 6f 70 65 20 28 49 6b  69 67 6f 20 6e e2 80 99   cope (Ikigo n...
+17d0	49 63 79 69 63 69 72 6f  20 63 79 e2 80 99 49 6b   Icyiciro cy...Ik
+17e0	69 7a 61 6d 69 6e 69 29  3a 20 42 75 72 69 20 67   izamini): Buri g
+17f0	69 6b 6f 72 77 61 20 67  69 74 61 6e 67 69 72 69   ikorwa gitangiri
+1800	72 61 20 6b 75 72 69 20  73 63 68 6f 6f 6c 5f 69   ra kuri school_i
+1810	64 20 6e e2 80 99 69 6b  69 7a 61 6d 69 6e 69 20   d n...ikizamini 
+1820	72 75 6e 61 6b 61 20 28  65 78 61 6d 5f 73 65 73   runaka (exam_ses
+1830	73 69 6f 6e 5f 69 64 29  2c 20 6b 75 67 69 72 61   sion_id), kugira
+1840	20 6e 67 6f 20 61 6d 61  6b 75 72 75 20 79 e2 80    ngo amakuru y..
+1850	99 69 6b 69 67 6f 20 6b  69 6d 77 65 20 61 74 61   .ikigo kimwe ata
+1860	76 61 6e 67 61 20 6e e2  80 99 61 79 e2 80 99 69   vanga n...ay...i
+1870	6b 69 6e 64 69 2e 0d 0a  0d 0a 47 75 6b 75 73 61   kindi.....Gukusa
+1880	6e 79 61 20 41 62 61 6e  79 65 73 68 75 72 69 20   nya Abanyeshuri 
+1890	42 61 6b 77 69 79 65 20  28 45 6c 69 67 69 62 6c   Bakwiye (Eligibl
+18a0	65 20 53 74 75 64 65 6e  74 73 29 3a 20 53 69 73   e Students): Sis
+18b0	69 74 65 6d 65 20 69 66  61 74 61 20 61 62 61 6e   iteme ifata aban
+18c0	79 65 73 68 75 72 69 20  62 61 72 69 20 41 43 54   yeshuri bari ACT
+18d0	49 56 45 20 6d 75 20 6d  61 6b 6c 61 73 69 20 79   IVE mu maklasi y
+18e0	61 74 6f 77 65 2c 20 62  61 6b 61 62 61 20 62 69   atowe, bakaba bi
+18f0	67 61 20 69 73 6f 6d 6f  2f 61 6d 61 73 6f 6d 6f   ga isomo/amasomo
+1900	20 61 72 65 62 77 61 20  6e e2 80 99 69 63 79 6f    arebwa n...icyo
+1910	20 6b 69 7a 61 6d 69 6e  69 2e 0d 0a 0d 0a 47 75    kizamini.....Gu
+1920	74 61 68 75 72 61 20 41  6d 61 6b 6f 73 61 20 4d   tahura Amakosa M
+1930	62 6f 67 61 6d 69 7a 69  20 28 48 61 72 64 20 43   bogamizi (Hard C
+1940	6f 6e 66 6c 69 63 74 73  29 3a 20 4e 69 62 61 20   onflicts): Niba 
+1950	75 6d 75 6e 79 65 73 68  75 72 69 20 61 66 69 74   umunyeshuri afit
+1960	65 20 69 62 69 7a 61 6d  69 6e 69 20 62 69 62 69   e ibizamini bibi
+1970	72 69 20 69 63 79 61 72  69 6d 77 65 20 28 6f 76   ri icyarimwe (ov
+1980	65 72 6c 61 70 70 69 6e  67 20 65 78 61 6d 29 2c   erlapping exam),
+1990	20 6e 74 61 73 68 79 69  72 77 61 20 6d 75 20 6e    ntashyirwa mu n
+19a0	74 65 62 65 20 6d 75 20  62 75 72 79 6f 20 62 75   tebe mu buryo bu
+19b0	68 75 73 68 69 6a 65 3b  20 61 73 68 79 69 72 77   hushije; ashyirw
+19c0	61 20 6b 75 20 72 75 74  6f 6e 64 65 20 72 77 e2   a ku rutonde rw.
+19d0	80 99 69 6d 62 6f 67 61  6d 69 7a 69 20 28 63 6f   ..imbogamizi (co
+19e0	6e 66 6c 69 63 74 20 6c  69 73 74 29 20 6e 67 6f   nflict list) ngo
+19f0	20 44 4f 53 20 61 62 69  6b 75 72 69 6b 69 72 61    DOS abikurikira
+1a00	6e 65 2e 0d 0a 0d 0a 47  75 74 65 67 75 72 61 20   ne.....Gutegura 
+1a10	49 6e 74 65 62 65 20 5a  69 73 68 6f 62 6f 72 61   Intebe Zishobora
+1a20	20 47 75 6b 6f 72 65 73  68 77 61 20 28 55 73 61    Gukoreshwa (Usa
+1a30	62 6c 65 20 53 65 61 74  73 20 47 72 69 64 29 3a   ble Seats Grid):
+1a40	20 53 69 73 69 74 65 6d  65 20 69 6b 75 72 61 6d    Sisiteme ikuram
+1a50	6f 20 69 6e 74 65 62 65  20 7a 61 6e 64 69 74 73   o intebe zandits
+1a60	65 68 6f 20 69 73 5f 62  72 6f 6b 65 6e 20 3d 20   eho is_broken = 
+1a70	74 72 75 65 20 63 79 61  6e 67 77 61 20 69 73 5f   true cyangwa is_
+1a80	62 6c 6f 63 6b 65 64 20  3d 20 74 72 75 65 2c 20   blocked = true, 
+1a90	69 6b 61 7a 69 70 61 6e  67 61 20 6b 75 20 6d 75   ikazipanga ku mu
+1aa0	72 6f 6e 67 6f 20 75 6b  75 72 69 6b 69 72 61 6e   rongo ukurikiran
+1ab0	79 65 20 28 72 6f 6f 6d  20 2d 3e 20 72 6f 77 20   ye (room -> row 
+1ac0	2d 3e 20 73 65 61 74 29  20 69 6b 75 72 69 6b 69   -> seat) ikuriki
+1ad0	6a 65 20 61 6d 61 74 65  67 65 6b 6f 20 79 e2 80   je amategeko y..
+1ae0	99 69 6b 69 67 6f 20 28  75 72 75 67 65 72 6f 3a   .ikigo (urugero:
+1af0	20 6b 75 62 61 6e 7a 61  20 69 6e 74 65 62 65 20    kubanza intebe 
+1b00	7a e2 80 99 69 6d 62 65  72 65 20 63 79 61 6e 67   z...imbere cyang
+1b10	77 61 20 69 7a 6f 20 68  61 73 69 20 6b 75 20 62   wa izo hasi ku b
+1b20	61 66 69 74 65 20 75 62  75 6d 75 67 61 29 2e 0d   afite ubumuga)..
+1b30	0a 0d 0a 47 75 68 69 74  61 6d 6f 20 55 6d 75 6e   ...Guhitamo Umun
+1b40	79 65 73 68 75 72 69 20  55 6b 77 69 79 65 20 49   yeshuri Ukwiye I
+1b50	6e 74 65 62 65 20 28 43  6f 6e 73 74 72 61 69 6e   ntebe (Constrain
+1b60	74 2d 42 61 73 65 64 20  50 6c 61 63 65 6d 65 6e   t-Based Placemen
+1b70	74 29 3a 20 41 68 6f 20  67 75 66 61 74 61 20 69   t): Aho gufata i
+1b80	6e 74 65 62 65 20 79 61  20 6d 62 65 72 65 20 69   ntebe ya mbere i
+1b90	67 61 72 61 67 61 72 61  20 62 75 68 75 6d 79 69   garagara buhumyi
+1ba0	2c 20 6b 75 20 6d 77 61  6e 79 61 20 77 e2 80 99   , ku mwanya w...
+1bb0	69 6e 74 65 62 65 20 28  73 65 61 74 29 2c 20 73   intebe (seat), s
+1bc0	69 73 69 74 65 6d 65 20  69 72 65 62 61 20 75 6d   isiteme ireba um
+1bd0	75 6e 79 65 73 68 75 72  69 20 75 74 61 74 65 7a   unyeshuri utatez
+1be0	61 20 61 6d 61 6b 6f 73  61 20 28 6e 74 61 72 69   a amakosa (ntari
+1bf0	20 6b 75 6d 77 65 20 6e  e2 80 99 75 77 6f 20 62    kumwe n...uwo b
+1c00	69 67 61 20 69 73 6f 6d  6f 20 72 69 6d 77 65 20   iga isomo rimwe 
+1c10	69 79 6f 20 61 6d 61 74  65 67 65 6b 6f 20 61 62   iyo amategeko ab
+1c20	69 62 75 7a 61 2c 20 6b  61 6e 64 69 20 6e 74 69   ibuza, kandi nti
+1c30	79 69 63 61 72 61 6e 65  20 6e e2 80 99 75 77 6f   yicarane n...uwo
+1c40	20 62 61 72 69 20 6d 75  20 6b 6c 61 73 69 20 69    bari mu klasi i
+1c50	6d 77 65 20 69 79 6f 20  73 65 70 61 72 61 74 65   mwe iyo separate
+1c60	5f 73 61 6d 65 5f 63 6c  61 73 73 20 79 65 6d 65   _same_class yeme
+1c70	6a 77 65 29 2e 0d 0a 0d  0a 47 75 6b 65 6d 75 72   jwe).....Gukemur
+1c80	61 20 49 6d 62 6f 67 61  6d 69 7a 69 20 5a 69 73   a Imbogamizi Zis
+1c90	69 67 61 79 65 20 28 46  61 6c 6c 62 61 63 6b 20   igaye (Fallback 
+1ca0	26 20 52 65 70 6f 72 74  69 6e 67 29 3a 20 4e 69   & Reporting): Ni
+1cb0	62 61 20 69 6e 74 65 62  65 20 7a 69 64 61 68 61   ba intebe zidaha
+1cc0	67 69 6a 65 20 63 79 61  6e 67 77 61 20 61 6d 61   gije cyangwa ama
+1cd0	74 65 67 65 6b 6f 20 61  6b 6f 6d 65 79 65 20 63   tegeko akomeye c
+1ce0	79 61 6e 65 20 61 62 75  7a 65 20 75 6d 75 6e 79   yane abuze umuny
+1cf0	65 73 68 75 72 69 20 75  68 75 6a 65 20 62 79 6f   eshuri uhuje byo
+1d00	73 65 2c 20 73 69 73 69  74 65 6d 65 20 6e 74 69   se, sisiteme nti
+1d10	68 61 67 61 72 69 6b 61  20 62 79 6f 73 65 3b 20   hagarika byose; 
+1d20	69 73 68 79 69 72 61 20  75 6d 75 6e 79 65 73 68   ishyira umunyesh
+1d30	75 72 69 20 75 73 69 67  61 79 65 20 6d 75 72 69   uri usigaye muri
+1d40	20 75 6e 61 6c 6c 6f 63  61 74 65 64 5f 73 74 75    unallocated_stu
+1d50	64 65 6e 74 73 20 69 6b  61 62 69 6d 65 6e 79 65   dents ikabimenye
+1d60	73 68 61 20 44 4f 53 0d  0a 0d 0a 75 72 61 73 61   sha DOS....urasa
+1d70	62 77 61 20 6b 75 6a 79  61 20 75 73 68 79 69 72   bwa kujya ushyir
+1d80	61 6d 6f 20 61 6d 61 63  61 72 64 20 61 68 6f 61   amo amacard ahoa
+1d90	6b 65 6e 65 77 65 20 6b  61 6e 64 69 20 61 6d 65   kenewe kandi ame
+1da0	7a 65 6e 65 7a 61 20 20  61 6b 61 67 61 72 61 67   zeneza  akagarag
+1db0	61 72 61 20 6e 65 7a 61  20 20 20 68 65 6a 75 72   ara neza   hejur
+1dc0	75 20 2c 6b 61 6e 64 69  20 6e 61 68 61 6b 65 6e   u ,kandi nahaken
+1dd0	65 77 65 20 63 68 61 72  74 20 75 67 61 6b 6f 72   ewe chart ugakor
+1de0	65 73 68 61 20 61 79 75  72 75 7a 69 67 61 20 61   esha ayuruziga a
+1df0	68 6f 62 69 72 69 6e 67  6f 62 77 61 20 6e 64 65   hobiringobwa nde
+1e00	74 73 65 20 6e 61 68 61  67 61 7a 65 20 20 6b 75   tse nahagaze  ku
+1e10	67 69 72 61 6e 67 6f 20  61 6a 79 65 20 61 67 61   girango ajye aga
+1e20	72 61 67 61 7a 61 20 69  62 69 6e 74 75 6e 65 7a   ragaza ibintunez
+1e30	61 20 2c 75 67 61 6b 6f  72 61 20 64 65 73 69 67   a ,ugakora desig
+1e40	6e 20 79 61 62 75 72 69  20 70 61 67 65 20 69 6b   n yaburi page ik
+1e50	61 62 61 20 69 6d 65 7a  65 6e 65 7a 61 20 2c 20   aba imezeneza , 
+1e60	6b 61 6e 64 69 20 75 67  61 6b 6f 72 61 20 73 79   kandi ugakora sy
+1e70	73 74 65 6d 20 69 64 61  66 69 74 65 20 61 6b 61   stem idafite aka
+1e80	6a 61 67 61 72 69 6b 69  20 2c 69 73 61 6e 65 7a   jagariki ,isanez
+1e90	61 20 2c 6b 61 6e 64 69  20 6e 74 75 73 68 79 69   a ,kandi ntushyi
+1ea0	72 65 6d 6f 20 69 62 69  73 6f 62 61 6e 74 75 72   remo ibisobantur
+1eb0	6f 20 62 69 64 61 6b 65  6e 65 77 65 20 20 75 6b   o bidakenewe  uk
+1ec0	6f 72 65 73 68 65 20 69  62 69 66 69 74 65 20 75   oreshe ibifite u
+1ed0	6d 75 6d 61 72 6f 20 67  75 73 61 20 2c 6b 61 6e   mumaro gusa ,kan
+1ee0	64 69 20 73 79 73 74 65  6d 20 69 62 65 20 69 66   di system ibe if
+1ef0	69 74 65 20 73 65 63 75  72 69 74 79 20 2c 69 6b   ite security ,ik
+1f00	69 6e 64 69 20 69 62 65  20 69 72 69 20 72 65 73   indi ibe iri res
+1f10	70 6f 6e 73 69 76 65 0d  0a 0d 0a 6b 61 6e 64 69   ponsive....kandi
+1f20	20 6b 75 72 69 20 62 75  72 69 20 74 61 62 6c 65    kuri buri table
+1f30	20 68 61 7a 61 6a 79 61  20 68 61 62 61 20 68 61    hazajya haba ha
+1f40	72 69 68 6f 20 61 63 74  69 6f 6e 20 69 72 6f 68   riho action iroh
+1f50	6f 20 61 6b 61 6a 69 6a  6f 20 6b 61 20 76 69 65   o akajijo ka vie
+1f60	77 20 49 79 6f 20 75 6b  61 6e 7a 65 68 6f 20 75   w Iyo ukanzeho u
+1f70	68 69 74 61 20 75 62 6f  6e 61 20 62 79 6f 73 65   hita ubona byose
+1f80	20 20 6e 69 62 69 74 61  67 61 72 61 67 61 79 65     nibitagaragaye
+1f90	20 6d 75 72 69 74 61 62  6c 65 20 20 6b 61 6e 64    muritable  kand
+1fa0	69 20 62 69 6b 61 7a 61  20 62 69 72 69 20 6b 75   i bikaza biri ku
+1fb0	72 69 20 70 61 67 65 20  69 6d 65 7a 65 6e 65 7a   ri page imezenez
+1fc0	61 20 69 66 69 74 65 20  64 65 73 69 67 6e 20 69   a ifite design i
+1fd0	74 69 68 6f 20 6c 6f 67  6f 20 79 61 20 73 79 73   tiho logo ya sys
+1fe0	74 65 6d 20 2b 6e 61 6d  65 20 6f 66 20 73 79 73   tem +name of sys
+1ff0	74 65 6d 20 20 20 6e 61  20 70 61 67 65 20 69 66   tem   na page if
+2000	69 74 65 20 61 6d 61 62  61 72 61 20 6e 65 7a 61   ite amabara neza
+2010	20 79 61 20 73 79 73 74  65 6d 20 6b 61 6e 64 69    ya system kandi
+2020	20 68 61 73 69 20 68 61  72 69 20 71 72 63 6f 64    hasi hari qrcod
+2030	65 20 20 20 20 62 79 6f  73 65 20 62 69 6d 65 7a   e    byose bimez
+2040	65 6e 65 7a 61 20 2c 68  61 72 69 6e 61 6b 61 6e   eneza ,harinakan
+2050	64 69 20 6b 61 6e 74 75  20 6b 61 64 65 73 69 67   di kantu kadesig
+2060	6e 20 6b 61 67 61 72 61  67 61 7a 61 20 64 6f 77   n kagaragaza dow
+2070	6e 6c 6f 61 64 20 20 6b  75 62 75 72 79 6f 20 75   nload  kuburyo u
+2080	73 68 6f 62 6f 72 61 20  67 75 68 74 61 20 75 6b   shobora guhta uk
+2090	6f 72 61 20 64 6f 77 6e  6c 6f 61 64 20 70 64 66   ora download pdf
+20a0	20 69 6d 65 7a 65 6e 65  7a 61 20 69 67 61 72 61    imezeneza igara
+20b0	72 61 7a 61 20 69 62 79  6f 20 62 79 6f 73 65 20   raza ibyo byose 
+20c0	6e 6b 75 6b 6f 20 77 61  6b 6f 7a 65 20 76 69 65   nkuko wakoze vie
+20d0	77 20 75 6b 61 62 69 62  6f 6e 61 20 2c 68 61 6b   w ukabibona ,hak
+20e0	61 7a 61 68 6f 20 6e 69  6e 64 69 20 64 65 73 69   azaho nindi desi
+20f0	67 6e 20 79 61 20 73 68  61 72 65 20 69 6d 65 7a   gn ya share imez
+2100	65 6e 65 7a 61 20 6b 75  62 75 72 79 6f 20 75 6d   eneza kuburyo um
+2110	75 6e 74 75 20 61 73 68  6f 62 6f 72 61 20 67 75   untu ashobora gu
+2120	68 69 74 61 20 61 6b 6f  72 61 20 73 68 61 72 65   hita akora share
+2130	20 79 69 79 6f 20 70 64  66 20 69 6d 65 7a 65 6e    yiyo pdf imezen
+2140	65 7a 61 20 20 20 69 67  61 72 61 67 61 72 61 20   eza   igaragara 
+2150	49 79 6f 20 72 65 63 6f  72 64 20 6e 65 7a 61 0d   Iyo record neza.
+2160	0a                                                 .

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import api from '../lib/api';
+import MetricCard from '../components/MetricCard';
 import {
     Calendar, Plus, Loader2, CheckCircle, Clock, Lock, ChevronRight,
     Award, GraduationCap, Users, RefreshCcw, AlertTriangle, X,
@@ -436,13 +437,13 @@ const AcademicYear = ({ user, t = {} }) => {
     return (
         <div className="min-h-screen bg-gray-50">
             {/* Header */}
-            <div className="bg-gradient-to-r from-blue-700 to-blue-800 text-white p-6">
+            <div className="inoni-page-heading bg-gradient-to-r from-blue-700 to-blue-800 p-6 text-white">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                     <div>
-                        <h1 className="text-2xl font-black flex items-center gap-2">
+                        <h1 className="inoni-page-heading-title flex items-center gap-2 font-display">
                             <Calendar size={26} /> Academic Years
                         </h1>
-                        <p className="text-blue-200 text-sm">
+                        <p className="inoni-page-heading-description">
                             Manage academic years, terms, and student promotions
                         </p>
                     </div>
@@ -1083,17 +1084,7 @@ const AcademicYear = ({ user, t = {} }) => {
 };
 
 /* ─── small components ───────────────────────────────────────── */
-const StatCard = ({ icon: Icon, label, value, color }) => (
-    <div className="bg-white rounded-2xl p-4 shadow-sm border border-gray-100 flex items-center gap-3">
-        <div className={`w-12 h-12 rounded-xl flex items-center justify-center ${color}`}>
-            <Icon size={22} />
-        </div>
-        <div>
-            <p className="text-xs text-gray-500 uppercase tracking-wide">{label}</p>
-            <p className="font-black text-lg text-gray-900">{value}</p>
-        </div>
-    </div>
-);
+const StatCard = ({ icon: Icon, label, value, color }) => <MetricCard icon={Icon} label={label} value={value} color={color} />;
 
 const SummaryPill = ({ label, value, color }) => (
     <div className={`rounded-xl p-3 font-bold text-center ${color}`}>

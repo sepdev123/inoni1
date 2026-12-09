@@ -438,10 +438,10 @@ export default function RecruitmentPage({ user, onBack, onLogin, onOpenRelatedSy
         if (section === 'candidates' || section === 'job-test' || section === 'interview') setEditing(null);
       }} />
       <div className="min-w-0">
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-        <div><p className="text-xs font-extrabold uppercase tracking-[.2em] text-blue-700">INONI recruitment</p><h1 className="mt-2 text-3xl font-black tracking-tight text-slate-900">{staffSection === 'overview' ? 'Recruitment overview' : staffSection === 'post-position' ? 'Post a position' : staffSection === 'candidates' ? 'Candidate applications' : staffSection === 'job-test' ? 'Job test questions' : 'Interview management'}</h1><p className="mt-2 text-sm text-slate-500">{staffSection === 'overview' ? 'Review and manage the jobs currently posted.' : staffSection === 'post-position' ? 'Create and publish a new recruitment opportunity.' : staffSection === 'candidates' ? 'Review all applications received across your jobs.' : staffSection === 'job-test' ? 'Prepare questions for candidates applying for a job.' : 'Schedule and manage interviews with shortlisted candidates.'}</p></div>
+      <header className="inoni-page-heading mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl p-4 text-white sm:p-5">
+        <div><p className="inoni-page-heading-eyebrow">INONI recruitment</p><h1 className="inoni-page-heading-title font-display">{staffSection === 'overview' ? 'Recruitment overview' : staffSection === 'post-position' ? 'Post a position' : staffSection === 'candidates' ? 'Candidate applications' : staffSection === 'job-test' ? 'Job test questions' : 'Interview management'}</h1><p className="inoni-page-heading-description">{staffSection === 'overview' ? 'Review and manage the jobs currently posted.' : staffSection === 'post-position' ? 'Create and publish a new recruitment opportunity.' : staffSection === 'candidates' ? 'Review all applications received across your jobs.' : staffSection === 'job-test' ? 'Prepare questions for candidates applying for a job.' : 'Schedule and manage interviews with shortlisted candidates.'}</p></div>
         {staffSection === 'post-position' && !editing && <button type="button" onClick={() => { setEditing({ ...initialPosition }); setManageError(''); setNotice(''); }} className="rounded-xl bg-blue-800 px-5 py-3 text-sm font-extrabold text-white hover:bg-blue-900"><Plus size={16} className="mr-2 inline" />New position</button>}
-      </div>
+      </header>
       {notice && <p role="status" className="mb-4 rounded-xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">{notice}</p>}
       {manageError && <p role="alert" className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">{manageError}</p>}
       {staffSection === 'post-position' && editing && <form onSubmit={savePosition} className="mb-7 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
@@ -611,37 +611,37 @@ function RecruitmentSidebar({ active, onSelect }) {
       ],
     },
   ];
-  return <aside className="h-fit overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm lg:sticky lg:top-5">
-    <div className="bg-gradient-to-br from-[#123b67] to-[#0b6191] px-5 py-5 text-white">
+  return <aside className="inoni-sidebar-panel h-fit rounded-2xl lg:sticky lg:top-5">
+    <div className="inoni-sidebar-panel-header px-5 py-5">
       <div className="flex items-center gap-3">
-        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white/15"><BriefcaseBusiness size={20} /></span>
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-blue-100 bg-white text-blue-800"><BriefcaseBusiness size={20} /></span>
         <div className="min-w-0"><p className="text-[10px] font-extrabold uppercase tracking-[.16em] text-blue-100">Staff workspace</p><h2 className="mt-0.5 truncate text-base font-extrabold">Recruitment</h2></div>
       </div>
-      <p className="mt-4 text-xs leading-5 text-blue-100">Manage job openings and guide candidates through selection.</p>
+      <p className="mt-4 text-xs leading-5">Manage job openings and guide candidates through selection.</p>
     </div>
     <nav aria-label="Recruitment navigation" className="space-y-3 p-3">
       {groups.map((group) => {
         const GroupIcon = group.icon;
         const groupActive = group.items.some(([id]) => id === active);
-        return <section key={group.id} className="rounded-xl bg-slate-50/80 p-1.5">
-          <div className={`flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-xs font-extrabold ${groupActive ? 'text-blue-900' : 'text-slate-500'}`}>
-            <GroupIcon size={16} className={groupActive ? 'text-blue-700' : 'text-slate-400'} />
+        return <section key={group.id} className="inoni-sidebar-panel-group rounded-xl p-1.5">
+          <div className={`flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-xs font-extrabold ${groupActive ? 'text-white' : 'text-blue-100'}`}>
+            <GroupIcon size={16} className={groupActive ? 'text-white' : 'text-blue-200'} />
             <span>{group.label}</span>
           </div>
-          <div className="ml-[19px] space-y-1 border-l border-slate-200 pb-1 pl-2.5 pt-1">
+          <div className="inoni-sidebar-subnav ml-[19px] space-y-1 border-l pb-1 pl-2.5 pt-1">
             {group.items.map(([id, label, Icon, description]) => {
               const selected = active === id;
-              return <button key={id} type="button" onClick={() => onSelect(id)} aria-current={selected ? 'page' : undefined} className={`group flex w-full items-start gap-2.5 rounded-lg px-3 py-2.5 text-left transition ${selected ? 'bg-white text-blue-800 shadow-sm ring-1 ring-blue-100' : 'text-slate-600 hover:bg-white hover:text-slate-900'}`}>
-                <Icon size={16} className={`mt-0.5 shrink-0 ${selected ? 'text-blue-700' : 'text-slate-400 group-hover:text-slate-600'}`} />
-                <span className="min-w-0"><span className="block text-xs font-bold">{label}</span><span className={`mt-0.5 block text-[10px] leading-4 ${selected ? 'text-blue-600' : 'text-slate-400'}`}>{description}</span></span>
-                {selected && <span className="ml-auto mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-blue-600" />}
+              return <button key={id} type="button" onClick={() => onSelect(id)} aria-current={selected ? 'page' : undefined} className={`inoni-sidebar-item group flex w-full items-start gap-2.5 rounded-lg px-3 py-2.5 text-left transition ${selected ? 'is-active' : ''}`}>
+                <Icon size={16} className={`mt-0.5 shrink-0 ${selected ? 'text-white' : 'text-blue-200 group-hover:text-white'}`} />
+                <span className="min-w-0"><span className="block text-xs font-bold">{label}</span><span className={`mt-0.5 block text-[10px] leading-4 ${selected ? 'text-blue-100' : 'text-blue-200'}`}>{description}</span></span>
+                {selected && <span className="ml-auto mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-white" />}
               </button>;
             })}
           </div>
         </section>;
       })}
     </nav>
-    <div className="border-t border-slate-100 px-5 py-3"><p className="text-[10px] font-semibold text-slate-400">INONI · Recruitment</p></div>
+    <div className="border-t border-white/15 px-5 py-3"><p className="text-[10px] font-semibold text-blue-100">INONI · Recruitment</p></div>
   </aside>;
 }
 

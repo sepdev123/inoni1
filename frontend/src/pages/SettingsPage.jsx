@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Activity, AlertCircle, ArrowLeft, Camera, CheckCircle2, KeyRound, Moon, Phone, Save, Shield, Sun, Upload, User } from 'lucide-react';
 import api, { API_ORIGIN } from '../lib/api';
 
-export default function SettingsPage({ user, t, colorMode = 'system', onColorModeChange, onNavigate, onBack, onUserUpdated }) {
+export default function SettingsPage({ user, t, colorMode = 'light', onColorModeChange, onNavigate, onBack, onUserUpdated }) {
     const [form, setForm] = useState({
         fullName: user?.name || '',
         phone: user?.phone || '',
@@ -60,14 +60,14 @@ export default function SettingsPage({ user, t, colorMode = 'system', onColorMod
     return (
         <div className="account-settings-page mx-auto max-w-5xl space-y-6">
             <button onClick={onBack} className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-cyan-800 transition hover:text-cyan-950"><ArrowLeft size={17} />{t.overview}</button>
-            <section className="account-settings-hero relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#17333d] via-[#175365] to-[#168594] p-6 text-white shadow-xl sm:p-8">
+            <section className="account-settings-hero inoni-page-heading relative overflow-hidden rounded-3xl p-6 text-white shadow-xl sm:p-8">
                 <div className="pointer-events-none absolute -right-12 -top-16 h-60 w-60 rounded-full border-[36px] border-white/5" />
                 <div className="relative flex flex-col justify-between gap-6 sm:flex-row sm:items-center">
                     <div className="flex items-center gap-4 sm:gap-5">
                         <div className="grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-2xl border border-white/20 bg-white/10 text-xl font-bold text-teal-100 sm:h-20 sm:w-20 sm:rounded-3xl">
                             {photoSrc ? <img src={photoSrc} alt={`${form.fullName} profile`} className="h-full w-full object-cover" /> : initials}
                         </div>
-                        <div><p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-200">{t.app}</p><h1 className="mt-2 font-display text-3xl font-bold text-white sm:text-4xl">Account settings</h1><p className="mt-2 text-sm leading-6 text-slate-200">Update your personal details, profile photo and account security.</p></div>
+                        <div><p className="inoni-page-heading-eyebrow">{t.app}</p><h1 className="inoni-page-heading-title font-display">Account settings</h1><p className="inoni-page-heading-description">Update your personal details, profile photo and account security.</p></div>
                     </div>
                     <span className="inline-flex w-fit items-center gap-2 rounded-full border border-white/15 bg-white/10 px-4 py-2 text-sm font-bold capitalize text-teal-100"><Shield size={16} />{user?.role?.replaceAll('_', ' ') || 'Account'}</span>
                 </div>
@@ -91,7 +91,7 @@ export default function SettingsPage({ user, t, colorMode = 'system', onColorMod
                 </section>
                 <section className="account-settings-section account-settings-section--appearance">
                     <SectionHeading icon={Moon} title="Appearance" description="Choose how FKAMS should look on this device." />
-                    <div className="mt-6 grid gap-3 sm:grid-cols-3">{[['light', 'Light', Sun, 'A bright, clear workspace'], ['dark', 'Dark', Moon, 'A darker, low-light view'], ['system', 'System', Shield, 'Follow your device setting']].map(([value, label, Icon, description]) => <button type="button" key={value} aria-pressed={colorMode === value} onClick={() => onColorModeChange?.(value)} className={`account-settings-mode ${colorMode === value ? 'account-settings-mode--selected' : ''}`}><span className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-cyan-50 text-cyan-800"><Icon size={18} /></span><span className="text-left"><span className="block font-bold">{label}</span><span className="mt-1 block text-xs font-normal text-slate-500">{description}</span></span></span><span className={`account-settings-radio ${colorMode === value ? 'account-settings-radio--selected' : ''}`} /></button>)}</div>
+                    <div className="mt-6 grid gap-3 sm:grid-cols-2">{[['light', 'Light', Sun, 'Use the standard bright workspace'], ['dark', 'Dark', Moon, 'Use a darker, low-light view']].map(([value, label, Icon, description]) => <button type="button" key={value} aria-pressed={colorMode === value} onClick={() => onColorModeChange?.(value)} className={`account-settings-mode ${colorMode === value ? 'account-settings-mode--selected' : ''}`}><span className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-cyan-50 text-cyan-800"><Icon size={18} /></span><span className="text-left"><span className="block font-bold">{label}</span><span className="mt-1 block text-xs font-normal text-slate-500">{description}</span></span></span><span className={`account-settings-radio ${colorMode === value ? 'account-settings-radio--selected' : ''}`} /></button>)}</div>
                 </section>
                 {['teacher', 'dos', 'admin'].includes(user?.role) && <section className="account-settings-section account-settings-section--audit"><div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center"><SectionHeading icon={Activity} title="Account activity" description="Review weekly logins, active users, login times and logout times." /><button type="button" onClick={() => onNavigate?.('audit')} className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-bold text-white transition hover:bg-emerald-800"><Activity size={17} />Open audit</button></div></section>}
                 <div className="account-settings-savebar"><p className="text-sm text-slate-500">Remember to save your personal detail changes.</p><button disabled={saving} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[#1d7b91] px-6 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#155f70] disabled:cursor-not-allowed disabled:opacity-50"><Save size={17} />{saving ? 'Saving...' : 'Save changes'}</button></div>

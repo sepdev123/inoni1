@@ -202,11 +202,11 @@ export default function DepartmentAttendanceOnLocation({ user, onBack }) {
 
   return <div className="department-attendance-page space-y-6 p-4 sm:p-8">
     <button onClick={onBack} className="flex items-center gap-2 text-sm font-bold text-cyan-700 transition hover:text-cyan-900"><ArrowLeft size={17} />Back</button>
-    <section className="department-attendance-hero relative overflow-hidden rounded-3xl bg-[#17333d] p-6 text-white shadow-xl sm:p-8">
+    <section className="department-attendance-hero inoni-page-heading relative overflow-hidden rounded-3xl p-4 text-white shadow-xl sm:px-7 sm:py-5">
       <div className="pointer-events-none absolute -right-10 -top-20 h-64 w-64 rounded-full bg-cyan-400/10 blur-3xl" />
       <div className="relative flex flex-col items-center gap-5 text-center sm:flex-row sm:items-center sm:justify-between sm:text-left">
-        <div><p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-200">Department attendance</p><h1 className="mt-3 font-display text-3xl font-bold sm:text-4xl">Department attendance on location</h1><p className="mt-3 max-w-2xl text-base leading-7 text-slate-300">Attendance works only inside the administrator’s configured location. Weekends are automatically skipped.</p></div>
-        <span className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl border border-white/10 bg-white/10 text-teal-200"><ShieldCheck size={34} /></span>
+        <div><p className="inoni-page-heading-eyebrow">Department attendance</p><h1 className="inoni-page-heading-title font-display">Department attendance on location</h1><p className="inoni-page-heading-description max-w-2xl">Attendance works only inside the administrator’s configured location. Weekends are automatically skipped.</p></div>
+        <span className="inoni-page-heading-icon grid h-16 w-16 shrink-0 place-items-center rounded-2xl"><ShieldCheck size={34} /></span>
       </div>
     </section>
     {error && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-5 py-4 text-sm font-medium text-rose-700">{error}</div>}

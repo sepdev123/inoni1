@@ -3,6 +3,7 @@ const express = require('express');
 const managementRoles = ['admin', 'school_director', 'school_admin', 'dos', 'doc'];
 const attendanceRoles = [...managementRoles, 'teacher', 'parent'];
 const mathRoles = [...attendanceRoles, 'student'];
+const predictiveRoles = ['admin', 'school_director', 'school_admin', 'dos'];
 const learningRoles = [...mathRoles, 'accountant', 'librarian', 'security_guard'];
 const knowledgeReviewRoles = [...managementRoles, 'teacher'];
 const AI_ENGINE_URL = (process.env.AI_ENGINE_URL || 'http://localhost:8001').replace(/\/+$/, '');
@@ -803,7 +804,7 @@ function createSchoolAIAnalyticsRouter({ pool, requireAuth, authorize, teacherCa
     }
   });
 
-  router.get('/cashflow-forecast', authorize('admin', 'school_director', 'school_admin', 'dos', 'doc', 'accountant'), async (req, res) => {
+  router.get('/cashflow-forecast', authorize(...predictiveRoles), async (req, res) => {
     const schoolId = schoolIdFor(req, res);
     if (!schoolId) return;
     try {
@@ -838,7 +839,7 @@ function createSchoolAIAnalyticsRouter({ pool, requireAuth, authorize, teacherCa
     }
   });
 
-  router.get('/math-attempts', authorize(...mathRoles), async (req, res) => {
+  router.get('/math-attempts', authorize(...predictiveRoles), async (req, res) => {
     const schoolId = schoolIdFor(req, res);
     if (!schoolId) return;
     const params = [schoolId];
@@ -887,7 +888,7 @@ function createSchoolAIAnalyticsRouter({ pool, requireAuth, authorize, teacherCa
     }
   });
 
-  router.get('/math-attempts/:attemptId/questions', authorize(...mathRoles), async (req, res) => {
+  router.get('/math-attempts/:attemptId/questions', authorize(...predictiveRoles), async (req, res) => {
     const schoolId = schoolIdFor(req, res);
     if (!schoolId) return;
     const attemptId = Number(req.params.attemptId);
@@ -934,7 +935,7 @@ function createSchoolAIAnalyticsRouter({ pool, requireAuth, authorize, teacherCa
     }
   });
 
-  router.post('/math-attempts/:attemptId/explain', authorize(...mathRoles), async (req, res) => {
+  router.post('/math-attempts/:attemptId/explain', authorize(...predictiveRoles), async (req, res) => {
     const schoolId = schoolIdFor(req, res);
     if (!schoolId) return;
     const attemptId = Number(req.params.attemptId);

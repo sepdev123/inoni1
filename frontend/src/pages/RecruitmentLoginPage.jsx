@@ -1227,26 +1227,26 @@ function CandidateDashboard({ candidate, applications, loading, error, onBackToR
   return <div className="min-h-screen bg-[#f2f6fc] text-slate-800">
     <div className="flex min-h-screen">
       {sidebarOpen && <button type="button" aria-label="Close sidebar" onClick={() => setSidebarOpen(false)} className="fixed inset-0 z-30 bg-slate-950/50 lg:hidden" />}
-      <aside className={`fixed inset-y-0 left-0 z-40 flex w-[285px] flex-col bg-[#0d2342] text-white shadow-xl transition-transform lg:static lg:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
-        <div className="flex min-h-[94px] items-center justify-between border-b border-white/10 px-5">
-          <div><BrandLogo tone="light" /><p className="ml-[58px] mt-[-2px] text-[10px] font-extrabold uppercase tracking-[.16em] text-blue-200">E-Recruitment · Candidate</p></div>
-          <button type="button" aria-label="Close sidebar" onClick={() => setSidebarOpen(false)} className="rounded-lg p-2 text-blue-100 hover:bg-white/10 lg:hidden"><X size={19} /></button>
+      <aside className={`inoni-sidebar fixed inset-y-0 left-0 z-40 flex w-[285px] flex-col transition-transform lg:static lg:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+        <div className="inoni-sidebar-brand flex min-h-[94px] items-center justify-between border-b border-white/10 px-5">
+          <div><BrandLogo tone="light" /><p className="ml-[58px] mt-[-2px] text-[10px] font-extrabold uppercase tracking-[.16em] text-slate-500">E-Recruitment · Candidate</p></div>
+          <button type="button" aria-label="Close sidebar" onClick={() => setSidebarOpen(false)} className="rounded-lg p-2 text-blue-800 hover:bg-blue-100 lg:hidden"><X size={19} /></button>
         </div>
-        <div className="border-b border-white/10 px-4 py-5">
-          <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[.06] p-3">
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-blue-500 text-sm font-black text-white">{candidate.fullName.slice(0, 1).toUpperCase()}</span>
-            <span className="min-w-0"><span className="block truncate text-sm font-extrabold">{candidate.fullName}</span><span className="mt-0.5 block truncate text-xs text-blue-200">{candidate.email}</span></span>
+        <div className="border-b border-white/15 px-4 py-5">
+          <div className="inoni-sidebar-user flex items-center gap-3 rounded-2xl border p-3">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/15 text-sm font-black text-white">{candidate.fullName.slice(0, 1).toUpperCase()}</span>
+            <span className="min-w-0"><span className="block truncate text-sm font-extrabold">{candidate.fullName}</span><span className="inoni-sidebar-user-muted mt-0.5 block truncate text-xs">{candidate.email}</span></span>
           </div>
         </div>
-        <nav aria-label="Candidate portal navigation" className="flex-1 space-y-1 overflow-y-auto px-3 py-5">
-          <p className="px-3 pb-2 text-[10px] font-extrabold uppercase tracking-[.2em] text-blue-300/70">My area</p>
-          {sections.map(({ id, label, icon: Icon }) => <button key={id} type="button" onClick={() => changeSection(id)} className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left text-sm font-bold transition ${section === id ? 'bg-blue-600 text-white shadow-lg shadow-blue-950/30' : 'text-slate-300 hover:bg-white/10 hover:text-white'}`}><Icon size={18} /><span>{label}</span>{section === id && <ChevronRight size={16} className="ml-auto" />}</button>)}
-          <p className="px-3 pb-2 pt-7 text-[10px] font-extrabold uppercase tracking-[.2em] text-blue-300/70">Recruitment</p>
-          <button type="button" onClick={onTrack} className="flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left text-sm font-bold text-slate-300 transition hover:bg-white/10 hover:text-white"><Search size={18} /><span>Track application</span></button>
-          <p className="px-3 pb-2 pt-7 text-[10px] font-extrabold uppercase tracking-[.2em] text-blue-300/70">Related systems</p>
-          {externalLinks.map(({ label, slug, icon: Icon }) => <button key={slug} type="button" onClick={() => onOpenRelatedSystem(slug)} className="flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left text-sm font-bold text-slate-300 transition hover:bg-white/10 hover:text-white"><Icon size={18} /><span className="min-w-0 flex-1 truncate">{label}</span><ArrowUpRight size={15} /></button>)}
+        <nav aria-label="Candidate portal navigation" className="inoni-sidebar-nav flex-1 space-y-1 overflow-y-auto px-3 py-5">
+          <p className="inoni-sidebar-section px-3 pb-2 text-[10px] font-extrabold uppercase tracking-[.2em]">My area</p>
+          {sections.map(({ id, label, icon: Icon }) => <button key={id} type="button" onClick={() => changeSection(id)} className={`inoni-sidebar-item flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left text-sm font-bold transition ${section === id ? 'is-active' : ''}`}><Icon size={18} className={section === id ? 'text-white' : 'text-blue-100'} /><span>{label}</span>{section === id && <ChevronRight size={16} className="ml-auto" />}</button>)}
+          <p className="inoni-sidebar-section px-3 pb-2 pt-7 text-[10px] font-extrabold uppercase tracking-[.2em]">Recruitment</p>
+          <button type="button" onClick={onTrack} className="inoni-sidebar-item flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left text-sm font-bold transition"><Search size={18} className="text-blue-100" /><span>Track application</span></button>
+          <p className="inoni-sidebar-section px-3 pb-2 pt-7 text-[10px] font-extrabold uppercase tracking-[.2em]">Related systems</p>
+          {externalLinks.map(({ label, slug, icon: Icon }) => <button key={slug} type="button" onClick={() => onOpenRelatedSystem(slug)} className="inoni-sidebar-item flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left text-sm font-bold transition"><Icon size={18} className="text-blue-100" /><span className="min-w-0 flex-1 truncate">{label}</span><ArrowUpRight size={15} className="text-blue-100" /></button>)}
         </nav>
-        <div className="border-t border-white/10 p-3"><button type="button" onClick={onSignOut} className="flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left text-sm font-bold text-blue-100 transition hover:bg-white/10"><LogOut size={18} />Sign out</button></div>
+        <div className="inoni-sidebar-logout p-3"><button type="button" onClick={onSignOut} className="flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left text-sm font-bold transition hover:bg-white/10"><LogOut size={18} />Sign out</button></div>
       </aside>
 
       <div className="min-w-0 flex-1">

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Armchair, Bell, BookOpen, BriefcaseBusiness, Bus, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleDollarSign, Clock3, CreditCard, FileText, GraduationCap, HardDrive, LayoutDashboard, Library, LogOut, Map, Menu, Newspaper, Package, Search, Settings, ShieldCheck, Sparkles, Stethoscope, Utensils, UserCircle, Users, WalletCards, X } from 'lucide-react';
+import { Armchair, Bell, BookOpen, BriefcaseBusiness, Bus, CalendarDays, ChevronDown, ChevronRight, ChevronsLeft, CircleDollarSign, Clock3, CreditCard, ExternalLink, FileText, GraduationCap, HardDrive, LayoutDashboard, Library, LogOut, Map, Menu, Newspaper, Package, Search, Settings, ShieldCheck, Sparkles, Stethoscope, Utensils, UserCircle, Users, WalletCards, X } from 'lucide-react';
 import LanguageSwitcher from './LanguageSwitcher';
-import BrandLogo from './BrandLogo';
 import api, { API_ORIGIN } from '../lib/api';
+import { budgetNavigation, budgetNavigationPages } from '../config/budgetNavigation';
 
 const itemMap = [
   ['add-department', 'addDepartment', BriefcaseBusiness], ['our-programs', 'ourPrograms', BookOpen], ['my-courses', 'myCourses', BookOpen], ['ai-engine', 'aiEngine', Sparkles], ['teacher-plans', 'teacherPlans', BookOpen], ['teacher-plan-review', 'teacherPlanReview', ShieldCheck],
@@ -17,6 +17,15 @@ const paymentChildren = [
   ['payment-category-change', 'Change Payment Category'],
 ];
 const PAYMENT_PAGES = paymentChildren.map(([page]) => page);
+const ATTENDANCE_CHILDREN = [
+  ['attendance-overview', 'Attendance overview'],
+  ['attendance-take', 'Take Attendance'],
+  ['attendance-score', 'Score by student'],
+  ['attendance-report-day', 'Attendance report by day'],
+  ['attendance-report-month', 'Attendance report by month'],
+];
+const AI_ENGINE_BUILD_ROLES = ['teacher', 'dos'];
+const AI_ENGINE_PREDICTIVE_ROLES = ['admin', 'school_director', 'school_admin', 'dos'];
 
 const BUDGET_ROLES = ['admin', 'school_director', 'school_admin', 'accountant'];
 
@@ -47,10 +56,14 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
   const [paymentExpanded, setPaymentExpanded] = useState(PAYMENT_PAGES.includes(activePage) || activePage === 'parent-payment');
   const [libraryExpanded, setLibraryExpanded] = useState(activePage?.startsWith('library'));
   const [healthExpanded, setHealthExpanded] = useState(activePage === 'students-health' || activePage?.startsWith('health-'));
+  const [examAllocationExpanded, setExamAllocationExpanded] = useState(activePage === 'exam-allocation' || activePage?.startsWith('exam-allocation-'));
   const [pocketMoneyExpanded, setPocketMoneyExpanded] = useState(activePage?.startsWith('pocket-money'));
   const [teacherPlansExpanded, setTeacherPlansExpanded] = useState(activePage?.startsWith('teacher-plan-'));
   const [classSubjectExpanded, setClassSubjectExpanded] = useState(activePage?.startsWith('class-subject-'));
   const [salaryExpanded, setSalaryExpanded] = useState(activePage?.startsWith('salary-'));
+  const [attendanceExpanded, setAttendanceExpanded] = useState(activePage === 'attendance' || activePage?.startsWith('attendance-'));
+  const [aiEngineExpandedOverride, setAiEngineExpandedOverride] = useState(null);
+  const [budgetExpanded, setBudgetExpanded] = useState(activePage === 'budget-master' || activePage?.startsWith('budget-master-'));
   const [paymentReminder, setPaymentReminder] = useState(null);
   const dismissedPaymentReminders = useRef(new Set());
   const sidebarNavRef = useRef(null);
@@ -108,6 +121,9 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
     'budget-master': 'Budget',
     'teacher-plans': user?.role === 'dos' ? 'Teacher plan dashboard' : 'Teacher plan',
     'teacher-plan-review': 'Teacher plan review',
+    'ai-engine': 'AI Engine',
+    'ai-engine-build-assessment': 'Build assessment',
+    'ai-engine-predictive': 'Predictive support',
   });
 
   const profileItems = [
@@ -127,12 +143,26 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
   const sidebarWidthClass = sidebarCollapsed ? 'w-[90px]' : 'w-[264px]';
   const mainPaddingClass = sidebarCollapsed ? 'lg:pl-[90px]' : 'lg:pl-[264px]';
   const activeSidebarPage = activePage === 'expenses' ? 'expenses' : activePage;
+  const budgetIsActive = activePage === 'budget-master' || activePage?.startsWith('budget-master-');
+  const activeBudgetRoute = budgetNavigationPages.find((page) => page.id === activePage);
+  const budgetExpandedGroup = activeBudgetRoute?.groupTitle || 'Dashboard';
   const feedingIsActive = activePage?.startsWith('feeding');
   const financeIsActive = ['finance', 'finance-dashboard', 'money-tracking', 'school-fees', 'school-feeding', 'school-transport', 'school-uniform', 'school-materials', 'expenses'].includes(activePage) || (available.includes('finance') && activePage?.startsWith('feeding'));
   const paymentIsActive = PAYMENT_PAGES.includes(activePage) || activePage === 'parent-payment';
   const libraryIsActive = activePage === 'library' || activePage?.startsWith('library-');
   const teacherPlansIsActive = activePage?.startsWith('teacher-plan-');
   const classSubjectIsActive = activePage?.startsWith('class-subject-');
+  const attendanceIsActive = activePage === 'attendance' || activePage?.startsWith('attendance-');
+  const aiEngineIsActive = activePage === 'ai-engine' || activePage?.startsWith('ai-engine-');
+  const aiEngineExpanded = aiEngineExpandedOverride ?? aiEngineIsActive;
+  const aiEngineChildren = [
+    ['ai-engine', 'AI Engine'],
+    ...(AI_ENGINE_BUILD_ROLES.includes(user?.role) ? [['ai-engine-build-assessment', 'Build assessment']] : []),
+    ...(AI_ENGINE_PREDICTIVE_ROLES.includes(user?.role) ? [['ai-engine-predictive', 'Predictive support']] : []),
+  ];
+  const attendanceChildren = ['admin', 'school_admin', 'school_director', 'dos', 'teacher'].includes(user?.role)
+    ? ATTENDANCE_CHILDREN
+    : ATTENDANCE_CHILDREN.filter(([id]) => id !== 'attendance-take');
   const classSubjectChildren = [
     ['class-subject-dashboard', 'Dashboard'],
     ['class-subject-classes', 'Classes'],
@@ -146,6 +176,16 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
       : [['salary-payslips', 'Payslips'], ['salary-reclamations', 'Reclamations']];
   const salaryIsActive = activePage?.startsWith('salary-');
   const healthIsActive = activePage === 'students-health' || activePage?.startsWith('health-');
+  const examAllocationIsActive = activePage === 'exam-allocation' || activePage?.startsWith('exam-allocation-');
+  const examAllocationChildren = ['parent', 'student'].includes(user?.role) ? [] : [
+    ['exam-allocation-dashboard', 'Overview'],
+    ['exam-allocation-rooms', 'Rooms'],
+    ['exam-allocation-sessions', 'Examinations'],
+    ['exam-allocation-settings', 'Allocation settings'],
+    ['exam-allocation-seating', 'Seating plan'],
+    ['exam-allocation-reports', 'Reports'],
+    ['exam-allocation-activity', 'Recent activity'],
+  ];
   const pocketMoneyIsActive = activePage?.startsWith('pocket-money');
   const pocketMoneyChildren = [
     ['pocket-money-dashboard', 'Dashboard'],
@@ -211,12 +251,6 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
     : user?.role === 'teacher'
       ? feedingChildren.filter(([id]) => id === 'feeding-daily')
       : feedingChildren.filter(([id]) => id !== 'feeding-parent' && id !== 'feeding-parent-plans');
-
-  const scrollSidebar = (direction) => {
-    const nav = sidebarNavRef.current;
-    if (!nav) return;
-    nav.scrollBy({ top: direction === 'up' ? -140 : 140, behavior: 'smooth' });
-  };
 
   useEffect(() => {
     const closeProfile = (event) => {
@@ -309,18 +343,8 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
       </div>}
       {mobileOpen && <button aria-label="Close navigation" onClick={() => setMobileOpen(false)} className="fixed inset-0 z-30 bg-slate-900/40 lg:hidden" />}
 
-      <aside className={`fixed inset-y-0 left-0 z-40 flex flex-col border-l-0 border-t-0 border-b-0 border-r border-slate-200 bg-gradient-to-b from-[#dfeff6] via-[#eaf5ff] to-[#f7fbff] px-3 py-5 shadow-[0_20px_40px_rgba(9,90,120,0.15)] backdrop-blur-lg transition-all duration-200 lg:translate-x-0 ${isStudent ? 'student-sidebar' : ''} ${sidebarWidthClass} ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}`}>
-        <div className="flex items-center gap-3 px-1">
-          <BrandLogo tone="light" showName={!sidebarCollapsed} className={sidebarCollapsed ? 'justify-center' : ''} />
-          <button className="ml-auto hidden text-slate-400 hover:text-slate-700 lg:inline-flex" onClick={() => setSidebarCollapsed((value) => !value)} aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
-            {sidebarCollapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}
-          </button>
-          <button className="ml-auto text-slate-400 lg:hidden" onClick={() => setMobileOpen(false)} aria-label="Close"><X size={18} /></button>
-        </div>
-
-        <div className="mt-5 h-px w-full bg-gradient-to-r from-slate-200 via-slate-300 to-slate-200" />
-
-        <div className={`mt-5 flex items-center gap-3 rounded-xl border border-white/70 bg-white/60 p-3 shadow-sm backdrop-blur ${sidebarCollapsed ? 'justify-center px-2' : ''}`}>
+      <aside className={`inoni-sidebar fixed inset-y-0 left-0 z-40 flex flex-col border-r px-0 py-0 shadow-xl transition-all duration-200 lg:translate-x-0 ${sidebarWidthClass} ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+        <div className={`inoni-sidebar-brand flex min-h-[86px] items-center gap-3 px-4 ${sidebarCollapsed ? 'justify-center px-2' : ''}`}>
           {schoolLogoUrl && failedSchoolLogo !== schoolLogoKey
             ? <img
               src={schoolLogoUrl === '/forever.jpg'
@@ -330,18 +354,19 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
                   : `${API_ORIGIN}/${schoolLogoUrl.replace(/^\/+/, '')}`}
               alt={`${currentSchool.schoolName || 'School'} logo`}
               onError={() => setFailedSchoolLogo(schoolLogoKey)}
-              className={`rounded-lg border border-slate-200 bg-white object-contain ${sidebarCollapsed ? 'h-8 w-8' : 'h-9 w-9 sm:h-10 sm:w-10'}`}
+              className={`inoni-sidebar-logo shrink-0 rounded-md bg-white object-contain p-1 ${sidebarCollapsed ? 'h-10 w-10' : 'h-12 w-[4.5rem]'}`}
             />
-            : <span className={`grid shrink-0 place-items-center rounded-lg border border-slate-200 bg-white text-cyan-800 ${sidebarCollapsed ? 'h-8 w-8' : 'h-9 w-9 sm:h-10 sm:w-10'}`}><GraduationCap size={18} /></span>}
+            : <img src="/ishema-mark.png" alt="" aria-hidden="true" className={`inoni-sidebar-logo shrink-0 rounded-md bg-white object-contain p-1 ${sidebarCollapsed ? 'h-10 w-10' : 'h-12 w-[4.5rem]'}`} />}
           {!sidebarCollapsed && (
             <div className="min-w-0 flex-1">
-              <b className="block truncate text-[11px]">{currentSchool?.schoolName || 'School workspace'}</b>
-              <span className="block text-[10px] text-slate-400">{isStudent ? 'Student learning space' : 'School workspace'}</span>
+              <b className="block truncate text-sm font-extrabold">{currentSchool?.schoolName || 'INONI Education System'}</b>
+              <span className="mt-1 block truncate text-[11px] capitalize">{user?.role?.replaceAll('_', ' ') || 'School workspace'}</span>
             </div>
           )}
-          {!sidebarCollapsed && <ChevronDown size={15} className="text-slate-400" />}
+          <button className="ml-auto text-white/80 hover:text-white lg:hidden" onClick={() => setMobileOpen(false)} aria-label="Close navigation"><X size={18} /></button>
         </div>
 
+        <div className="flex min-h-0 flex-1 flex-col px-4 pb-0 pt-5">
         {isStudent && !sidebarCollapsed && (
           <div className="student-welcome-card mt-4 flex items-center gap-3 rounded-2xl border border-white/80 bg-white/70 p-3 shadow-sm">
             <Avatar src={avatarUrl} initials={initials} />
@@ -354,30 +379,97 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
           </div>
         )}
 
-        {!sidebarCollapsed && <p className="mb-2 mt-6 px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">{isStudent ? 'Your learning' : 'Workspace'}</p>}
-
-        <div className="mt-2 flex items-center justify-between gap-2 px-1">
-          <button
-            type="button"
-            onClick={() => scrollSidebar('up')}
-            aria-label="Scroll sidebar up"
-            className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white/70 text-slate-500 shadow-sm transition hover:text-slate-700"
-          >
-            <ChevronUp size={14} />
-          </button>
-          <span className="text-[9px] font-semibold uppercase tracking-[0.18em] text-slate-400">{isStudent ? 'Student menu' : 'Navigate'}</span>
-          <button
-            type="button"
-            onClick={() => scrollSidebar('down')}
-            aria-label="Scroll sidebar down"
-            className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white/70 text-slate-500 shadow-sm transition hover:text-slate-700"
-          >
-            <ChevronDown size={14} />
+        <div className="inoni-sidebar-section flex items-center justify-between gap-2">
+          {!sidebarCollapsed && <p className="text-[10px] font-extrabold uppercase tracking-[0.18em]">{isStudent ? 'Your learning' : 'Workspace'}</p>}
+          <button className={`inoni-sidebar-collapse hidden h-9 w-9 items-center justify-center rounded-xl transition hover:bg-white/10 lg:inline-flex ${sidebarCollapsed ? 'mx-auto' : ''}`} onClick={() => setSidebarCollapsed((value) => !value)} aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
+            {sidebarCollapsed ? <ChevronRight size={17} /> : <ChevronsLeft size={17} />}
           </button>
         </div>
 
-        <nav ref={sidebarNavRef} className="mt-2 space-y-1 overflow-y-auto overscroll-contain pr-1 scrollbar-thin scrollbar-track-transparent scrollbar-thumb-slate-300 scroll-smooth" style={{ maxHeight: 'calc(100vh - 340px)' }}>
-          {navItems.map(([id, _key, Icon]) => id === 'salary' ? (
+        <nav ref={sidebarNavRef} className="inoni-sidebar-nav mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain pr-1 scroll-smooth">
+          {navItems.map(([id, _key, Icon]) => id === 'budget-master' ? (
+            <div key={id} className="space-y-1">
+              <div className="flex items-center gap-1">
+                <button type="button" title={labelById[id]} onClick={() => {
+                  setBudgetExpanded(true);
+                  onNavigate(budgetNavigationPages[0]?.id || 'budget-master');
+                  setMobileOpen(false);
+                }} className={`student-sidebar-link flex min-w-0 flex-1 items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${sidebarCollapsed ? 'justify-center px-2' : ''} ${budgetIsActive ? 'student-sidebar-active bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'student-sidebar-idle text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
+                  <Icon size={17} className={budgetIsActive ? 'text-white' : 'text-slate-500'} />
+                  {!sidebarCollapsed && <span>{labelById[id]}</span>}
+                </button>
+                {!sidebarCollapsed && <button type="button" aria-label={budgetExpanded ? 'Collapse Budget navigation' : 'Expand Budget navigation'} onClick={() => setBudgetExpanded((expanded) => !expanded)} className="rounded-lg p-2 text-slate-500 hover:bg-white/70"><ChevronDown size={14} className={`transition-transform ${budgetExpanded ? 'rotate-180' : ''}`} /></button>}
+              </div>
+              {!sidebarCollapsed && budgetExpanded && <div className="ml-4 space-y-2 border-l border-cyan-200 pl-2">
+                {budgetNavigation.map((group) => {
+                  const GroupIcon = group.icon;
+                  const pages = budgetNavigationPages.filter((page) => page.groupTitle === group.title);
+                  const isExpanded = budgetExpandedGroup === group.title;
+                  return <div key={group.title}>
+                    <button type="button" aria-expanded={isExpanded} onClick={() => {
+                      if (pages[0]) onNavigate(pages[0].id);
+                      setMobileOpen(false);
+                    }} className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[11px] font-bold transition ${isExpanded ? 'text-cyan-900' : 'text-slate-500 hover:bg-white/70 hover:text-slate-800'}`}>
+                      <GroupIcon size={14} /><span className="min-w-0 flex-1">{group.title}</span><ChevronDown size={13} className={`transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+                    </button>
+                    {isExpanded && <div className="ml-2 space-y-1 border-l border-slate-200 pl-2">
+                      {pages.map((page) => <button key={page.id} type="button" onClick={() => {
+                        onNavigate(page.id);
+                        setMobileOpen(false);
+                      }} className={`w-full rounded-lg px-3 py-2 text-left text-[11px] font-semibold transition ${activePage === page.id ? 'bg-cyan-100 text-cyan-900' : 'text-slate-500 hover:bg-white/70 hover:text-slate-800'}`}>{page.label}</button>)}
+                    </div>}
+                  </div>;
+                })}
+              </div>}
+            </div>
+          ) : id === 'ai-engine' ? (
+            <div key={id} className="space-y-1">
+              <div className="flex items-center gap-1">
+                <button type="button" title={labelById[id]} onClick={() => { setAiEngineExpandedOverride(true); onNavigate('ai-engine'); setMobileOpen(false); }} className={`student-sidebar-link flex min-w-0 flex-1 items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${sidebarCollapsed ? 'justify-center px-2' : ''} ${aiEngineIsActive ? 'student-sidebar-active bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'student-sidebar-idle text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
+                  <Icon size={17} className={aiEngineIsActive ? 'text-white' : 'text-slate-500'} />
+                  {!sidebarCollapsed && <span>{labelById[id]}</span>}
+                </button>
+                {!sidebarCollapsed && <button type="button" aria-label={aiEngineExpanded ? 'Collapse AI Engine navigation' : 'Expand AI Engine navigation'} onClick={() => setAiEngineExpandedOverride((expanded) => !(expanded ?? aiEngineIsActive))} className="rounded-lg p-2 text-slate-500 hover:bg-white/70"><ChevronDown size={14} className={`transition-transform ${aiEngineExpanded ? 'rotate-180' : ''}`} /></button>}
+              </div>
+              {!sidebarCollapsed && aiEngineExpanded && <div className="ml-4 space-y-1 border-l border-cyan-200 pl-2">
+                {aiEngineChildren.map(([childId, label]) => <button key={childId} type="button" onClick={() => { onNavigate(childId); setMobileOpen(false); }} className={`w-full rounded-lg px-3 py-2 text-left text-[11px] font-semibold transition ${activePage === childId ? 'bg-cyan-100 text-cyan-900' : 'text-slate-500 hover:bg-white/70 hover:text-slate-800'}`}>{label}</button>)}
+              </div>}
+            </div>
+          ) : id === 'exam-allocation' ? (
+            <div key={id} className="space-y-1">
+              <div className="flex items-center gap-1">
+                <button type="button" title={labelById[id]} onClick={() => {
+                  if (examAllocationChildren.length) {
+                    setExamAllocationExpanded(true);
+                    onNavigate('exam-allocation-dashboard');
+                  } else {
+                    onNavigate('exam-allocation');
+                  }
+                  setMobileOpen(false);
+                }} className={`student-sidebar-link flex min-w-0 flex-1 items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${sidebarCollapsed ? 'justify-center px-2' : ''} ${examAllocationIsActive ? 'student-sidebar-active bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'student-sidebar-idle text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
+                  <Icon size={17} className={examAllocationIsActive ? 'text-white' : 'text-slate-500'} />
+                  {!sidebarCollapsed && <span>{labelById[id]}</span>}
+                </button>
+                {!sidebarCollapsed && examAllocationChildren.length > 0 && <button type="button" aria-label={examAllocationExpanded ? 'Collapse Exam Allocation navigation' : 'Expand Exam Allocation navigation'} onClick={() => setExamAllocationExpanded((expanded) => !expanded)} className="rounded-lg p-2 text-slate-500 hover:bg-white/70"><ChevronDown size={14} className={`transition-transform ${examAllocationExpanded ? 'rotate-180' : ''}`} /></button>}
+              </div>
+              {!sidebarCollapsed && examAllocationChildren.length > 0 && examAllocationExpanded && <div className="ml-4 space-y-1 border-l border-cyan-200 pl-2">
+                {examAllocationChildren.map(([childId, label]) => <button key={childId} type="button" onClick={() => { onNavigate(childId); setMobileOpen(false); }} className={`w-full rounded-lg px-3 py-2 text-left text-[11px] font-semibold transition ${activePage === childId ? 'bg-cyan-100 text-cyan-900' : 'text-slate-500 hover:bg-white/70 hover:text-slate-800'}`}>{label}</button>)}
+              </div>}
+            </div>
+          ) : id === 'attendance' ? (
+            <div key={id} className="space-y-1">
+              <div className="flex items-center gap-1">
+                <button type="button" title="Attendance" onClick={() => { setAttendanceExpanded(true); onNavigate('attendance-overview'); setMobileOpen(false); }} className={`student-sidebar-link flex min-w-0 flex-1 items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${sidebarCollapsed ? 'justify-center px-2' : ''} ${attendanceIsActive ? 'student-sidebar-active bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'student-sidebar-idle text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
+                  <Icon size={17} className={attendanceIsActive ? 'text-white' : 'text-slate-500'} />
+                  {!sidebarCollapsed && <span>{labelById[id]}</span>}
+                </button>
+                {!sidebarCollapsed && <button type="button" aria-label={attendanceExpanded ? 'Collapse Attendance navigation' : 'Expand Attendance navigation'} onClick={() => setAttendanceExpanded((expanded) => !expanded)} className="rounded-lg p-2 text-slate-500 hover:bg-white/70"><ChevronDown size={14} className={`transition-transform ${attendanceExpanded ? 'rotate-180' : ''}`} /></button>}
+              </div>
+              {!sidebarCollapsed && attendanceExpanded && <div className="ml-4 space-y-1 border-l border-cyan-200 pl-2">
+                {attendanceChildren.map(([childId, label]) => <button key={childId} type="button" onClick={() => { onNavigate(childId); setMobileOpen(false); }} className={`w-full rounded-lg px-3 py-2 text-left text-[11px] font-semibold transition ${activePage === childId || (activePage === 'attendance' && childId === 'attendance-overview') ? 'bg-cyan-100 text-cyan-900' : 'text-slate-500 hover:bg-white/70 hover:text-slate-800'}`}>{label}</button>)}
+              </div>}
+            </div>
+          ) : id === 'salary' ? (
             <div key={id} className="space-y-1">
               <div className="flex items-center gap-1">
                 <button type="button" title="Salary" onClick={() => { setSalaryExpanded(true); onNavigate(salaryChildren[0]?.[0] || 'salary-payslips'); setMobileOpen(false); }} className={`student-sidebar-link flex min-w-0 flex-1 items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${sidebarCollapsed ? 'justify-center px-2' : ''} ${salaryIsActive ? 'student-sidebar-active bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'student-sidebar-idle text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
@@ -549,13 +641,12 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
           ))}
         </nav>
 
-        <div className="mt-auto border-t border-slate-200/80 pt-4">
-          {!sidebarCollapsed && (
-            <div className="flex items-center justify-center gap-2 text-[10px] text-slate-400">
-              {isStudent && <span className="student-status-dot" aria-hidden="true" />}
-              <span>{isStudent ? 'Learning space · INONI FKAMS' : 'INONI · FKAMS'}</span>
-            </div>
-          )}
+        <div className="inoni-sidebar-footer mt-auto">
+          <button type="button" onClick={onLogout} title="Back to website" className={`flex min-h-10 w-full items-center gap-3 rounded-lg px-1 text-left text-xs font-medium transition hover:bg-white/10 ${sidebarCollapsed ? 'justify-center' : ''}`}>
+            <ExternalLink size={16} />
+            {!sidebarCollapsed && <span>Back to website</span>}
+          </button>
+        </div>
         </div>
       </aside>
 
@@ -611,11 +702,11 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
           </div>
         </header>
 
-        {!(user?.role === 'admin' && activePage === 'overview') && <div className="border-b border-slate-200/80 bg-slate-50/90 px-5 py-2 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500 sm:px-8">
+        {!['admin', 'school_admin', 'school_director'].includes(user?.role) && <div className="border-b border-slate-200/80 bg-slate-50/90 px-5 py-2 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500 sm:px-8">
           <span className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-slate-600">{currentUrl}</span>
         </div>}
 
-        <div className="flex flex-1 flex-col">{children}</div>
+        <div className={`flex flex-1 flex-col ${['admin', 'school_admin', 'school_director'].includes(user?.role) ? 'inoni-admin-page-content' : user?.role === 'dos' ? 'inoni-dos-page-content' : user?.role === 'teacher' ? 'inoni-teacher-page-content' : user?.role === 'doc' ? 'inoni-doc-page-content' : user?.role === 'accountant' ? 'inoni-accountant-page-content' : user?.role === 'doctor' ? 'inoni-doctor-page-content' : user?.role === 'parent' ? 'inoni-parent-page-content' : user?.role === 'student' ? 'inoni-student-page-content' : user?.role === 'security_guard' ? 'inoni-security-guard-page-content' : user?.role === 'librarian' ? 'inoni-librarian-page-content' : ''}`}>{children}</div>
 
         <footer className="mt-auto border-t border-white/15 bg-[#0d4f98] px-5 py-5 text-center text-[11px] text-blue-100 sm:px-8">
           <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 sm:flex-row">

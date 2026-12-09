@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, ArrowLeft, Brain, CheckCircle2, Cpu, Eye, EyeOff, FilePlus, ImageUp, ListChecks, Loader2, MessageSquareText, Paperclip, Send, Sparkles, XCircle } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ArrowUp, Brain, CheckCircle2, Eye, EyeOff, FilePlus, ListChecks, Loader2, Mic, MicOff, Plus, Sparkles, X, XCircle } from 'lucide-react';
 import api, { API_BASE_URL } from '../lib/api';
 import BookIllustration from '../components/BookIllustration';
 import PredictiveInsightsSection from './PredictiveInsightsSection';
@@ -18,8 +18,13 @@ const questionTypes = [
 
 function normalizeClassName(value) {
     const compact = String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-    const match = compact.match(/^(?:p|primary|level)(\d+)$/);
-    return match ? `p${match[1]}` : compact;
+    const primary = compact.match(/^(?:p|primary|level)(\d+)$/);
+    if (primary) return `p${primary[1]}`;
+    const secondary = compact.match(/^(?:s|secondary|senior)(\d+)$/);
+    if (secondary) return `s${secondary[1]}`;
+    if (/^(nursery|preprimary|preprimary\d*)$/.test(compact)) return 'nursery';
+    if (/^(university|college|tertiary|undergraduate)$/.test(compact)) return 'university';
+    return compact;
 }
 
 function normalizeLabel(value) {
@@ -28,12 +33,15 @@ function normalizeLabel(value) {
 
 const BACKEND_URL = API_BASE_URL;
 
-export default function AIEnginePage({ user, onBack, onNavigate }) {
-    const isLearnerOrParent = ['student', 'parent'].includes(user?.role);
+export default function AIEnginePage({ user, activePage = 'ai-engine', onBack, onNavigate }) {
     const canUseAdvancedTools = ['teacher', 'admin', 'super_admin', 'school_director', 'school_admin', 'dos'].includes(user?.role);
     const canReviewKnowledge = canUseAdvancedTools;
+    const canBuildAssessment = ['teacher', 'dos'].includes(user?.role);
+    const canViewPredictive = ['admin', 'school_director', 'school_admin', 'dos'].includes(user?.role);
     const audienceLabel = user?.role === 'student' ? 'student' : user?.role === 'parent' ? 'parent' : 'teacher';
-    const buildAssessmentRef = useRef(null);
+    const showBuildAssessment = activePage === 'ai-engine-build-assessment' && canBuildAssessment;
+    const showPredictiveSupport = activePage === 'ai-engine-predictive' && canViewPredictive;
+    const showTeacherQa = !showBuildAssessment && !showPredictiveSupport;
     const [status, setStatus] = useState('checking');
     const [localModelReady, setLocalModelReady] = useState(false);
     const [activeAiProvider, setActiveAiProvider] = useState('checking');
@@ -53,20 +61,8 @@ export default function AIEnginePage({ user, onBack, onNavigate }) {
     const [reviewDrafts, setReviewDrafts] = useState({});
     const [showKnowledgeReview, setShowKnowledgeReview] = useState(false);
     const [knowledgeReviewLoading, setKnowledgeReviewLoading] = useState(false);
-    const [memoryClearing, setMemoryClearing] = useState(false);
-    const [chatMessages, setChatMessages] = useState([
-        {
-            role: 'assistant',
-            text: user?.role === 'student'
-                ? 'Hello! I can explain lessons step by step, help you practise, or read a clear picture of your schoolwork. Try: “Explain fractions for P5” or “Help me solve this question and show the steps.”'
-                : user?.role === 'parent'
-                    ? 'Hello! I can explain school topics in simple language and suggest ways to support your child’s learning. Try: “How can I help my child practise reading?” or “Explain fractions simply.” I cannot see private school records here.'
-                    : canUseAdvancedTools
-                        ? 'I use approved curriculum first. If it does not cover your question, I can answer from general knowledge and save a safe, unverified answer to help with related questions later.'
-                        : 'Hello! Write your question below and I will do my best to answer it.',
-        },
-    ]);
-    const [form, setForm] = useState({ subject: 'Mathematics', unit: 'Unit 1', className: 'Level 3', difficulty: 'medium', provider: 'local' });
+    const [chatMessages, setChatMessages] = useState([]);
+    const [form, setForm] = useState({ subject: 'Mathematics', unit: 'Unit 1', className: 'P3', difficulty: 'medium', provider: 'local' });
     const [counts, setCounts] = useState(Object.fromEntries(questionTypes.map(([type, , count]) => [type, count])));
     const selectedProvider = activeAiProvider === 'huggingface' ? 'huggingface' : 'local';
 
@@ -110,8 +106,6 @@ export default function AIEnginePage({ user, onBack, onNavigate }) {
     const totalRequested = useMemo(() => Object.values(counts).reduce((sum, count) => sum + Number(count || 0), 0), [counts]);
     const updateForm = (key, value) => setForm((current) => ({ ...current, [key]: value }));
     const updateCount = (type, value) => setCounts((current) => ({ ...current, [type]: Math.max(0, Math.min(50, Number(value) || 0)) }));
-    const jumpToBuildAssessment = () => buildAssessmentRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-
     const loadKnowledgeGaps = async () => {
         setKnowledgeReviewLoading(true);
         setError('');
@@ -143,20 +137,6 @@ export default function AIEnginePage({ user, onBack, onNavigate }) {
             setError(requestError.response?.data?.error || requestError.message || 'Unable to save this teacher review.');
         } finally {
             setKnowledgeReviewLoading(false);
-        }
-    };
-
-    const clearAccountMemory = async () => {
-        if (!window.confirm('Delete the questions, answers, and personal details the AI has saved for this account? This cannot be undone.')) return;
-        setMemoryClearing(true);
-        setError('');
-        try {
-            await api.delete('/ai-insights/learning/memory');
-            setTrainingMessage('Your private AI memory has been deleted.');
-        } catch (requestError) {
-            setError(requestError.response?.data?.error || requestError.message || 'Unable to clear your private AI memory.');
-        } finally {
-            setMemoryClearing(false);
         }
     };
 
@@ -499,10 +479,8 @@ export default function AIEnginePage({ user, onBack, onNavigate }) {
     };
 
     if (!canUseAdvancedTools) {
-        return <SimpleAIChat
+        return <AIChatExperience
             user={user}
-            onBack={onBack}
-            status={status}
             messages={chatMessages}
             input={chatInput}
             onInputChange={setChatInput}
@@ -510,23 +488,24 @@ export default function AIEnginePage({ user, onBack, onNavigate }) {
             loading={chatLoading}
             error={status === 'offline' ? error : ''}
             onRetry={checkHealth}
+            attachedFile={attachedFile}
+            onAttachedFileChange={(file) => setAttachedFile(file)}
+            onAttachedFileClear={() => setAttachedFile(null)}
         />;
     }
 
-    return <div className="ai-engine-page space-y-7">
-        <button onClick={onBack} className="flex items-center gap-2 text-xs font-bold text-cyan-700 hover:text-cyan-900"><ArrowLeft size={16} />Back to dashboard</button>
-        <section className="rounded-3xl bg-[#102a43] p-6 text-white shadow-xl sm:p-8">
-            <div className="flex flex-col justify-between gap-5 md:flex-row md:items-end">
-                <div className="flex items-center gap-4"><div className="grid h-14 w-14 place-items-center rounded-2xl bg-cyan-400/20 text-cyan-200"><Sparkles size={28} /></div><div><p className="text-[10px] font-bold uppercase tracking-[0.2em] text-cyan-200">{isLearnerOrParent ? 'Learning support' : 'Assessment intelligence'}</p><h1 className="mt-3 font-display text-2xl font-bold sm:text-3xl">{isLearnerOrParent ? 'AI Learning Assistant' : 'AI Engine'}</h1><p className="mt-2 text-sm text-slate-300">{user?.role === 'student' ? 'Ask about lessons, practise a question, or upload a picture of schoolwork to get a step-by-step explanation.' : user?.role === 'parent' ? 'Ask for clear explanations of school topics and practical ways to support your child’s learning.' : 'Generate curriculum-grounded questions for your class and ask follow-up questions with teacher-reviewed context.'}</p></div></div>
-                <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center">
-                    {!isLearnerOrParent && <button type="button" onClick={jumpToBuildAssessment} className="flex items-center justify-center gap-2 rounded-xl bg-cyan-500 px-4 py-2.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[#102a43] shadow-lg shadow-cyan-500/20 transition hover:bg-cyan-400">Build assessment</button>}
-                    {canReviewKnowledge && <button type="button" onClick={loadKnowledgeGaps} disabled={knowledgeReviewLoading} className="flex items-center justify-center gap-2 rounded-xl border border-white/20 px-4 py-2.5 text-[10px] font-bold uppercase tracking-[0.14em] text-white transition hover:bg-white/10 disabled:opacity-60"><ListChecks size={14} />{knowledgeReviewLoading ? 'Loading review queue...' : 'Review AI answers'}</button>}
+    return <div className={`ai-engine-page ${showTeacherQa ? '' : 'space-y-7'}`}>
+        {!showTeacherQa && <>
+            <button onClick={onBack} className="flex items-center gap-2 text-xs font-bold text-cyan-700 hover:text-cyan-900"><ArrowLeft size={16} />Back to dashboard</button>
+            <section className="inoni-page-heading rounded-3xl p-6 text-white shadow-xl sm:p-8">
+                <div className="flex flex-col justify-between gap-5 md:flex-row md:items-end">
+                    <div className="flex items-center gap-4"><div className="inoni-page-heading-icon grid h-14 w-14 place-items-center rounded-2xl"><Sparkles size={28} /></div><h1 className="inoni-page-heading-title font-display">{showBuildAssessment ? 'Build assessment' : 'Predictive support'}</h1></div>
                     <div className={`flex items-center gap-2 rounded-full px-3 py-2 text-xs font-bold ${status === 'online' ? 'bg-emerald-400/20 text-emerald-200' : status === 'checking' ? 'bg-white/10 text-slate-200' : 'bg-rose-400/20 text-rose-200'}`}>{status === 'online' ? <CheckCircle2 size={15} /> : status === 'checking' ? <Loader2 className="animate-spin" size={15} /> : <AlertCircle size={15} />}{status === 'online' ? 'AI Engine online' : status === 'checking' ? 'Checking service' : 'AI Engine offline'}</div>
                 </div>
-            </div>
-        </section>
-        {!isLearnerOrParent && <PredictiveInsightsSection user={user} />}
-        {canReviewKnowledge && showKnowledgeReview && <section className="ai-engine-card ai-engine-card--blue rounded-2xl border border-cyan-200 bg-white p-5 shadow-sm">
+            </section>
+        </>}
+        {showPredictiveSupport && <PredictiveInsightsSection user={user} />}
+        {showTeacherQa && canReviewKnowledge && showKnowledgeReview && <section className="ai-engine-card ai-engine-card--blue rounded-2xl border border-cyan-200 bg-white p-5 shadow-sm">
             <div className="mb-4 flex items-center justify-between gap-3"><div><h2 className="font-display text-base font-bold text-slate-800">Unverified answers</h2><p className="mt-1 text-xs text-slate-500">Review or correct each AI draft. Only approved answers are used for future questions at this school.</p></div><button type="button" onClick={() => setShowKnowledgeReview(false)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600">Close</button></div>
             {knowledgeGaps.length === 0 ? <p className="rounded-xl bg-slate-50 p-4 text-xs text-slate-500">No answers are waiting for review.</p> : <div className="space-y-3">{knowledgeGaps.map((gap) => <article key={gap.id} className="rounded-xl border border-slate-200 bg-slate-50 p-4">
                 <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">{[gap.subject, gap.topic].filter(Boolean).join(' · ') || 'General learning'} · {gap.requester_role}</p>
@@ -535,88 +514,156 @@ export default function AIEnginePage({ user, onBack, onNavigate }) {
                 <div className="mt-3 flex flex-wrap gap-2"><button type="button" disabled={knowledgeReviewLoading} onClick={() => reviewKnowledgeGap(gap, 'approve')} className="flex items-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-[10px] font-bold text-white disabled:opacity-50"><CheckCircle2 size={14} />Approve corrected answer</button><button type="button" disabled={knowledgeReviewLoading} onClick={() => reviewKnowledgeGap(gap, 'reject')} className="flex items-center gap-2 rounded-lg border border-rose-200 bg-white px-3 py-2 text-[10px] font-bold text-rose-700 disabled:opacity-50"><XCircle size={14} />Reject</button></div>
             </article>)}</div>}
         </section>}
-        {error && <div className="flex items-center justify-between rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700"><span>{error}</span><button onClick={() => { setError(''); checkHealth(); }} className="font-bold underline">Retry</button></div>}
-        <section className={`grid gap-5 ${isLearnerOrParent ? '' : 'xl:grid-cols-[0.8fr_1.2fr]'}`}>
+        {error && !showTeacherQa && <div className="flex items-center justify-between rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700"><span>{error}</span><button onClick={() => { setError(''); checkHealth(); }} className="font-bold underline">Retry</button></div>}
+        {(showTeacherQa || showBuildAssessment) && <section className={`grid gap-5 ${showBuildAssessment ? 'xl:grid-cols-[0.8fr_1.2fr]' : ''}`}>
             <div className="space-y-5">
-                {!isLearnerOrParent && <form ref={buildAssessmentRef} onSubmit={generate} className="ai-engine-card ai-engine-card--blue rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                    <div className="mb-5 flex items-center gap-2 text-cyan-700"><Cpu size={18} /><h2 className="font-display text-base font-bold text-slate-800">Build assessment</h2></div>
-                    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-1"><Field label="Subject"><input value={form.subject} onChange={(event) => updateForm('subject', event.target.value)} required /></Field><Field label="Unit"><input value={form.unit} onChange={(event) => updateForm('unit', event.target.value)} placeholder="e.g. Unit 1" required /></Field><Field label="Class"><input value={form.className} onChange={(event) => updateForm('className', event.target.value)} required /></Field><Field label="Difficulty"><select value={form.difficulty} onChange={(event) => updateForm('difficulty', event.target.value)}><option value="easy">Easy</option><option value="medium">Medium</option><option value="strong">Strong</option></select></Field><div className="rounded-xl border border-amber-100 bg-amber-50 p-3 text-[11px] leading-5 text-amber-950"><b>AI provider: {activeAiProvider}</b><br />{activeAiProvider === 'huggingface' ? 'Assessment prompts, approved textbook excerpts, and images you submit in Teacher Q&A are sent to Hugging Face Inference Providers. Attendance, cashflow, and student analytics remain on this server.' : activeAiProvider === 'local_model' ? 'Generative questions and Q&A use your local Ollama model. School prompts and images stay on this server.' : 'Local templates are active. Configure Hugging Face in AI Engine/.env or start Ollama to enable generative AI.'}{localModelReady && activeAiProvider !== 'huggingface' ? ' Ollama is ready.' : ''}</div><Field label="Teacher question document"><input type="file" accept=".docx,.pdf,.txt,.md" onChange={(event) => setQuestionFile(event.target.files?.[0] || null)} className="text-xs" /><button type="button" onClick={uploadQuestionDocument} disabled={!questionFile || training} className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white disabled:bg-slate-300"><Brain size={14} />{training ? 'Evaluating...' : 'Evaluate and train document'}</button></Field></div>
+                {showBuildAssessment && <form onSubmit={generate} className="ai-engine-card ai-engine-card--blue rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-1">
+                        <Field label="Subject"><input value={form.subject} onChange={(event) => updateForm('subject', event.target.value)} required /></Field>
+                        <Field label="Unit"><input value={form.unit} onChange={(event) => updateForm('unit', event.target.value)} placeholder="e.g. Unit 1" required /></Field>
+                        <Field label="Level">
+                            <select value={form.className} onChange={(event) => updateForm('className', event.target.value)} required>
+                                <optgroup label="Nursery">
+                                    <option value="Nursery">Nursery</option>
+                                </optgroup>
+                                <optgroup label="Primary">
+                                    {Array.from({ length: 6 }, (_, index) => <option key={`P${index + 1}`} value={`P${index + 1}`}>P{index + 1}</option>)}
+                                </optgroup>
+                                <optgroup label="Secondary">
+                                    {Array.from({ length: 6 }, (_, index) => <option key={`S${index + 1}`} value={`S${index + 1}`}>S{index + 1}</option>)}
+                                </optgroup>
+                                <optgroup label="Higher education">
+                                    <option value="University">University / Tertiary</option>
+                                </optgroup>
+                            </select>
+                        </Field>
+                        <Field label="Difficulty"><select value={form.difficulty} onChange={(event) => updateForm('difficulty', event.target.value)}><option value="easy">Easy</option><option value="medium">Medium</option><option value="strong">Strong</option></select></Field>
+                        <div className="rounded-xl border border-amber-100 bg-amber-50 p-3 text-[11px] leading-5 text-amber-950"><b>AI provider: {activeAiProvider}</b><br />{activeAiProvider === 'huggingface' ? 'Assessment prompts, approved textbook excerpts, and images you submit in Teacher Q&A are sent to Hugging Face Inference Providers. Attendance, cashflow, and student analytics remain on this server.' : activeAiProvider === 'local_model' ? 'Generative questions and Q&A use your local Ollama model. School prompts and images stay on this server.' : 'Local templates are active. Configure Hugging Face in AI Engine/.env or start Ollama to enable generative AI.'}{localModelReady && activeAiProvider !== 'huggingface' ? ' Ollama is ready.' : ''}</div>
+                        <Field label="Teacher question document"><input type="file" accept=".docx,.pdf,.txt,.md" onChange={(event) => setQuestionFile(event.target.files?.[0] || null)} className="text-xs" /><button type="button" onClick={uploadQuestionDocument} disabled={!questionFile || training} className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white disabled:bg-slate-300"><Brain size={14} />{training ? 'Evaluating...' : 'Evaluate and train document'}</button></Field>
+                    </div>
                     <div className="mt-5 border-t border-slate-100 pt-4"><div className="mb-3 flex items-center justify-between"><p className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">Question mix</p><span className="text-xs font-bold text-cyan-700">{totalRequested} total</span></div><div className="grid gap-2">{questionTypes.map(([type, label]) => <label key={type} className="flex items-center justify-between gap-3 text-xs text-slate-600"><span>{label}</span><input type="number" min="0" max="50" value={counts[type]} onChange={(event) => updateCount(type, event.target.value)} className="w-20 rounded-lg border border-slate-200 px-2 py-2 text-right text-xs" /></label>)}</div></div>
                     <button type="submit" disabled={loading || totalRequested < 1} className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-cyan-700 px-4 py-3 text-xs font-bold text-white transition hover:bg-cyan-800 disabled:cursor-not-allowed disabled:bg-slate-300">{loading && <Loader2 className="animate-spin" size={15} />}{loading ? 'Generating...' : 'Build assessment'}</button>
-                    <p className="mt-3 text-[10px] leading-5 text-slate-400">Requested by {user?.name || 'teacher'}. External questions require teacher review before publishing.</p>
+                    <p className="mt-3 text-[10px] leading-5 text-slate-400">Review generated questions and answers before publishing.</p>
                 </form>}
 
-                <div className={`ai-engine-card ${isLearnerOrParent ? 'ai-engine-card--blue' : 'ai-engine-card--orange'} rounded-2xl border border-slate-200 bg-white p-5 shadow-sm`}>
-                    <div className="mb-4 flex items-center gap-2 text-cyan-700"><MessageSquareText size={18} /><h3 className="font-display text-base font-bold text-slate-800">{isLearnerOrParent ? 'AI learning assistant' : 'Teacher Q&A'}</h3></div>
-                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-cyan-100 bg-cyan-50 px-3 py-2">
-                        <p className="text-[10px] leading-5 text-cyan-900">Prompts and answers are saved privately to this signed-in account, not shared with other accounts. Relevant memory may be sent to the active AI provider when answering a later question.</p>
-                        <button type="button" onClick={clearAccountMemory} disabled={memoryClearing} className="shrink-0 rounded-lg border border-cyan-200 bg-white px-3 py-2 text-[10px] font-bold text-cyan-800 disabled:opacity-50">{memoryClearing ? 'Deleting...' : 'Forget my AI memory'}</button>
-                    </div>
-                    <p className="mb-3 text-[10px] leading-5 text-slate-500">Approved curriculum is used first. If there is no match, AI may answer from general knowledge and save a safe, unverified answer for this school to help with similar questions later. Do not share private school records or contact details.</p>
-                    <div className="space-y-3 rounded-xl bg-slate-50 p-3">
-                        {chatMessages.map((message, index) => (
-                            <div key={`${message.role}-${index}`} className={`rounded-xl px-3 py-2 text-xs leading-6 ${message.role === 'assistant' ? 'bg-white text-slate-700' : 'bg-cyan-700 text-white'}`}>
-                                <div className="whitespace-pre-line">{message.text}</div>
-                            </div>
-                        ))}
-                    </div>
-                    <div className="mt-4 space-y-3">
-                        <label className="flex items-center gap-2 rounded-xl border border-dashed border-slate-200 px-3 py-2 text-[10px] font-bold uppercase tracking-[0.12em] text-slate-500">
-                            <Paperclip size={14} />
-                            <span>{attachedFile ? attachedFile.name : 'Attach an image (JPEG, PNG, WebP)'}</span>
-                            <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setAttachedFile(event.target.files?.[0] || null)} className="hidden" />
-                        </label>
-                        <div className="flex gap-2">
-                            <textarea value={chatInput} onChange={(event) => setChatInput(event.target.value)} placeholder={user?.role === 'student' ? 'Ask about a lesson or a homework step…' : user?.role === 'parent' ? 'Ask how to support your child’s learning…' : 'Ask about the lesson, upload a photo, or request a concept explanation...'} className="min-h-[80px] flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-cyan-500" />
-                        </div>
-                        <div className="flex justify-between gap-2">
-                            <button type="button" onClick={() => setAttachedFile(null)} className="rounded-lg border border-slate-200 px-3 py-2 text-[10px] font-bold text-slate-600">Clear file</button>
-                            <button type="button" onClick={askReferenceQuestion} disabled={chatLoading || !chatInput.trim()} className="flex items-center gap-2 rounded-lg bg-cyan-700 px-3 py-2 text-[10px] font-bold text-white disabled:bg-slate-300">
-                                {chatLoading ? <Loader2 className="animate-spin" size={14} /> : <ImageUp size={14} />}
-                                {chatLoading ? 'Thinking...' : 'Ask AI'}
-                            </button>
-                        </div>
-                    </div>
-                </div>
+                {showTeacherQa && <AIChatExperience
+                    user={user}
+                    messages={chatMessages}
+                    input={chatInput}
+                    onInputChange={setChatInput}
+                    onSubmit={askReferenceQuestion}
+                    loading={chatLoading}
+                    error={error}
+                    onRetry={() => { setError(''); checkHealth(); }}
+                    attachedFile={attachedFile}
+                    onAttachedFileChange={(file) => setAttachedFile(file)}
+                    onAttachedFileClear={() => setAttachedFile(null)}
+                    toolbarAction={canReviewKnowledge && <button type="button" onClick={loadKnowledgeGaps} disabled={knowledgeReviewLoading} className="inline-flex items-center gap-2 text-xs font-semibold text-cyan-800 hover:text-cyan-950 disabled:opacity-60"><ListChecks size={15} />{knowledgeReviewLoading ? 'Loading review queue...' : 'Review AI answers'}</button>}
+                />}
             </div>
 
-            {!isLearnerOrParent && <section className="ai-engine-card ai-engine-card--purple rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="mb-5 flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-display text-base font-bold text-slate-800">Generated questions</h2>{assessment && <p className="mt-1 text-[10px] text-slate-400">{assessment.subject} · {assessment.unit || form.unit} · {assessment.topic || 'Book activities'} · {assessment.difficulty || form.difficulty}</p>}{assessment && <p role="status" className="mt-2 text-[10px] text-amber-700">{assessment.generation_provider === 'huggingface' ? 'Generated with Hugging Face AI. Review every question and answer before use.' : assessment.generation_provider === 'local_model' ? 'Generated by the local model. Review every question and answer before use.' : 'Generated from the local reviewed question bank and templates; generative AI is not currently configured.'}</p>}{trainingMessage && <p className="mt-2 text-[10px] text-emerald-700">{trainingMessage}</p>}</div>{assessment && <div className="flex flex-wrap gap-2"><button onClick={() => { setEditMode((value) => !value); assessment.questions.forEach(beginEdit); }} className="flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[10px] font-bold text-amber-800">{editMode ? 'Finish editing' : 'Edit before upload'}</button><button onClick={() => setShowAnswers((value) => !value)} className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-[10px] font-bold text-slate-600">{showAnswers ? <EyeOff size={14} /> : <Eye size={14} />}{showAnswers ? 'Hide answers' : 'Show answers'}</button><button onClick={trainModel} disabled={training || editMode} className="flex items-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-[10px] font-bold text-white disabled:bg-slate-300"><Brain size={14} />{training ? 'Saving...' : 'Add to training bank'}</button><button onClick={addAssessmentAsTest} disabled={training || editMode} className="flex items-center gap-2 rounded-lg bg-cyan-700 px-3 py-2 text-[10px] font-bold text-white disabled:bg-slate-300"><FilePlus size={14} />Add test</button></div>}</div>{!assessment ? <div className="grid min-h-80 place-items-center rounded-xl border border-dashed border-slate-200 text-center text-xs text-slate-400"><div><Sparkles className="mx-auto mb-3 text-cyan-500" size={28} /><p>Build an assessment or upload a teacher document to generate reviewable questions.</p></div></div> : <div className="space-y-3">{assessment.questions.map((question, index) => <QuestionCard key={question.id || index} question={question} index={index} showAnswers={showAnswers} editMode={editMode} draft={editDrafts[question.id]} onUpdate={updateEdit} onSave={saveEdit} />)}</div>}</section>}
+            {showBuildAssessment && <section className="ai-engine-card ai-engine-card--purple rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="mb-5 flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-display text-base font-bold text-slate-800">Generated questions</h2>{assessment && <p className="mt-1 text-[10px] text-slate-400">{assessment.subject} · {assessment.unit || form.unit} · {assessment.topic || 'Book activities'} · {assessment.difficulty || form.difficulty}</p>}{assessment && <p role="status" className="mt-2 text-[10px] text-amber-700">{assessment.generation_provider === 'huggingface' ? 'Generated with Hugging Face AI. Review every question and answer before use.' : assessment.generation_provider === 'local_model' ? 'Generated by the local model. Review every question and answer before use.' : 'Generated from the local reviewed question bank and templates; generative AI is not currently configured.'}</p>}{trainingMessage && <p className="mt-2 text-[10px] text-emerald-700">{trainingMessage}</p>}</div>{assessment && <div className="flex flex-wrap gap-2"><button onClick={() => { setEditMode((value) => !value); assessment.questions.forEach(beginEdit); }} className="flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[10px] font-bold text-amber-800">{editMode ? 'Finish editing' : 'Edit before upload'}</button><button onClick={() => setShowAnswers((value) => !value)} className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-[10px] font-bold text-slate-600">{showAnswers ? <EyeOff size={14} /> : <Eye size={14} />}{showAnswers ? 'Hide answers' : 'Show answers'}</button><button onClick={trainModel} disabled={training || editMode} className="flex items-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-[10px] font-bold text-white disabled:bg-slate-300"><Brain size={14} />{training ? 'Saving...' : 'Add to training bank'}</button><button onClick={addAssessmentAsTest} disabled={training || editMode} className="flex items-center gap-2 rounded-lg bg-cyan-700 px-3 py-2 text-[10px] font-bold text-white disabled:bg-slate-300"><FilePlus size={14} />Add test</button></div>}</div>{!assessment ? <div className="grid min-h-80 place-items-center rounded-xl border border-dashed border-slate-200 text-center text-xs text-slate-400"><div><Sparkles className="mx-auto mb-3 text-cyan-500" size={28} /><p>Build an assessment to generate reviewable questions.</p></div></div> : <div className="space-y-3">{assessment.questions.map((question, index) => <QuestionCard key={question.id || index} question={question} index={index} showAnswers={showAnswers} editMode={editMode} draft={editDrafts[question.id]} onUpdate={updateEdit} onSave={saveEdit} />)}</div>}</section>}
         </section>
+        }
     </div>;
 }
 
-function SimpleAIChat({ user, onBack, status, messages, input, onInputChange, onSubmit, loading, error, onRetry }) {
+function AIChatExperience({
+    user,
+    messages,
+    input,
+    onInputChange,
+    onSubmit,
+    loading,
+    error,
+    onRetry,
+    attachedFile,
+    onAttachedFileChange,
+    onAttachedFileClear,
+    toolbarAction,
+}) {
+    const [voiceListening, setVoiceListening] = useState(false);
+    const [voiceError, setVoiceError] = useState('');
+    const speechRecognitionRef = useRef(null);
+    const firstName = String(user?.name || user?.fullName || '').trim().split(/\s+/)[0] || 'there';
+
+    useEffect(() => () => speechRecognitionRef.current?.abort(), []);
+
+    const toggleVoiceInput = () => {
+        if (voiceListening) {
+            speechRecognitionRef.current?.stop();
+            return;
+        }
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRecognition) {
+            setVoiceError('Voice input is not supported in this browser.');
+            return;
+        }
+        const recognition = new SpeechRecognition();
+        recognition.lang = navigator.language || 'en-US';
+        recognition.interimResults = false;
+        recognition.onresult = (event) => {
+            const spokenText = Array.from(event.results).map((result) => result[0]?.transcript || '').join(' ').trim();
+            if (spokenText) onInputChange(`${input.trim()} ${spokenText}`.trim());
+        };
+        recognition.onerror = (event) => {
+            setVoiceListening(false);
+            setVoiceError(event.error === 'not-allowed' ? 'Microphone access was denied.' : 'Voice input failed. Try typing instead.');
+        };
+        recognition.onend = () => {
+            setVoiceListening(false);
+            speechRecognitionRef.current = null;
+        };
+        speechRecognitionRef.current = recognition;
+        setVoiceError('');
+        setVoiceListening(true);
+        try {
+            recognition.start();
+        } catch (startError) {
+            speechRecognitionRef.current = null;
+            setVoiceListening(false);
+            setVoiceError(startError.message || 'Unable to start voice input.');
+        }
+    };
+
     const submit = (event) => {
         event.preventDefault();
+        if (!input.trim() || loading) return;
         onSubmit();
     };
-    const title = ['student', 'parent'].includes(user?.role) ? 'AI Learning Assistant' : 'AI Assistant';
-    return <div className="simple-ai-chat-page mx-auto flex min-h-[calc(100vh-8rem)] max-w-4xl flex-col gap-5">
-        <button onClick={onBack} className="inline-flex min-h-11 w-fit items-center gap-2 text-sm font-bold text-cyan-800 transition hover:text-cyan-950"><ArrowLeft size={17} />Back to dashboard</button>
-        <header className="simple-ai-chat-hero relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#17333d] via-[#175365] to-[#168594] p-6 text-white shadow-xl sm:p-8">
-            <div className="pointer-events-none absolute -right-12 -top-16 h-56 w-56 rounded-full border-[34px] border-white/5" />
-            <div className="relative flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-                <div className="flex items-center gap-4"><span className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl border border-white/15 bg-white/10 text-teal-100"><Sparkles size={26} /></span><span><p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-200">Ask and learn</p><h1 className="mt-1 font-display text-3xl font-bold text-white sm:text-4xl">{title}</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-200">Write a question below and the AI will reply. Do not include passwords or private account information.</p></span></div>
-                <span className={`inline-flex w-fit items-center gap-2 rounded-full px-3 py-2 text-xs font-bold ${status === 'online' ? 'bg-emerald-400/20 text-emerald-100' : status === 'checking' ? 'bg-white/10 text-slate-200' : 'bg-rose-400/20 text-rose-100'}`}>{status === 'online' ? <CheckCircle2 size={15} /> : status === 'checking' ? <Loader2 className="animate-spin" size={15} /> : <AlertCircle size={15} />}{status === 'online' ? 'Ready' : status === 'checking' ? 'Connecting' : 'Unavailable'}</span>
-            </div>
-        </header>
-        {error && <div role="alert" className="flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-4 text-sm text-rose-800"><AlertCircle size={18} className="mt-0.5 shrink-0" /><p className="flex-1">{error}</p><button onClick={onRetry} className="shrink-0 font-bold underline underline-offset-2">Retry</button></div>}
-        <section className="ai-engine-card ai-engine-card--blue simple-ai-chat-panel flex min-h-[28rem] flex-1 flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-lg shadow-cyan-950/5">
-            <div className="flex items-center gap-3 border-b border-slate-100 px-5 py-4"><span className="grid h-10 w-10 place-items-center rounded-xl bg-cyan-50 text-cyan-800"><MessageSquareText size={20} /></span><span><h2 className="font-display text-base font-bold text-slate-900">Conversation</h2><p className="text-sm text-slate-500">Ask one question at a time</p></span></div>
-            <div aria-live="polite" className="simple-ai-chat-messages flex-1 space-y-4 overflow-y-auto bg-slate-50/70 p-4 sm:p-6">
-                {messages.map((message, index) => <article key={`${message.role}-${index}`} className={`simple-ai-message ${message.role === 'assistant' ? 'simple-ai-message--assistant' : 'simple-ai-message--user'}`}><p className="mb-1 text-xs font-bold opacity-70">{message.role === 'assistant' ? 'AI assistant' : 'You'}</p><p className="whitespace-pre-wrap text-sm leading-6">{message.text}</p></article>)}
-                {loading && <article className="simple-ai-message simple-ai-message--assistant"><span className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600"><Loader2 className="animate-spin" size={17} />Preparing an answer...</span></article>}
-            </div>
-            <form onSubmit={submit} className="border-t border-slate-100 bg-white p-4 sm:p-5">
-                <label htmlFor="simple-ai-prompt" className="mb-2 block text-sm font-bold text-slate-700">Your question</label>
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                    <textarea id="simple-ai-prompt" value={input} onChange={(event) => onInputChange(event.target.value)} maxLength={2000} rows={3} placeholder={user?.role === 'parent' ? 'Ask a question about learning or supporting your child...' : user?.role === 'student' ? 'Ask about a lesson, topic or homework...' : 'Type your question here...'} className="min-h-24 w-full flex-1 resize-y rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-base leading-6 text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-cyan-600 focus:bg-white focus:ring-4 focus:ring-cyan-100" />
-                    <button type="submit" disabled={loading || !input.trim()} className="inline-flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-cyan-700 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-cyan-800 disabled:cursor-not-allowed disabled:bg-slate-300"><Send size={17} />{loading ? 'Please wait' : 'Send question'}</button>
+
+    return <section className="mx-auto flex min-h-[calc(100vh-11rem)] w-full max-w-5xl flex-col px-4 pb-8 pt-10 text-slate-800 sm:px-6">
+        {toolbarAction && <div className="mb-5 flex justify-end">{toolbarAction}</div>}
+        {messages.length === 0
+            ? <div className="mb-10 pt-2 text-center"><h1 className="font-display text-3xl font-semibold tracking-tight text-slate-800 sm:text-4xl">Hi {firstName}, what&apos;s on your mind?</h1></div>
+            : <div aria-live="polite" className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 overflow-y-auto py-8">
+                {messages.map((message, index) => <article key={`${message.role}-${index}`} className={`max-w-[88%] rounded-2xl border px-4 py-3 text-sm leading-6 shadow-sm sm:max-w-[80%] ${message.role === 'assistant' ? 'self-start border-slate-200 bg-white text-slate-700' : 'self-end border-cyan-700 bg-cyan-700 text-white'}`}>
+                    <p className="mb-1 text-[10px] font-bold uppercase tracking-wide opacity-70">{message.role === 'assistant' ? 'AI' : 'You'}</p>
+                    <p className="whitespace-pre-line">{message.text}</p>
+                </article>)}
+                {loading && <article className="inline-flex items-center gap-2 self-start rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600"><Loader2 className="animate-spin" size={16} />Thinking...</article>}
+            </div>}
+        {error && <div role="alert" className="mx-auto mb-4 flex w-full max-w-5xl items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"><span>{error}</span><button type="button" onClick={onRetry} className="shrink-0 font-bold underline underline-offset-2">Retry</button></div>}
+        <form onSubmit={submit} className="mx-auto w-full max-w-5xl">
+            <div className="rounded-[28px] border border-slate-200 bg-white px-4 pb-3 pt-4 shadow-sm transition focus-within:border-cyan-600 focus-within:ring-4 focus-within:ring-cyan-100 sm:px-6">
+                {attachedFile && <div className="mb-3 inline-flex max-w-full items-center gap-2 rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-700">
+                    <span className="max-w-64 truncate">{attachedFile.name}</span>
+                    <button type="button" aria-label="Remove attached image" onClick={onAttachedFileClear} className="rounded-full p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-800"><X size={14} /></button>
+                </div>}
+                <textarea value={input} onChange={(event) => onInputChange(event.target.value)} maxLength={6000} rows={2} placeholder="Ask anything" className="min-h-16 w-full resize-none bg-transparent px-1 py-1 text-base leading-6 text-slate-800 outline-none placeholder:text-slate-400" />
+                <div className="mt-2 flex items-center justify-between">
+                    <label title="Attach an image" className="grid h-11 w-11 cursor-pointer place-items-center rounded-full bg-slate-100 text-slate-600 transition hover:bg-cyan-50 hover:text-cyan-800">
+                        <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { onAttachedFileChange(event.target.files?.[0] || null); event.target.value = ''; }} className="hidden" />
+                        <Plus size={22} />
+                    </label>
+                    {input.trim()
+                        ? <button type="submit" disabled={loading} aria-label="Send question" className="grid h-11 w-11 place-items-center rounded-full bg-cyan-700 text-white transition hover:bg-cyan-800 disabled:cursor-not-allowed disabled:bg-slate-300"><ArrowUp size={21} /></button>
+                        : <button type="button" onClick={toggleVoiceInput} aria-label={voiceListening ? 'Stop voice input' : 'Start voice input'} title={voiceListening ? 'Stop voice input' : 'Start voice input'} className={`grid h-11 w-11 place-items-center rounded-full transition ${voiceListening ? 'bg-rose-100 text-rose-700' : 'text-slate-600 hover:bg-cyan-50 hover:text-cyan-800'}`}>{voiceListening ? <MicOff size={20} /> : <Mic size={20} />}</button>}
                 </div>
-                <p className="mt-2 text-right text-xs text-slate-400">{input.length}/2000</p>
-            </form>
-        </section>
-    </div>;
+            </div>
+            {voiceError && <p role="alert" className="mt-2 px-3 text-xs text-rose-700">{voiceError}</p>}
+        </form>
+    </section>;
 }
 
 function Field({ label, children }) { return <label className="block"><span className="mb-1 block text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">{label}</span>{<div className="[&>input]:w-full [&>input]:rounded-xl [&>input]:border [&>input]:border-slate-200 [&>input]:px-3 [&>input]:py-3 [&>input]:text-xs [&>input]:outline-none [&>input]:focus:border-cyan-500 [&>select]:w-full [&>select]:rounded-xl [&>select]:border [&>select]:border-slate-200 [&>select]:bg-white [&>select]:px-3 [&>select]:py-3 [&>select]:text-xs">{children}</div>}</label>; }

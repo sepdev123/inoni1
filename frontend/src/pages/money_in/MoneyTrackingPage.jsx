@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowRight, BarChart3, BellRing, CheckCircle2, ChevronLeft, ChevronRight, CircleDollarSign, Download, LoaderCircle, Phone, RefreshCw, Save, Search, TrendingUp, Users, Wallet, X } from 'lucide-react';
+import ChartPair from '../../components/ChartPair';
 import api from '../../lib/api';
 
 const money = (amount) => `${Number(amount || 0).toLocaleString()} RWF`;
@@ -16,28 +17,18 @@ function ChartCard({ id, title, description, icon: Icon, children }) {
   );
 }
 
-function PieChart({ below, meeting }) {
+function PaymentStatusBars({ below, meeting }) {
   const total = below + meeting;
-  const belowPercentage = total ? (below / total) * 100 : 0;
-  return (
-    <div className="flex flex-col items-center gap-5 sm:flex-row">
-      <div
-        role="img"
-        aria-label={`${below} students below the threshold, ${meeting} meeting the threshold`}
-        className="grid h-40 w-40 shrink-0 place-items-center rounded-full shadow-[0_8px_24px_rgba(15,23,42,0.08)]"
-        style={{ background: total ? `conic-gradient(#e11d48 0 ${belowPercentage}%, #0f9f87 ${belowPercentage}% 100%)` : '#e2e8f0' }}
-      >
-        <div className="grid h-28 w-28 place-items-center rounded-full bg-white text-center shadow-inner">
-          <span><strong className="block text-2xl text-slate-800">{total}</strong><span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">tracked</span></span>
-        </div>
-      </div>
-      <div className="space-y-3 text-sm">
-        <p className="flex items-center gap-2"><span className="h-3 w-3 rounded-full bg-rose-600" />Below target <strong className="ml-auto text-slate-900">{below}</strong></p>
-        <p className="flex items-center gap-2"><span className="h-3 w-3 rounded-full bg-emerald-600" />At or above target <strong className="ml-auto text-slate-900">{meeting}</strong></p>
-        {!total && <p className="text-xs text-slate-500">Set a threshold to view the payment progress distribution.</p>}
-      </div>
-    </div>
-  );
+  return <div className="space-y-4">
+    {[
+      ['Below target', below, '#f0444d'],
+      ['At or above target', meeting, '#16b79c'],
+    ].map(([label, value, color]) => <div key={label}>
+      <div className="mb-1.5 flex justify-between text-xs"><span className="font-semibold text-slate-700">{label}</span><strong className="text-slate-900">{value}</strong></div>
+      <div className="h-3 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full" style={{ width: `${total ? value / total * 100 : 0}%`, backgroundColor: color }} /></div>
+    </div>)}
+    {!total && <p className="text-center text-xs text-slate-500">Set a threshold to view payment progress.</p>}
+  </div>;
 }
 
 function CategoryChart({ trend }) {
@@ -56,7 +47,8 @@ function CategoryChart({ trend }) {
   const maximum = Math.max(...totals.map((item) => item.amount), 1);
 
   return (
-    <div className="space-y-4">
+    <ChartPair rows={totals.map((item, index) => ({ label: item.label, value: item.amount, color: ['#1768a9', '#20a8d7', '#8b4ef7', '#f4c900'][index] }))} formatValue={money}>
+      <div className="space-y-4">
       {totals.map((item, index) => (
         <div key={item.category}>
           <div className="mb-1.5 flex items-center justify-between gap-3 text-xs">
@@ -70,7 +62,8 @@ function CategoryChart({ trend }) {
       ))}
       {!totals.some((item) => item.amount > 0) && <p className="pt-2 text-center text-xs text-slate-500">No payments recorded in the last 30 days.</p>}
       <p className="border-t border-slate-100 pt-3 text-center text-[11px] text-slate-500">Collected by category · last 30 days</p>
-    </div>
+      </div>
+    </ChartPair>
   );
 }
 
@@ -84,7 +77,7 @@ function LineChart({ trend }) {
     }
     return [...totals.entries()].sort(([left], [right]) => left.localeCompare(right));
   }, [trend]);
-  if (!daily.length) return <p className="py-10 text-center text-sm text-slate-500">No payments recorded in the last 30 days.</p>;
+  if (!daily.length) return <ChartPair rows={[]}><p className="py-10 text-center text-sm text-slate-500">No payments recorded in the last 30 days.</p></ChartPair>;
 
   const width = 720;
   const height = 200;
@@ -99,7 +92,8 @@ function LineChart({ trend }) {
     y: height - padding - (amount / maximum) * (height - padding * 2),
   }));
   return (
-    <div>
+    <ChartPair rows={daily.map(([date, amount], index) => ({ label: date, value: amount, color: ['#1768a9', '#20a8d7', '#16b79c', '#8b4ef7', '#f4c900'][index % 5] }))} formatValue={money} otherLabel="Other days">
+      <div>
       <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Daily payment collections over the last 30 days" className="h-44 w-full overflow-visible">
         {[0, 1, 2, 3].map((line) => {
           const y = padding + line * ((height - padding * 2) / 3);
@@ -112,7 +106,8 @@ function LineChart({ trend }) {
         <span>{daily[0][0]}</span><span>{daily.at(-1)[0]}</span>
       </div>
       <p className="mt-3 text-center text-xs text-slate-500">Daily collections · last 30 days</p>
-    </div>
+      </div>
+    </ChartPair>
   );
 }
 
@@ -296,7 +291,7 @@ export default function MoneyTrackingPage() {
 
   return (
     <div className="mx-auto w-full max-w-7xl space-y-6 p-4 sm:p-8">
-      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#12356f] via-[#0f4e91] to-[#087caa] p-6 text-white shadow-[0_18px_40px_rgba(17,61,115,0.22)] sm:p-8">
+      <section className="money-tracking-hero relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#12356f] via-[#0f4e91] to-[#087caa] p-6 text-white shadow-[0_18px_40px_rgba(17,61,115,0.22)] sm:p-8">
         <div aria-hidden="true" className="pointer-events-none absolute -right-12 -top-24 h-72 w-72 rounded-full border-[36px] border-white/5" />
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
@@ -342,25 +337,35 @@ export default function MoneyTrackingPage() {
 
       <section className="grid gap-5 lg:grid-cols-2">
         <ChartCard id="money-chart-thresholds" title="Threshold status by category" description="Students below the target compared with those who have met it." icon={BarChart3}>
-          <div className="mb-4 flex flex-wrap gap-4 text-[11px] font-semibold text-slate-600"><span className="flex items-center gap-2"><i className="h-2.5 w-2.5 rounded-full bg-rose-500" />Below target</span><span className="flex items-center gap-2"><i className="h-2.5 w-2.5 rounded-full bg-emerald-500" />At or above target</span></div>
-          <div className="space-y-5">
-            {(dashboard?.categories || []).map((category) => {
-              const total = category.trackedCount || 1;
-              return <div key={category.category}>
-                <div className="mb-2 flex justify-between gap-3 text-xs"><span className="font-semibold text-slate-700">{category.label}</span><span className="text-slate-500">{category.threshold ? `${category.belowCount} below · ${category.aboveCount} met` : 'Set a threshold'}</span></div>
-                <div role="img" aria-label={`${category.label}: ${category.belowCount} below target, ${category.aboveCount} at or above`} className="flex h-3.5 overflow-hidden rounded-full bg-slate-100">
-                  <span className="bg-rose-500 transition-all" style={{ width: `${category.threshold ? (category.belowCount / total) * 100 : 0}%` }} />
-                  <span className="bg-emerald-500 transition-all" style={{ width: `${category.threshold ? (category.aboveCount / total) * 100 : 0}%` }} />
-                </div>
-              </div>;
-            })}
-          </div>
+          <ChartPair
+            rows={(dashboard?.categories || []).map((category) => ({ label: category.label, values: { below: category.belowCount, met: category.aboveCount } }))}
+            series={[{ key: 'below', label: 'Below target', color: '#f0444d' }, { key: 'met', label: 'At or above target', color: '#16b79c' }]}
+          >
+            <div>
+              <div className="mb-4 flex flex-wrap gap-4 text-[11px] font-semibold text-slate-600"><span className="flex items-center gap-2"><i className="h-2.5 w-2.5 rounded-full bg-rose-500" />Below target</span><span className="flex items-center gap-2"><i className="h-2.5 w-2.5 rounded-full bg-emerald-500" />At or above target</span></div>
+              <div className="space-y-5">
+                {(dashboard?.categories || []).map((category) => {
+                  const total = category.trackedCount || 1;
+                  return <div key={category.category}>
+                    <div className="mb-2 flex justify-between gap-3 text-xs"><span className="font-semibold text-slate-700">{category.label}</span><span className="text-slate-500">{category.threshold ? `${category.belowCount} below · ${category.aboveCount} met` : 'Set a threshold'}</span></div>
+                    <div role="img" aria-label={`${category.label}: ${category.belowCount} below target, ${category.aboveCount} at or above`} className="flex h-3.5 overflow-hidden rounded-full bg-slate-100">
+                      <span className="bg-rose-500 transition-all" style={{ width: `${category.threshold ? (category.belowCount / total) * 100 : 0}%` }} />
+                      <span className="bg-emerald-500 transition-all" style={{ width: `${category.threshold ? (category.aboveCount / total) * 100 : 0}%` }} />
+                    </div>
+                  </div>;
+                })}
+              </div>
+            </div>
+          </ChartPair>
         </ChartCard>
 
         <ChartCard id="money-chart-status" title="Overall payment status" description="Share of tracked student and category balances." icon={CircleDollarSign}>
-          <div className="flex min-h-52 flex-col items-center justify-center gap-6 sm:flex-row">
-            <PieChart below={summary.below} meeting={summary.meeting} />
-          </div>
+          <ChartPair rows={[
+            { label: 'Below target', value: summary.below, color: '#f0444d' },
+            { label: 'At or above target', value: summary.meeting, color: '#16b79c' },
+          ]}>
+            <PaymentStatusBars below={summary.below} meeting={summary.meeting} />
+          </ChartPair>
         </ChartCard>
 
         <ChartCard id="money-chart-trend" title="Payment trend" description="Daily payments received during the last 30 days." icon={TrendingUp}>

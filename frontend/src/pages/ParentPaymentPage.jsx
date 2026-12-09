@@ -229,7 +229,7 @@ export default function ParentPaymentPage({ publicAccess = false, schoolCode: in
         <ArrowLeft size={15} />Back
       </button>
 
-      <section className="rounded-3xl bg-[#17333d] p-6 text-white shadow-xl sm:p-8">
+      <section className="rounded-3xl bg-gradient-to-r from-[#09619F] via-[#0966A9] to-[#096BAF] p-6 text-white shadow-xl sm:p-8">
         <div className="flex items-center gap-4">
           <div className="grid h-14 w-14 place-items-center rounded-2xl bg-white/10 text-cyan-100"><CreditCard size={27} /></div>
           <div>

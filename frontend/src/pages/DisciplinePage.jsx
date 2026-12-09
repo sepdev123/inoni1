@@ -131,12 +131,12 @@ export default function DisciplinePage({ user, t, onBack }) {
                 <span aria-hidden="true">←</span> {t.overview}
             </button>
 
-            <section className="relative rounded-3xl bg-[#17333d] p-6 text-center text-white shadow-xl sm:p-8">
-                <p className="text-xs font-bold uppercase tracking-[0.18em] text-teal-200">Student wellbeing</p>
-                <h1 className="mt-2 flex items-center justify-center gap-3 font-display text-3xl font-bold sm:text-4xl">
-                    <Shield size={30} className="text-teal-200" /> Discipline &amp; Behavior
+            <section className="inoni-page-heading relative rounded-3xl p-6 text-center text-white shadow-xl sm:p-8">
+                <p className="inoni-page-heading-eyebrow">Student wellbeing</p>
+                <h1 className="inoni-page-heading-title flex items-center justify-center gap-3 font-display">
+                    <Shield size={30} className="text-amber-300" /> Discipline &amp; Behavior
                 </h1>
-                <p className="mt-3 text-base leading-7 text-slate-300">
+                <p className="inoni-page-heading-description">
                     {isStudent ? 'View your behavior records.' : 'Review and manage student behavior records.'}
                 </p>
                 <div className="mt-5 flex justify-center gap-3 sm:absolute sm:right-8 sm:top-1/2 sm:mt-0 sm:-translate-y-1/2">

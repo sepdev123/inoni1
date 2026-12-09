@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, CircleDollarSign, GraduationCap, LoaderCircle, RefreshCw } from 'lucide-react';
+import ChartPair from '../../components/ChartPair';
 import api from '../../lib/api';
 
 const SCHOOL_FEES_ROLES = ['admin', 'dos', 'accountant', 'parent'];
@@ -10,7 +11,7 @@ function currentAcademicYear(date = new Date()) {
   return `${year}/${year + 1}`;
 }
 
-function SchoolFeesChart({ title, expected, paid, futureUse, chartMode }) {
+function SchoolFeesChart({ title, expected, paid, futureUse }) {
   const expectedAmount = Math.max(Number(expected) || 0, 0);
   const paidAmount = Math.max(Number(paid) || 0, 0);
   const futureUseAmount = Math.max(Number(futureUse) || 0, 0);
@@ -29,57 +30,38 @@ function SchoolFeesChart({ title, expected, paid, futureUse, chartMode }) {
     { label: 'This term income', amount: termIncome, color: '#0891b2', percent: termIncomePercent },
     { label: 'Outstanding', amount: outstanding, color: '#f43f5e', percent: expectedAmount > 0 ? Math.min((outstanding / expectedAmount) * 100, 100) : 0 },
   ];
+  const chartRows = [
+    { label: 'Paid toward expected', value: Math.max(paidAmount - futureUseAmount, 0), color: '#059669' },
+    { label: 'Outstanding', value: outstanding, color: '#f43f5e' },
+    { label: 'Future use', value: futureUseAmount, color: '#f59e0b' },
+  ];
   const titleId = `${title.toLowerCase().replace(/\s+/g, '-')}-chart-title`;
 
   return <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-[0_12px_32px_rgba(15,23,42,0.06)] sm:p-7" aria-labelledby={titleId}>
     <div className="mb-6 flex items-center gap-3">
       <span className="grid h-11 w-11 place-items-center rounded-xl bg-blue-50 text-blue-800"><CircleDollarSign size={21} /></span>
-      <div><h2 id={titleId} className="font-display text-lg font-extrabold text-slate-900">{title}</h2><p className="mt-1 text-xs text-slate-500">Expected, paid and outstanding balances · {chartMode === 'donut' ? 'Donut chart' : 'Bar graph'}</p></div>
+      <div><h2 id={titleId} className="font-display text-lg font-extrabold text-slate-900">{title}</h2><p className="mt-1 text-xs text-slate-500">Expected, paid and outstanding balances</p></div>
     </div>
-    <div role="img" aria-label={`${title}: expected ${money(expectedAmount)}, paid ${money(paidAmount)}, future use ${money(futureUseAmount)}, this term income ${money(termIncome)}, outstanding ${money(outstanding)}`}>
-      {chartMode === 'donut'
-        ? <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-5">
-          {rows.map(({ label, amount, color, percent }) => (
-            <div key={label} className="flex flex-col items-center gap-3 text-center">
-              <div
-                className="grid h-32 w-32 place-items-center rounded-full"
-                style={{
-                  background: label === 'Paid'
-                    ? `conic-gradient(#0891b2 0% ${termIncomePercent}%, #f59e0b ${termIncomePercent}% ${paidPercent}%, #e2e8f0 ${paidPercent}% 100%)`
-                    : `conic-gradient(${color} ${percent}%, #e2e8f0 ${percent}% 100%)`,
-                }}
-                aria-label={`${label}: ${money(amount)}, ${Math.round(percent)}% of expected`}
-              >
-                <div className="grid h-24 w-24 place-items-center rounded-full bg-white px-2 shadow-inner">
-                  <span className="break-all text-sm font-extrabold tabular-nums text-slate-900">{money(amount)}</span>
+    <ChartPair rows={chartRows} formatValue={money}>
+      <div role="img" aria-label={`${title}: expected ${money(expectedAmount)}, paid ${money(paidAmount)}, future use ${money(futureUseAmount)}, this term income ${money(termIncome)}, outstanding ${money(outstanding)}`} className="space-y-5">
+        {rows.map(({ label, amount, color, percent }) => (
+          <div key={label}>
+            <div className="mb-2 flex items-center justify-between gap-3 text-sm">
+              <span className="font-semibold text-slate-700">{label}</span>
+              <span className="text-right font-extrabold tabular-nums text-slate-900">{money(amount)}<span className="ml-2 text-xs font-medium text-slate-500">{Math.round(percent)}%</span></span>
+            </div>
+            <div className="h-3 overflow-hidden rounded-full bg-slate-100">
+              {label === 'Paid'
+                ? <div className="flex h-full transition-[width] duration-700" style={{ width: `${paidPercent}%` }}>
+                  <div className="h-full bg-cyan-600 transition-[width] duration-700" style={{ width: `${paidPercent > 0 ? (termIncomePercent / paidPercent) * 100 : 0}%` }} />
+                  <div className="h-full bg-amber-500 transition-[width] duration-700" style={{ width: `${paidPercent > 0 ? (Math.max(paidPercent - termIncomePercent, 0) / paidPercent) * 100 : 0}%` }} />
                 </div>
-              </div>
-              <div>
-                <p className="text-sm font-bold text-slate-800">{label}</p>
-                <p className="mt-1 text-xs font-medium text-slate-500">{Math.round(percent)}% of expected</p>
-              </div>
+                : <div className="h-full rounded-full transition-[width] duration-700" style={{ width: `${percent}%`, backgroundColor: color }} />}
             </div>
-          ))}
-        </div>
-        : <div className="space-y-5">
-          {rows.map(({ label, amount, color, percent }) => (
-            <div key={label}>
-              <div className="mb-2 flex items-center justify-between gap-3 text-sm">
-                <span className="font-semibold text-slate-700">{label}</span>
-                <span className="text-right font-extrabold tabular-nums text-slate-900">{money(amount)}<span className="ml-2 text-xs font-medium text-slate-500">{Math.round(percent)}%</span></span>
-              </div>
-              <div className="h-3 overflow-hidden rounded-full bg-slate-100">
-                {label === 'Paid'
-                  ? <div className="flex h-full transition-[width] duration-700" style={{ width: `${paidPercent}%` }}>
-                    <div className="h-full bg-cyan-600 transition-[width] duration-700" style={{ width: `${paidPercent > 0 ? (termIncomePercent / paidPercent) * 100 : 0}%` }} />
-                    <div className="h-full bg-amber-500 transition-[width] duration-700" style={{ width: `${paidPercent > 0 ? (Math.max(paidPercent - termIncomePercent, 0) / paidPercent) * 100 : 0}%` }} />
-                  </div>
-                  : <div className="h-full rounded-full transition-[width] duration-700" style={{ width: `${percent}%`, backgroundColor: color }} />}
-              </div>
-            </div>
-          ))}
-        </div>}
-    </div>
+          </div>
+        ))}
+      </div>
+    </ChartPair>
     {futureUseAmount > 0 && <p className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-900">Future use of {money(futureUseAmount)} is removed from Paid before calculating Outstanding.</p>}
   </section>;
 }
@@ -100,16 +82,8 @@ export default function FinanceDashboardPage({ user }) {
   const [transportError, setTransportError] = useState('');
   const [uniformError, setUniformError] = useState('');
   const [materialError, setMaterialError] = useState('');
-  const [chartMode, setChartMode] = useState('donut');
   const canViewSchoolFees = SCHOOL_FEES_ROLES.includes(user?.role);
   const academicYear = currentAcademicYear();
-
-  useEffect(() => {
-    const interval = window.setInterval(() => {
-      setChartMode((current) => current === 'donut' ? 'bar' : 'donut');
-    }, 120000);
-    return () => window.clearInterval(interval);
-  }, []);
 
   const loadSchoolFees = useCallback(async () => {
     const [invoicesResponse, paymentsResponse, settingsResponse, studentsResponse] = await Promise.all([
@@ -458,14 +432,14 @@ export default function FinanceDashboardPage({ user }) {
 
   return (
     <div className="finance-dashboard-page mx-auto w-full max-w-7xl space-y-7 p-4 sm:p-8">
-      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#17333d] via-[#175365] to-[#168594] p-6 text-white shadow-xl sm:p-8">
+      <section className="inoni-page-heading relative overflow-hidden rounded-3xl p-6 text-white shadow-xl sm:p-8">
         <div className="pointer-events-none absolute -right-12 -top-16 h-60 w-60 rounded-full border-[36px] border-white/5" />
         <div className="relative flex items-center gap-4">
           <div className="grid h-16 w-16 place-items-center rounded-2xl border border-white/15 bg-white/10 text-teal-100"><GraduationCap size={30} /></div>
           <div>
-            <p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-200">Finance workspace</p>
-            <h1 className="mt-2 font-display text-3xl font-bold sm:text-4xl">Finance Dashboard</h1>
-            <p className="mt-3 text-base leading-7 text-slate-200">Choose a school finance section to view and manage its records.</p>
+            <p className="inoni-page-heading-eyebrow">Finance workspace</p>
+            <h1 className="inoni-page-heading-title font-display">Finance Dashboard</h1>
+            <p className="inoni-page-heading-description">Choose a school finance section to view and manage its records.</p>
           </div>
         </div>
       </section>
@@ -476,32 +450,32 @@ export default function FinanceDashboardPage({ user }) {
         </div>
         {loading && !fees
           ? <div className="grid min-h-48 place-items-center rounded-3xl border border-slate-200 bg-white"><LoaderCircle className="animate-spin text-blue-800" /></div>
-          : fees && <SchoolFeesChart title="School Fees" expected={fees.expected} paid={fees.paid} futureUse={fees.futureUse} chartMode={chartMode} />}
+          : fees && <SchoolFeesChart title="School Fees" expected={fees.expected} paid={fees.paid} futureUse={fees.futureUse} />}
         {feedingError && <div role="alert" className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"><AlertTriangle size={16} />{feedingError}</div>}
         {feedingLoading && !feedingFees
           ? <div className="grid min-h-48 place-items-center rounded-3xl border border-slate-200 bg-white"><LoaderCircle className="animate-spin text-blue-800" /></div>
-          : feedingFees && <SchoolFeesChart title="School Feeding" expected={feedingFees.expected} paid={feedingFees.paid} futureUse={feedingFees.futureUse} chartMode={chartMode} />}
+          : feedingFees && <SchoolFeesChart title="School Feeding" expected={feedingFees.expected} paid={feedingFees.paid} futureUse={feedingFees.futureUse} />}
         <div className="flex justify-end">
           <button type="button" onClick={() => void refreshSchoolFeeding()} disabled={feedingLoading} aria-label="Refresh School Feeding chart" className="grid h-10 w-10 place-items-center rounded-xl border border-slate-200 text-slate-600 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-800 disabled:opacity-50"><RefreshCw size={16} className={feedingLoading ? 'animate-spin' : ''} /></button>
         </div>
         {transportError && <div role="alert" className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"><AlertTriangle size={16} />{transportError}</div>}
         {transportLoading && !transportFees
           ? <div className="grid min-h-48 place-items-center rounded-3xl border border-slate-200 bg-white"><LoaderCircle className="animate-spin text-blue-800" /></div>
-          : transportFees && <SchoolFeesChart title="Transport" expected={transportFees.expected} paid={transportFees.paid} futureUse={transportFees.futureUse} chartMode={chartMode} />}
+          : transportFees && <SchoolFeesChart title="Transport" expected={transportFees.expected} paid={transportFees.paid} futureUse={transportFees.futureUse} />}
         <div className="flex justify-end">
           <button type="button" onClick={() => void refreshTransportFees()} disabled={transportLoading} aria-label="Refresh Transport chart" className="grid h-10 w-10 place-items-center rounded-xl border border-slate-200 text-slate-600 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-800 disabled:opacity-50"><RefreshCw size={16} className={transportLoading ? 'animate-spin' : ''} /></button>
         </div>
         {uniformError && <div role="alert" className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"><AlertTriangle size={16} />{uniformError}</div>}
         {uniformLoading && !uniformFees
           ? <div className="grid min-h-48 place-items-center rounded-3xl border border-slate-200 bg-white"><LoaderCircle className="animate-spin text-blue-800" /></div>
-          : uniformFees && <SchoolFeesChart title="School Uniform" expected={uniformFees.expected} paid={uniformFees.paid} futureUse={uniformFees.futureUse} chartMode={chartMode} />}
+          : uniformFees && <SchoolFeesChart title="School Uniform" expected={uniformFees.expected} paid={uniformFees.paid} futureUse={uniformFees.futureUse} />}
         <div className="flex justify-end">
           <button type="button" onClick={() => void refreshUniformFees()} disabled={uniformLoading} aria-label="Refresh School Uniform chart" className="grid h-10 w-10 place-items-center rounded-xl border border-slate-200 text-slate-600 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-800 disabled:opacity-50"><RefreshCw size={16} className={uniformLoading ? 'animate-spin' : ''} /></button>
         </div>
         {materialError && <div role="alert" className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"><AlertTriangle size={16} />{materialError}</div>}
         {materialLoading && !materialFees
           ? <div className="grid min-h-48 place-items-center rounded-3xl border border-slate-200 bg-white"><LoaderCircle className="animate-spin text-blue-800" /></div>
-          : materialFees && <SchoolFeesChart title="School Material" expected={materialFees.expected} paid={materialFees.paid} futureUse={materialFees.futureUse} chartMode={chartMode} />}
+          : materialFees && <SchoolFeesChart title="School Material" expected={materialFees.expected} paid={materialFees.paid} futureUse={materialFees.futureUse} />}
         <div className="flex justify-end">
           <button type="button" onClick={() => void refreshMaterialFees()} disabled={materialLoading} aria-label="Refresh School Material chart" className="grid h-10 w-10 place-items-center rounded-xl border border-slate-200 text-slate-600 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-800 disabled:opacity-50"><RefreshCw size={16} className={materialLoading ? 'animate-spin' : ''} /></button>
         </div>

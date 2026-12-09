@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Download, ListOrdered, LoaderCircle, RefreshCw, School, TrendingUp, Trophy, Users } from 'lucide-react';
+import ChartPair from './ChartPair';
 import api from '../lib/api';
 
 const periods = [
@@ -253,7 +254,8 @@ function TermTrendChart({ rows }) {
         x: left + (rows.length === 1 ? chartWidth / 2 : (index * chartWidth) / Math.max(rows.length - 1, 1)),
         y: row.average == null ? null : top + ((100 - Number(row.average)) / 100) * chartHeight,
     }));
-    return <div className="mt-2">
+    return <ChartPair rows={rows.map((row) => ({ label: periods.find((item) => item.value === row.term)?.label || row.term, value: row.average ?? 0 }))}>
+      <div className="mt-2">
         <svg viewBox={`0 0 ${width} 190`} role="img" aria-label="Average result for each approved term" className="h-52 w-full">
             {[0, 25, 50, 75, 100].map((value) => {
                 const y = top + ((100 - value) / 100) * chartHeight;
@@ -273,14 +275,16 @@ function TermTrendChart({ rows }) {
             </g>)}
         </svg>
         {!rows.some((row) => row.average != null) && <p className="text-center text-xs text-slate-500">Approved term averages will appear here.</p>}
-    </div>;
+      </div>
+    </ChartPair>;
 }
 
 function ClassPassChart({ rows, selectedId, onSelect }) {
     const width = Math.max(440, rows.length * 68);
     const top = 18;
     const height = 145;
-    return <div className="mt-2 overflow-x-auto">
+    return <ChartPair rows={rows.map((row) => ({ label: row.className, passRate: row.passRate, color: String(row.classId) === String(selectedId) ? '#164e9b' : '#22a477' }))}>
+      <div className="mt-2 overflow-x-auto">
         <svg viewBox={`0 0 ${width} 190`} role="img" aria-label="Student pass rate by class" className="h-52 min-w-full">
             {[0, 50, 100].map((value) => {
                 const y = top + ((100 - value) / 100) * height;
@@ -303,7 +307,8 @@ function ClassPassChart({ rows, selectedId, onSelect }) {
             })}
         </svg>
         {!rows.length && <p className="text-center text-xs text-slate-500">No class results to chart.</p>}
-    </div>;
+      </div>
+    </ChartPair>;
 }
 
 function RankingTable({ rows, loading }) {
