@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import api, { API_ORIGIN } from '../lib/api';
 
-const MANAGER_ROLES = ['admin', 'school_admin', 'school_director', 'dos'];
+const MANAGER_ROLES = ['school_admin', 'school_director', 'dos'];
 
 function mediaUrl(url) {
   return url && url.startsWith('/') ? `${API_ORIGIN}${url}` : url;

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { BookOpen, Boxes, ChartNoAxesCombined, CircleDollarSign, Library, Plus, RefreshCw } from 'lucide-react';
+import OverviewMetricCard from '../components/OverviewMetricCard';
 import api from '../lib/api';
 import DigitalLibraryPage from './DigitalLibraryPage';
 
-const managers = ['admin', 'super_admin', 'school_admin', 'school_director', 'dos', 'librarian'];
+const managers = ['school_admin', 'super_admin', 'school_director', 'dos', 'librarian'];
 const managementSections = [
   ['library', 'Dashboard'], ['library-books', 'Book catalog'], ['library-categories', 'Categories'],
   ['library-copies', 'Copies & inventory'], ['library-members', 'Members'], ['library-loans', 'Loans & returns'],
@@ -18,11 +19,8 @@ const basicSections = [
 const fieldClass = 'mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-100';
 
 function Metric({ label, value, icon: Icon, color }) {
-  return <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-    <span className={`grid h-10 w-10 place-items-center rounded-xl ${color}`}><Icon size={19} /></span>
-    <p className="mt-4 text-sm font-medium text-slate-500">{label}</p>
-    <p className="mt-1 text-2xl font-bold text-slate-800">{Number(value || 0).toLocaleString()}</p>
-  </div>;
+  const tone = color?.includes('emerald') ? 'emerald' : color?.includes('amber') ? 'amber' : color?.includes('violet') ? 'violet' : 'blue';
+  return <OverviewMetricCard label={label} value={Number(value || 0).toLocaleString()} icon={Icon} tone={tone} />;
 }
 
 function Table({ columns, rows, empty = 'No records found.' }) {

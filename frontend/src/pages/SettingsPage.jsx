@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Activity, AlertCircle, ArrowLeft, Camera, CheckCircle2, KeyRound, Moon, Phone, Save, Shield, Sun, Upload, User } from 'lucide-react';
 import api, { API_ORIGIN } from '../lib/api';
+import roleDisplayName from '../lib/roleDisplayName';
 
 export default function SettingsPage({ user, t, colorMode = 'light', onColorModeChange, onNavigate, onBack, onUserUpdated }) {
     const [form, setForm] = useState({
@@ -69,14 +70,14 @@ export default function SettingsPage({ user, t, colorMode = 'light', onColorMode
                         </div>
                         <div><p className="inoni-page-heading-eyebrow">{t.app}</p><h1 className="inoni-page-heading-title font-display">Account settings</h1><p className="inoni-page-heading-description">Update your personal details, profile photo and account security.</p></div>
                     </div>
-                    <span className="inline-flex w-fit items-center gap-2 rounded-full border border-white/15 bg-white/10 px-4 py-2 text-sm font-bold capitalize text-teal-100"><Shield size={16} />{user?.role?.replaceAll('_', ' ') || 'Account'}</span>
+                    <span className="inline-flex w-fit items-center gap-2 rounded-full border border-white/15 bg-white/10 px-4 py-2 text-sm font-bold capitalize text-teal-100"><Shield size={16} />{roleDisplayName(user?.role) || 'Account'}</span>
                 </div>
             </section>
             {status && <div role="status" className={`flex items-center gap-3 rounded-2xl border px-4 py-4 text-sm font-semibold ${status.type === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-rose-200 bg-rose-50 text-rose-800'}`}>{status.type === 'success' ? <CheckCircle2 size={19} /> : <AlertCircle size={19} />}{status.text}</div>}
             <form onSubmit={submit} className="space-y-5">
                 <section className="account-settings-section account-settings-section--profile">
                     <SectionHeading icon={User} title="Personal information" description="Keep your contact details up to date." />
-                    <div className="mt-6 grid gap-4 sm:grid-cols-2"><Field label="Full name" value={form.fullName} onChange={update('fullName')} required /><Field label="Phone number" value={form.phone} onChange={update('phone')} icon={Phone} /><ReadOnly label="Email address" value={user?.email} /><ReadOnly label="Account role" value={user?.role} icon={Shield} /></div>
+                    <div className="mt-6 grid gap-4 sm:grid-cols-2"><Field label="Full name" value={form.fullName} onChange={update('fullName')} required /><Field label="Phone number" value={form.phone} onChange={update('phone')} icon={Phone} /><ReadOnly label="Email address" value={user?.email} /><ReadOnly label="Account role" value={roleDisplayName(user?.role)} icon={Shield} /></div>
                     <div className="account-settings-photo mt-6">
                         <div className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-2xl bg-white text-lg font-bold text-cyan-800 shadow-sm">{photoSrc ? <img src={photoSrc} alt="" className="h-full w-full object-cover" /> : initials}</div>
                         <div className="min-w-0 flex-1"><p className="font-bold text-slate-800">Profile photo</p><p className="mt-1 text-sm text-slate-500">Choose an image from your device or take a new one.</p></div>
@@ -93,7 +94,7 @@ export default function SettingsPage({ user, t, colorMode = 'light', onColorMode
                     <SectionHeading icon={Moon} title="Appearance" description="Choose how FKAMS should look on this device." />
                     <div className="mt-6 grid gap-3 sm:grid-cols-2">{[['light', 'Light', Sun, 'Use the standard bright workspace'], ['dark', 'Dark', Moon, 'Use a darker, low-light view']].map(([value, label, Icon, description]) => <button type="button" key={value} aria-pressed={colorMode === value} onClick={() => onColorModeChange?.(value)} className={`account-settings-mode ${colorMode === value ? 'account-settings-mode--selected' : ''}`}><span className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-cyan-50 text-cyan-800"><Icon size={18} /></span><span className="text-left"><span className="block font-bold">{label}</span><span className="mt-1 block text-xs font-normal text-slate-500">{description}</span></span></span><span className={`account-settings-radio ${colorMode === value ? 'account-settings-radio--selected' : ''}`} /></button>)}</div>
                 </section>
-                {['teacher', 'dos', 'admin'].includes(user?.role) && <section className="account-settings-section account-settings-section--audit"><div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center"><SectionHeading icon={Activity} title="Account activity" description="Review weekly logins, active users, login times and logout times." /><button type="button" onClick={() => onNavigate?.('audit')} className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-bold text-white transition hover:bg-emerald-800"><Activity size={17} />Open audit</button></div></section>}
+                {['teacher', 'dos', 'school_admin', 'school_director'].includes(user?.role) && <section className="account-settings-section account-settings-section--audit"><div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center"><SectionHeading icon={Activity} title="Account activity" description="Review weekly logins, active users, login times and logout times." /><button type="button" onClick={() => onNavigate?.('audit')} className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-bold text-white transition hover:bg-emerald-800"><Activity size={17} />Open audit</button></div></section>}
                 <div className="account-settings-savebar"><p className="text-sm text-slate-500">Remember to save your personal detail changes.</p><button disabled={saving} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[#1d7b91] px-6 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#155f70] disabled:cursor-not-allowed disabled:opacity-50"><Save size={17} />{saving ? 'Saving...' : 'Save changes'}</button></div>
             </form>
         </div>

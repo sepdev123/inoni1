@@ -191,7 +191,7 @@ function createRecruitmentRouter({ pool, requireAuth, authorize, allowAuthentica
   });
   const uploadedApplicationFiles = (req) => Object.values(req.files || {}).flat();
   const removeApplicationFiles = async (req) => Promise.all(uploadedApplicationFiles(req).map((file) => fs.promises.rm(file.path, { force: true })));
-  const roleAccess = authorize('admin', 'doc');
+  const roleAccess = authorize('school_admin', 'doc');
   const candidateLoginAttempts = new Map();
   const requireCandidate = (req, res, next) => {
     if (!jwtSecret) return res.status(503).json({ error: 'Candidate sign-in is not configured.' });

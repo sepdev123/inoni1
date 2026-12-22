@@ -3,6 +3,7 @@ import {
   Bus, CalendarDays, CircleDollarSign, MapPin, Navigation,
   ShieldCheck, Users,
 } from 'lucide-react';
+import OverviewMetricCard from '../components/OverviewMetricCard';
 import api from '../lib/api';
 
 export default function ParentDashboardPage({ onNavigate }) {
@@ -95,7 +96,8 @@ export default function ParentDashboardPage({ onNavigate }) {
 
 function Metric({ icon, label, value }) {
   const tone = label === 'Paid fees' ? 'orange' : label === 'Absences' ? 'purple' : 'blue';
-  return <div className={`family-dashboard-card family-dashboard-card--${tone} family-dashboard-metric rounded-2xl border p-5 shadow-sm`}><div className="flex items-center gap-2 text-cyan-700"><span className="family-dashboard-metric-icon">{icon}</span><span className="text-xs font-bold uppercase tracking-wide text-slate-500">{label}</span></div><p className="mt-3 text-2xl font-black text-slate-800">{value}</p></div>;
+  const Icon = () => icon;
+  return <OverviewMetricCard label={label} value={value} icon={Icon} tone={tone === 'purple' ? 'violet' : tone === 'orange' ? 'amber' : 'blue'} />;
 }
 
 function TransportStatus({ status }) {

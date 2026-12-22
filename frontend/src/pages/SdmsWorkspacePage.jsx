@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BookOpen, CheckCircle2, GraduationCap, Plus, Save, Search, Users } from 'lucide-react';
+import OverviewMetricCard from '../components/OverviewMetricCard';
 import api from '../lib/api';
 import DosClassManagementPage from './DosClassManagementPage';
 
@@ -198,7 +199,7 @@ function SubjectRow({ subject, onSave, busy }) {
 }
 
 function Metric({ icon: Icon, title, value }) {
-  return <article className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><span className="grid h-11 w-11 place-items-center rounded-xl bg-blue-50 text-blue-800"><Icon size={21} /></span><div><p className="text-xs font-semibold text-slate-500">{title}</p><p className="mt-1 text-2xl font-bold text-slate-800">{value}</p></div></article>;
+  return <OverviewMetricCard label={title} value={value} icon={Icon} tone="blue" />;
 }
 
 function Notice({ error = false, children }) {

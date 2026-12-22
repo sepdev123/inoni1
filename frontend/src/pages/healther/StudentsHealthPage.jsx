@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, AlertTriangle, ArrowLeft, CalendarClock, ClipboardPlus, FileText, HeartPulse, Plus, Printer, Save, Search, ShieldAlert, Stethoscope, Trash2, Users } from 'lucide-react';
+import OverviewMetricCard from '../../components/OverviewMetricCard';
 import api from '../../lib/api';
 import { notifyToast } from '../../lib/toastEvents';
 
@@ -539,17 +540,8 @@ function Dashboard({ dashboard, loading, cards, onNavigate }) {
     <section aria-label="Health overview">
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3"><div><p className="text-[10px] font-bold uppercase tracking-[0.16em] text-cyan-700">School health overview</p><h2 className="mt-1 font-display text-lg font-bold text-slate-800">Today at a glance</h2><p className="mt-1 text-xs text-slate-500">Key activity and items that need your attention.</p></div><span className="inline-flex items-center gap-2 rounded-full border border-emerald-100 bg-emerald-50 px-3 py-1.5 text-[10px] font-bold text-emerald-800"><i className="inline-block size-1.5 rounded-full bg-emerald-500 ring-4 ring-emerald-100" />Live school health data</span></div>
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{cards.map(([label, value, Icon], index) => {
-      const palettes = [
-        ['border-cyan-100 bg-gradient-to-br from-white to-cyan-50/80', 'bg-cyan-100 text-cyan-800'],
-        ['border-rose-100 bg-gradient-to-br from-white to-rose-50/80', 'bg-rose-100 text-rose-700'],
-        ['border-amber-100 bg-gradient-to-br from-white to-amber-50/80', 'bg-amber-100 text-amber-800'],
-        ['border-teal-100 bg-gradient-to-br from-white to-teal-50/80', 'bg-teal-100 text-teal-800'],
-      ];
-      const [cardColor, iconColor] = palettes[index % palettes.length];
-      return <article key={label} className={`group relative isolate min-h-[156px] overflow-hidden rounded-2xl border p-5 shadow-[0_2px_10px_rgba(15,23,42,0.04)] transition duration-200 hover:-translate-y-1 hover:border-slate-300 hover:shadow-[0_12px_28px_rgba(15,23,42,0.10)] ${cardColor}`}>
-        <span aria-hidden="true" className={`absolute inset-x-0 top-0 h-1 ${['bg-cyan-500', 'bg-rose-500', 'bg-amber-500', 'bg-teal-500'][index % 4]}`} />
-        <div className="flex items-start justify-between gap-3"><div><span className={`grid size-11 place-items-center rounded-2xl ${iconColor}`}><Icon size={20} strokeWidth={2.1} /></span><p className="mt-5 text-[11px] font-semibold leading-5 text-slate-500">{label}</p><p className="mt-1 text-3xl font-extrabold tracking-tight text-slate-800">{Number(value || 0).toLocaleString()}</p></div><span className="rounded-lg border border-slate-100 bg-white/70 px-2 py-1 text-[9px] font-bold tabular-nums text-slate-400">{String(index + 1).padStart(2, '0')}</span></div>
-      </article>;
+      const tone = index % 4 === 1 ? 'rose' : index % 4 === 2 ? 'amber' : index % 4 === 3 ? 'emerald' : 'blue';
+      return <OverviewMetricCard key={label} label={label} value={Number(value || 0).toLocaleString()} icon={Icon} tone={tone} />;
     })}</div>
     </section>
     <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_2px_10px_rgba(15,23,42,0.04)]"><div className="flex items-center justify-between border-b border-slate-100 px-5 py-4"><div><p className="text-[10px] font-bold uppercase tracking-[0.14em] text-cyan-700">Shortcuts</p><h2 className="mt-1 font-display text-base font-bold text-slate-800">Quick actions</h2><p className="mt-0.5 text-xs text-slate-500">Common tasks for the school health team</p></div><span className="grid size-10 place-items-center rounded-xl bg-teal-50 text-teal-800"><Activity size={18} /></span></div><div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">{shortcuts.map(([label, page, Icon]) => <button key={page} type="button" onClick={() => onNavigate(page)} className="group flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 text-left text-sm font-semibold text-slate-700 transition hover:-translate-y-0.5 hover:border-teal-300 hover:bg-teal-50/60 hover:shadow-sm"><span className="grid size-10 place-items-center rounded-xl bg-slate-100 text-slate-600 transition group-hover:bg-teal-100 group-hover:text-teal-800"><Icon size={19} /></span><span className="flex-1">{label}</span><span className="text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-teal-700">→</span></button>)}</div></section>
@@ -670,14 +662,10 @@ function Reports({ rows, loading, classes, onFilter }) {
         ['High priority', seriousIncidents, 'High and emergency cases', AlertTriangle, { accent: 'bg-rose-500', icon: 'bg-rose-50 text-rose-700 ring-rose-100', glow: 'bg-rose-100/70' }],
         ['Medical visits', rows.visitsInPeriod || 0, 'Visits in selected period', Stethoscope, { accent: 'bg-teal-500', icon: 'bg-teal-50 text-teal-800 ring-teal-100', glow: 'bg-teal-100/70' }],
         ['Follow-ups due', rows.pendingFollowups || 0, 'Awaiting health team action', CalendarClock, { accent: 'bg-amber-500', icon: 'bg-amber-50 text-amber-700 ring-amber-100', glow: 'bg-amber-100/70' }],
-      ].map(([label, value, helper, Icon, tone], index) => <article key={label} className="group relative isolate min-h-[156px] overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_2px_10px_rgba(15,23,42,0.04)] transition duration-200 hover:-translate-y-1 hover:border-slate-300 hover:shadow-[0_12px_28px_rgba(15,23,42,0.10)]">
-        <span aria-hidden="true" className={`absolute inset-x-0 top-0 h-1 ${tone.accent}`} />
-        <span aria-hidden="true" className={`absolute -right-8 -top-10 -z-10 h-28 w-28 rounded-full ${tone.glow} opacity-60 blur-2xl transition group-hover:scale-125`} />
-        <div className="flex items-center justify-between gap-3"><span className={`grid h-11 w-11 place-items-center rounded-2xl ring-1 ${tone.icon}`}><Icon size={20} strokeWidth={2.1} /></span><span className="rounded-full border border-slate-100 bg-slate-50 px-2.5 py-1 text-[9px] font-bold uppercase tracking-[0.12em] text-slate-400">{String(index + 1).padStart(2, '0')}</span></div>
-        <p className="mt-5 text-[11px] font-semibold text-slate-500">{label}</p>
-        <strong className="mt-1 block truncate font-display text-3xl font-extrabold tracking-tight text-slate-800">{Number(value || 0).toLocaleString()}</strong>
-        <span className="mt-2 flex items-center gap-1.5 text-[10px] font-medium text-slate-500"><i aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${tone.accent}`} />{helper}</span>
-      </article>)}
+      ].map(([label, value, helper, Icon, tone], index) => {
+        const sharedTone = tone.accent?.includes('rose') ? 'rose' : tone.accent?.includes('amber') ? 'amber' : tone.accent?.includes('teal') ? 'emerald' : 'blue';
+        return <OverviewMetricCard key={label} label={label} value={Number(value || 0).toLocaleString()} detail={helper} icon={Icon} tone={sharedTone} />;
+      })}
     </div>
 
     <div className="grid gap-5 xl:grid-cols-2">

@@ -165,5 +165,70 @@ test('teachers can read only their own school pass threshold for results', async
     assert.equal(res.statusCode, 200);
     assert.equal(res.body.passMarkThreshold, 55);
     assert.equal(calls[0].values[0], 7);
-    assert.ok(rolesByRoute.has('teacher,dos,admin'));
+    assert.ok(rolesByRoute.has('teacher,dos,school_admin,school_director'));
+});
+
+test('school admins cannot choose a different school for grading', async () => {
+    let queryCount = 0;
+    const router = createGradingRouter({
+        pool: {
+            async query() {
+                queryCount += 1;
+                throw new Error('An unassigned school admin must not reach the database.');
+            },
+        },
+        requireAuth: (_req, _res, next) => next(),
+        authorize: () => (_req, _res, next) => next(),
+    });
+    const settingsRoute = router.stack.find((layer) => layer.route?.path === '/settings');
+    const handler = settingsRoute.route.stack[1].handle;
+    const res = {
+        statusCode: 200,
+        status(code) { this.statusCode = code; return this; },
+        json(body) { this.body = body; return this; },
+    };
+
+    await handler({
+        user: { role: 'school_admin' },
+        headers: { 'x-school-id': '99' },
+        query: {},
+    }, res);
+
+    assert.equal(res.statusCode, 403);
+    assert.match(res.body.error, /select a school/i);
+    assert.equal(queryCount, 0);
+});
+
+test('super admins select a school explicitly rather than inheriting their account school', async () => {
+    const calls = [];
+    const router = createGradingRouter({
+        pool: {
+            async query(sql, values) {
+                calls.push({ sql, values });
+                if (sql.includes('SELECT id FROM schools WHERE id')) return [[{ id: 9 }]];
+                if (sql.includes('SELECT pass_mark_threshold AS passMarkThreshold')) {
+                    return [[{ passMarkThreshold: '55' }]];
+                }
+                throw new Error(`Unexpected settings query: ${sql}`);
+            },
+        },
+        requireAuth: (_req, _res, next) => next(),
+        authorize: () => (_req, _res, next) => next(),
+    });
+    const settingsRoute = router.stack.find((layer) => layer.route?.path === '/settings');
+    const handler = settingsRoute.route.stack[1].handle;
+    const res = {
+        statusCode: 200,
+        status(code) { this.statusCode = code; return this; },
+        json(body) { this.body = body; return this; },
+    };
+
+    await handler({
+        user: { role: 'super_admin', schoolId: 4 },
+        headers: { 'x-school-id': '9' },
+        query: {},
+    }, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(calls[0].values[0], 9);
 });

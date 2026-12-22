@@ -4,9 +4,9 @@ const PDFDocument = require('pdfkit');
 const sanitizeHtml = require('sanitize-html');
 const { amountCents, rateBasisPoints, calculatePayrollStatutory } = require('./payrollTax');
 
-const MANAGERS = new Set(['admin', 'school_admin', 'school_director']);
+const MANAGERS = new Set(['school_admin', 'school_director']);
 const PAYROLL_ROLES = new Set([
-    'admin', 'school_admin', 'school_director', 'accountant', 'dos', 'doc', 'doctor',
+    'school_admin', 'school_director', 'accountant', 'dos', 'doc', 'doctor',
     'teacher', 'librarian', 'security_guard',
 ]);
 
@@ -156,7 +156,7 @@ function createPayrollRouter({ pool, requireAuth, authorize, getEffectiveSchoolI
         res.json({ month, history });
     });
 
-    router.get('/staff', requireAuth, authorize('admin', 'school_admin', 'school_director', 'accountant'), async (req, res) => {
+    router.get('/staff', requireAuth, authorize('school_admin', 'school_director', 'accountant'), async (req, res) => {
         const schoolId = getSchool(req, res);
         if (!schoolId) return;
         const [staff] = await pool.query(`SELECT user.id, user.full_name AS "fullName", user.email,
@@ -180,7 +180,7 @@ function createPayrollRouter({ pool, requireAuth, authorize, getEffectiveSchoolI
         res.json({ staff });
     });
 
-    router.put('/staff/:userId', requireAuth, authorize('admin', 'school_admin', 'school_director'), async (req, res) => {
+    router.put('/staff/:userId', requireAuth, authorize('school_admin', 'school_director'), async (req, res) => {
         const schoolId = getSchool(req, res);
         if (!schoolId) return;
         const userId = integerId(req.params.userId);
@@ -675,7 +675,7 @@ function createPayrollRouter({ pool, requireAuth, authorize, getEffectiveSchoolI
         finally { connection.release(); }
     });
 
-    router.post('/runs/:id/decision', requireAuth, authorize('admin', 'school_admin', 'school_director'), async (req, res) => {
+    router.post('/runs/:id/decision', requireAuth, authorize('school_admin', 'school_director'), async (req, res) => {
         const schoolId = getSchool(req, res);
         if (!schoolId) return;
         const runId = integerId(req.params.id);
@@ -781,7 +781,7 @@ function createPayrollRouter({ pool, requireAuth, authorize, getEffectiveSchoolI
         res.status(201).json({ id: created.insertId, message: 'Salary reclamation submitted.' });
     });
 
-    router.patch('/reclamations/:id', requireAuth, authorize('admin', 'school_admin', 'school_director'), async (req, res) => {
+    router.patch('/reclamations/:id', requireAuth, authorize('school_admin', 'school_director'), async (req, res) => {
         const schoolId = getSchool(req, res);
         if (!schoolId) return;
         const claimId = integerId(req.params.id);

@@ -10,9 +10,11 @@ import api from '../../lib/api';
 import { notifyToast } from '../../lib/toastEvents';
 import { createBudgetXlsxBytes } from '../../utils/budgetXlsx';
 import { budgetNavigationPages } from '../../config/budgetNavigation';
+import OverviewMetricCard from '../../components/OverviewMetricCard';
+import roleDisplayName from '../../lib/roleDisplayName';
 
-const MANAGER_ROLES = ['admin', 'school_admin', 'school_director', 'accountant'];
-const APPROVER_ROLE = { accountant: 'accountant', admin: 'school_admin', school_admin: 'school_admin', school_director: 'school_director' };
+const MANAGER_ROLES = ['school_admin', 'school_director', 'accountant'];
+const APPROVER_ROLE = { accountant: 'accountant', school_admin: 'school_admin', school_director: 'school_director' };
 const money = (value) => `${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })} RWF`;
 const officialPdfPath = (recordType, recordId) => {
   const collection = recordType === 'budget'
@@ -32,6 +34,7 @@ const defaultAcademicYear = () => {
 };
 
 function formatStatus(status) {
+  if (status === 'pending_administrator') return 'Pending Headteacher';
   return String(status || 'draft').replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
@@ -48,21 +51,7 @@ function Status({ value }) {
 }
 
 function Metric({ label, value, icon: Icon, tone, onClick }) {
-  const themes = {
-    blue: { card: 'border-blue-600 bg-gradient-to-br from-[#1685ed] to-[#0864cf] text-white shadow-blue-700/15', icon: 'bg-blue-50 text-blue-700' },
-    green: { card: 'border-emerald-500 bg-gradient-to-br from-[#17bd78] to-[#07985d] text-white shadow-emerald-700/15', icon: 'bg-emerald-50 text-emerald-700' },
-    amber: { card: 'border-amber-400 bg-gradient-to-br from-[#ffc83d] to-[#f0aa00] text-amber-950 shadow-amber-700/10', icon: 'bg-amber-50 text-amber-700' },
-    rose: { card: 'border-rose-500 bg-gradient-to-br from-[#f45b69] to-[#d92d43] text-white shadow-rose-700/15', icon: 'bg-rose-50 text-rose-700' },
-    teal: { card: 'border-cyan-600 bg-gradient-to-br from-[#17a9bf] to-[#087d96] text-white shadow-cyan-700/15', icon: 'bg-cyan-50 text-cyan-800' },
-  };
-  const style = themes[tone] || themes.blue;
-  return <button type="button" onClick={onClick} className={`inoni-card inoni-stat-card inoni-card--${tone} group relative isolate min-h-[132px] w-full overflow-hidden rounded-2xl border p-4 text-left shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-600 focus-visible:ring-offset-2 ${style.card}`}>
-    <span className="relative flex items-center justify-between gap-3">
-      <span className="inoni-stat-card-label">{label}</span>
-      <span className={`inoni-stat-card-icon grid h-10 w-10 shrink-0 place-items-center rounded-xl ${style.icon}`}><Icon size={20} strokeWidth={2.1} /></span>
-    </span>
-    <strong className="inoni-stat-card-value relative mt-5 block truncate font-display font-extrabold tracking-tight" title={value}>{value}</strong>
-  </button>;
+  return <OverviewMetricCard label={label} value={value} icon={Icon} tone={tone} onClick={onClick} />;
 }
 
 function Panel({ title, children, action }) {
@@ -113,7 +102,7 @@ function downloadCsv(headers, rows, filename) {
 
 export default function BudgetMasterPage({ user, activePage, onNavigate, onBack }) {
   const canManage = MANAGER_ROLES.includes(user?.role);
-  const canReversePayments = ['admin', 'school_admin', 'accountant'].includes(user?.role);
+  const canReversePayments = ['school_admin', 'school_director', 'accountant'].includes(user?.role);
   const currentAcademicYearInitialized = useRef(false);
   const lastAppliedBudgetPage = useRef('');
   const [activeItem, setActiveItem] = useState('Budget Dashboard');
@@ -974,7 +963,7 @@ export default function BudgetMasterPage({ user, activePage, onNavigate, onBack 
           ['Approved by', record.approver_name || 'Not approved'],
         ];
       const approvalRows = (detail.approvals || []).map((approval) => (
-        `<tr><td>${htmlEscape(approval.role)}</td><td>${htmlEscape(approval.approverName)}</td><td>${htmlEscape(approval.decision)}</td><td>${htmlEscape(approval.decidedAt)}</td><td>${htmlEscape(approval.comments)}</td></tr>`
+        `<tr><td>${htmlEscape(roleDisplayName(approval.role))}</td><td>${htmlEscape(approval.approverName)}</td><td>${htmlEscape(approval.decision)}</td><td>${htmlEscape(approval.decidedAt)}</td><td>${htmlEscape(approval.comments)}</td></tr>`
       )).join('');
       const paymentRows = (detail.payments || []).map((payment) => (
         `<tr><td>${htmlEscape(payment.reference)}</td><td>${htmlEscape(money(payment.amount))}</td><td>${htmlEscape(payment.method)}</td><td>${htmlEscape(payment.paidBy)}</td><td>${htmlEscape(payment.paidAt)}</td></tr>`
@@ -1756,7 +1745,7 @@ export default function BudgetMasterPage({ user, activePage, onNavigate, onBack 
                 <button type="button" aria-label={`Print ${budget.reference}`} title="Print document" onClick={() => void openOfficialDocument('budget', budget.id)} className="rounded-lg border border-slate-200 p-2 text-slate-700"><Printer size={14} /></button>
                 <button type="button" aria-label={`Download PDF ${budget.reference}`} title="Download official PDF" onClick={() => void downloadOfficialPdf('budget', budget.id)} className="rounded-lg border border-slate-200 p-2 text-slate-700"><Download size={14} /></button>
                 {canManage && <button type="button" aria-label={`Share PDF ${budget.reference}`} title="Share official PDF" onClick={() => void shareOfficialPdf('budget', budget.id)} className="rounded-lg border border-slate-200 p-2 text-slate-700"><Share2 size={14} /></button>}
-                {['draft', 'evaluation_required', 'rejected'].includes(budget.status) && (Number(budget.createdBy) === Number(user?.sub || user?.id) || ['admin', 'school_admin'].includes(user?.role)) && <button type="button" aria-label={`Edit ${budget.reference}`} title={budget.status === 'rejected' ? 'Edit rejected budget' : 'Edit draft'} onClick={() => editDraftBudget(budget)} className="rounded-lg border border-slate-200 p-2 text-slate-700"><Pencil size={14} /></button>}
+                {['draft', 'evaluation_required', 'rejected'].includes(budget.status) && (Number(budget.createdBy) === Number(user?.sub || user?.id) || ['school_admin', 'school_director'].includes(user?.role)) && <button type="button" aria-label={`Edit ${budget.reference}`} title={budget.status === 'rejected' ? 'Edit rejected budget' : 'Edit draft'} onClick={() => editDraftBudget(budget)} className="rounded-lg border border-slate-200 p-2 text-slate-700"><Pencil size={14} /></button>}
                 {budget.status === 'active' && canManage && <button type="button" aria-label={`Request revision for ${budget.reference}`} title="Request controlled revision" onClick={() => startRevision(budget)} className="rounded-lg border border-amber-200 p-2 text-amber-800"><Pencil size={14} /></button>}
                 {['draft', 'evaluation_required'].includes(budget.status) && canManage && <button type="button" disabled={busy} onClick={() => void evaluateBudget(budget.id)} className="rounded-lg border border-cyan-200 px-2 py-1 font-bold text-cyan-800 disabled:cursor-wait disabled:opacity-50">{busy ? 'Evaluating…' : 'Evaluate'}</button>}
                 {budget.status === 'pending_accountant' && user?.role === 'accountant' && <button type="button" onClick={() => void approveBudget(budget, 'approved')} className="rounded-lg bg-emerald-700 px-2 py-1 font-bold text-white">Approve</button>}
@@ -1815,8 +1804,8 @@ export default function BudgetMasterPage({ user, activePage, onNavigate, onBack 
                 <button type="button" aria-label={`Print ${expense.reference}`} title="Print document" onClick={() => void openOfficialDocument('expense', expense.id)} className="rounded-lg border border-slate-200 p-2 text-slate-700"><Printer size={14} /></button>
                 <button type="button" aria-label={`Download PDF ${expense.reference}`} title="Download official PDF" onClick={() => void downloadOfficialPdf('expense', expense.id)} className="rounded-lg border border-slate-200 p-2 text-slate-700"><Download size={14} /></button>
                 {canManage && <button type="button" aria-label={`Share PDF ${expense.reference}`} title="Share official PDF" onClick={() => void shareOfficialPdf('expense', expense.id)} className="rounded-lg border border-slate-200 p-2 text-slate-700"><Share2 size={14} /></button>}
-                {expense.status === 'pending' && user?.role === 'school_admin' && <><button type="button" onClick={() => void approveExpense(expense, 'approved')} className="rounded-lg bg-emerald-700 px-2 py-1 font-bold text-white">Approve</button><button type="button" onClick={() => void approveExpense(expense, 'rejected')} className="rounded-lg border border-rose-200 px-2 py-1 font-bold text-rose-700">Reject</button></>}
-                {expense.status === 'pending' && (Number(expense.createdBy) === Number(user?.id) || ['admin', 'school_admin'].includes(user?.role)) && <button type="button" onClick={() => void cancelExpense(expense)} className="rounded-lg border border-slate-300 px-2 py-1 font-bold text-slate-700">Cancel</button>}
+                {expense.status === 'pending' && ['school_admin', 'school_director'].includes(user?.role) && <><button type="button" onClick={() => void approveExpense(expense, 'approved')} className="rounded-lg bg-emerald-700 px-2 py-1 font-bold text-white">Approve</button><button type="button" onClick={() => void approveExpense(expense, 'rejected')} className="rounded-lg border border-rose-200 px-2 py-1 font-bold text-rose-700">Reject</button></>}
+                {expense.status === 'pending' && (Number(expense.createdBy) === Number(user?.id) || ['school_admin', 'school_director'].includes(user?.role)) && <button type="button" onClick={() => void cancelExpense(expense)} className="rounded-lg border border-slate-300 px-2 py-1 font-bold text-slate-700">Cancel</button>}
                 {expense.status === 'approved' && canManage && paymentStatus !== 'paid' && <button type="button" onClick={() => { setPaymentForm({ expenseId: String(expense.id), amount: '', paymentReference: '', paymentMethod: 'Bank transfer' }); selectItem('Record Payment', 'payments'); }} className="rounded-lg border border-cyan-200 px-2 py-1 font-bold text-cyan-800">Pay</button>}
               </div></td>
             </tr>;
@@ -1927,8 +1916,8 @@ export default function BudgetMasterPage({ user, activePage, onNavigate, onBack 
               </div>
               <div className="mt-3 grid gap-2 text-xs sm:grid-cols-2"><p>Current: <b>{revision.currentTitle}</b> · {money(revision.currentAmount)}</p><p>Proposed: <b>{revision.proposedTitle}</b> · {money(revision.proposedAmount)}</p></div>
               <p className="mt-2 text-xs text-slate-600">Reason: {revision.reason}</p>
-              <div className="mt-3 flex flex-wrap gap-2">{(revision.approvals || []).map((approval) => <span key={`${revision.id}-${approval.role}`} className="rounded-lg bg-slate-50 px-2 py-1 text-[10px] text-slate-600">{approval.role}: {approval.approverName} · {approval.decision}</span>)}</div>
-              <div className="mt-2 flex flex-wrap gap-2">{(revision.pendingApprovers || []).map((approver) => <span key={`${revision.id}-pending-${approver.role}-${approver.approverName}`} className="rounded-lg bg-amber-50 px-2 py-1 text-[10px] text-amber-800">Pending {approver.role}: {approver.approverName}</span>)}</div>
+              <div className="mt-3 flex flex-wrap gap-2">{(revision.approvals || []).map((approval) => <span key={`${revision.id}-${approval.role}`} className="rounded-lg bg-slate-50 px-2 py-1 text-[10px] text-slate-600">{roleDisplayName(approval.role)}: {approval.approverName} · {approval.decision}</span>)}</div>
+              <div className="mt-2 flex flex-wrap gap-2">{(revision.pendingApprovers || []).map((approver) => <span key={`${revision.id}-pending-${approver.role}-${approver.approverName}`} className="rounded-lg bg-amber-50 px-2 py-1 text-[10px] text-amber-800">Pending {roleDisplayName(approver.role)}: {approver.approverName}</span>)}</div>
               <div className="mt-3 space-y-2">
                 {(revision.documents || []).map((document) => <div key={document.id} className="flex items-center gap-2 text-xs">
                   <span className="text-slate-600">{document.originalName}</span>
@@ -1947,7 +1936,7 @@ export default function BudgetMasterPage({ user, activePage, onNavigate, onBack 
 
         {activeView === 'settings' && <section className="space-y-4">
           <Panel title="Configured finance categories">
-            {['admin', 'school_admin'].includes(user?.role) && <form onSubmit={createCategory} className="mb-4 grid gap-2 sm:grid-cols-[1fr_180px_auto]">
+            {['school_admin', 'school_director'].includes(user?.role) && <form onSubmit={createCategory} className="mb-4 grid gap-2 sm:grid-cols-[1fr_180px_auto]">
               <input required maxLength="100" value={categoryDraft.name} onChange={(event) => setCategoryDraft({ ...categoryDraft, name: event.target.value })} placeholder="New category name" className={inputClass} />
               <select value={categoryDraft.categoryType} onChange={(event) => setCategoryDraft({ ...categoryDraft, categoryType: event.target.value })} className={inputClass}><option value="expense">Expense</option><option value="income">Income</option><option value="mixed">Income and expense</option></select>
               <button disabled={busy} className="rounded-xl bg-cyan-800 px-4 py-3 text-xs font-bold text-white disabled:opacity-50">Add category</button>
@@ -1955,7 +1944,7 @@ export default function BudgetMasterPage({ user, activePage, onNavigate, onBack 
             <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{data.categories.map((category) => <div key={category.id} className="rounded-xl border border-slate-200 p-3"><p className="font-bold text-slate-800">{category.name}</p><p className="mt-1 text-xs text-slate-500">Source: {category.sourceModule || 'Manual / general'} · {category.categoryType}</p></div>)}</div>
           </Panel>
           <Panel title="Financial years">
-            {['admin', 'school_admin'].includes(user?.role) && <form onSubmit={createFinancialYear} className="mb-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-[1.3fr_1fr_1fr_1fr_auto]">
+            {['school_admin', 'school_director'].includes(user?.role) && <form onSubmit={createFinancialYear} className="mb-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-[1.3fr_1fr_1fr_1fr_auto]">
               <label className="text-xs font-bold text-slate-600">Select academic year<select value={financialYearDraft.academicYear} onChange={(event) => {
                 const academicYear = data.academicYears.find((year) => year.name === event.target.value);
                 setFinancialYearDraft(academicYear
@@ -1978,7 +1967,7 @@ export default function BudgetMasterPage({ user, activePage, onNavigate, onBack 
             </form>}
             <div className="space-y-2">{(data.financialYears || []).map((financialYear) => <div key={financialYear.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-3">
               <div><p className="font-bold text-slate-800">{financialYear.name} <Status value={financialYear.status} /></p><p className="mt-1 text-xs text-slate-500">{String(financialYear.startDate).slice(0, 10)} – {String(financialYear.endDate).slice(0, 10)}</p></div>
-              {financialYear.status !== 'closed' && ['admin', 'school_admin'].includes(user?.role) && <div className="flex gap-2">
+              {financialYear.status !== 'closed' && ['school_admin', 'school_director'].includes(user?.role) && <div className="flex gap-2">
                 {financialYear.status === 'planning' && <button type="button" disabled={busy} onClick={() => void setFinancialYearStatus(financialYear, 'active')} className="rounded-lg border border-emerald-200 px-3 py-2 text-xs font-bold text-emerald-800 disabled:opacity-50">Set active</button>}
                 <button type="button" disabled={busy} onClick={() => void setFinancialYearStatus(financialYear, 'closed')} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-bold text-rose-800 disabled:opacity-50">Close year</button>
               </div>}
@@ -1989,11 +1978,11 @@ export default function BudgetMasterPage({ user, activePage, onNavigate, onBack 
           <Panel title="Configurable contingency warning">
             <form onSubmit={saveContingencyThreshold} className="flex flex-wrap items-end gap-3">
               <label className="text-xs font-bold text-slate-600">Warn when allocation exceeds (%)<input required type="number" min="0" max="100" step="0.1" value={contingencyThreshold} onChange={(event) => setContingencyThreshold(Number(event.target.value))} className={`${inputClass} mt-1 w-56`} /></label>
-              <button disabled={busy || !['admin', 'school_admin'].includes(user?.role)} className="rounded-xl bg-cyan-800 px-4 py-3 text-xs font-bold text-white disabled:opacity-50">Save threshold</button>
+              <button disabled={busy || !['school_admin', 'school_director'].includes(user?.role)} className="rounded-xl bg-cyan-800 px-4 py-3 text-xs font-bold text-white disabled:opacity-50">Save threshold</button>
             </form>
             <p className="mt-2 text-xs text-slate-500">This threshold also triggers budget utilization alerts. It never overrides the hard collected-funding limit.</p>
           </Panel>
-          <Panel title="Approval and funding rules"><p className="text-sm text-slate-600">Budgets require separate approval by an accountant, a school administrator, and a school director. A creator cannot approve their own budget, and one person cannot complete multiple approval stages.</p><p className="mt-2 text-sm text-slate-600">Funding limits use posted collections from the selected finance source; invoices and expected fees are not counted as cash. Allocations above {contingencyThreshold}% require recorded contingency confirmation. A hard shortfall blocks submission.</p></Panel>
+          <Panel title="Approval and funding rules"><p className="text-sm text-slate-600">Budgets require separate approval by an accountant, a Headteacher, and a school director. A creator cannot approve their own budget, and one person cannot complete multiple approval stages.</p><p className="mt-2 text-sm text-slate-600">Funding limits use posted collections from the selected finance source; invoices and expected fees are not counted as cash. Allocations above {contingencyThreshold}% require recorded contingency confirmation. A hard shortfall blocks submission.</p></Panel>
         </section>}
 
         {activeView === 'evaluations' && <Panel title="Budget evaluation history" action={<span className="text-xs text-slate-500">{filteredEvaluations.length} evaluations</span>}>
@@ -2214,11 +2203,11 @@ export default function BudgetMasterPage({ user, activePage, onNavigate, onBack 
                     {!detail.financeExpenses?.length && <p className="py-4 text-center text-xs text-slate-500">No general finance expenses are linked to this budget.</p>}
                   </div>
                   <h3 className="mt-5 font-bold text-slate-800">Approval history</h3>
-                  <div className="mt-2 space-y-2">{detail.approvals.map((approval) => <div key={`${approval.version}-${approval.role}`} className="rounded-lg border border-slate-100 p-3 text-xs"><b>{approval.approverName}</b> · {approval.role} · <Status value={approval.decision} /><span className="ml-2 text-slate-500">Version {approval.version} · {String(approval.decidedAt).slice(0, 16)}</span><p className="mt-1 text-slate-600">{approval.comments || 'No comments.'}</p></div>)}</div>
-                  {detail.pendingApprovers?.length > 0 && <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"><b>Awaiting approval</b><div className="mt-2 flex flex-wrap gap-2">{detail.pendingApprovers.map((approver) => <span key={`${approver.role}-${approver.approverName}`} className="rounded-lg bg-white px-2 py-1">Pending {approver.role}: {approver.approverName}</span>)}</div></div>}
+                  <div className="mt-2 space-y-2">{detail.approvals.map((approval) => <div key={`${approval.version}-${approval.role}`} className="rounded-lg border border-slate-100 p-3 text-xs"><b>{approval.approverName}</b> · {roleDisplayName(approval.role)} · <Status value={approval.decision} /><span className="ml-2 text-slate-500">Version {approval.version} · {String(approval.decidedAt).slice(0, 16)}</span><p className="mt-1 text-slate-600">{approval.comments || 'No comments.'}</p></div>)}</div>
+                  {detail.pendingApprovers?.length > 0 && <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"><b>Awaiting approval</b><div className="mt-2 flex flex-wrap gap-2">{detail.pendingApprovers.map((approver) => <span key={`${approver.role}-${approver.approverName}`} className="rounded-lg bg-white px-2 py-1">Pending {roleDisplayName(approver.role)}: {approver.approverName}</span>)}</div></div>}
                   <h3 className="mt-5 font-bold text-slate-800">Evaluations and revision history</h3>
                   <div className="mt-2 grid gap-2 sm:grid-cols-2">{detail.evaluations.map((evaluation) => <div key={evaluation.id} className="rounded-lg border border-slate-100 p-3 text-xs">Version {evaluation.version} · {evaluation.evaluatedByName} · {String(evaluation.evaluatedAt).slice(0, 16)}<p className="mt-1">Received {money(evaluation.actualIncome)} · Existing allocation {money(evaluation.existingAllocations)}</p><p>Available {money(evaluation.availableBefore)} · Proposed {money(evaluation.proposedAmount)} · Shortfall {money(evaluation.fundingShortfall)}</p><p>Threshold {evaluation.thresholdPercent}% · Confirmed {evaluation.warningConfirmed ? 'Yes' : 'No'} · {evaluation.withinFundingLimit ? 'Within limit' : 'Over limit'}</p></div>)}</div>
-                  <div className="mt-2 space-y-2">{detail.revisions.map((revision) => <div key={revision.id} className="rounded-lg border border-slate-100 p-3 text-xs">Revision {revision.revisionNumber} · {revision.requestedBy} · <Status value={revision.status} /><p>{revision.proposedTitle} · {money(revision.proposedPlannedAmount)} · {revision.reason}</p><div className="mt-2 flex flex-wrap gap-2">{(revision.approvals || []).map((approval) => <span key={`${revision.id}-${approval.role}`} className="rounded-lg bg-slate-50 px-2 py-1">{approval.role}: {approval.approverName} · {approval.decision}</span>)}{(revision.pendingApprovers || []).map((approver) => <span key={`${revision.id}-pending-${approver.role}-${approver.approverName}`} className="rounded-lg bg-amber-50 px-2 py-1 text-amber-800">Pending {approver.role}: {approver.approverName}</span>)}</div></div>)}</div>
+                  <div className="mt-2 space-y-2">{detail.revisions.map((revision) => <div key={revision.id} className="rounded-lg border border-slate-100 p-3 text-xs">Revision {revision.revisionNumber} · {revision.requestedBy} · <Status value={revision.status} /><p>{revision.proposedTitle} · {money(revision.proposedPlannedAmount)} · {revision.reason}</p>                  <div className="mt-2 flex flex-wrap gap-2">{(revision.approvals || []).map((approval) => <span key={`${revision.id}-${approval.role}`} className="rounded-lg bg-slate-50 px-2 py-1">{roleDisplayName(approval.role)}: {approval.approverName} · {approval.decision}</span>)}{(revision.pendingApprovers || []).map((approver) => <span key={`${revision.id}-pending-${approver.role}-${approver.approverName}`} className="rounded-lg bg-amber-50 px-2 py-1 text-amber-800">Pending {roleDisplayName(approver.role)}: {approver.approverName}</span>)}</div></div>)}</div>
                 </> : <>
                   <h3 className="mt-5 font-bold text-slate-800">Approval history</h3>
                   <div className="mt-2 space-y-2">{(detail.approvals || []).map((approval, index) => <div key={`${approval.decidedAt}-${index}`} className="rounded-lg border border-slate-100 p-3 text-xs"><b>{approval.approverName}</b> · <Status value={approval.decision} /> · {String(approval.decidedAt).slice(0, 16)}<p className="mt-1 text-slate-600">{approval.comments || 'No comments.'}</p></div>)}</div>

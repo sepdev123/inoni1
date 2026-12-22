@@ -94,7 +94,7 @@ export default function OurProgramsPage({ onBack, user, autoOpenSubjects = false
                     return;
                 }
 
-                if (user?.role === 'dos' || user?.role === 'admin') {
+                if (['dos', 'school_admin', 'school_director'].includes(user?.role)) {
                     const { data } = await api.get('/teacher-assignments');
                     if (active) setSubjects((data.assignments || []).map((item) => ({
                         id: Number(item.subjectId),
@@ -123,7 +123,7 @@ export default function OurProgramsPage({ onBack, user, autoOpenSubjects = false
     const sectionTitle = useMemo(() => {
         if (user?.role === 'teacher') return 'Subjects you teach';
         if (user?.role === 'student') return 'Subjects in your class';
-        if (user?.role === 'dos' || user?.role === 'admin') return 'Subjects and assigned teachers';
+        if (['dos', 'school_admin', 'school_director'].includes(user?.role)) return 'Subjects and assigned teachers';
         return 'Available blended learning subjects';
     }, [user]);
 

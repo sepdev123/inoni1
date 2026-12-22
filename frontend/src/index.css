@@ -445,6 +445,59 @@ input {
     }
 }
 
+/* Global Overview-card normalization for dashboardMetric cards and sidebar summaries.
+   This keeps all MetricCard dashboardVariant usages consistent even in modules
+   that have not yet moved to OverviewMetricCard. */
+.inoni-dashboard-metric.inoni-stat-card,
+.inoni-dashboard-metric.inoni-card {
+    min-height: 132px !important;
+    border: 1px solid #e2e8f0 !important;
+    border-top: 4px solid #1685ed !important;
+    background-image: none !important;
+    background-color: #fff !important;
+    color: #0f172a !important;
+    box-shadow: 0 2px 6px rgb(15 23 42 / 12%) !important;
+}
+
+.inoni-dashboard-metric.inoni-card--emerald,
+.inoni-dashboard-metric.inoni-card--green,
+.inoni-dashboard-metric.inoni-card--mint {
+    border-top-color: #17bd78 !important;
+}
+
+.inoni-dashboard-metric.inoni-card--amber,
+.inoni-dashboard-metric.inoni-card--yellow {
+    border-top-color: #f59e0b !important;
+}
+
+.inoni-dashboard-metric.inoni-card--violet,
+.inoni-dashboard-metric.inoni-card--purple {
+    border-top-color: #8b5cf6 !important;
+}
+
+.inoni-dashboard-metric.inoni-card--rose,
+.inoni-dashboard-metric.inoni-card--red {
+    border-top-color: #fb7185 !important;
+}
+
+.inoni-dashboard-metric .inoni-stat-card-label,
+.inoni-dashboard-metric.inoni-card--amber .inoni-stat-card-label,
+.inoni-dashboard-metric.inoni-card--yellow .inoni-stat-card-label {
+    color: #475569 !important;
+}
+
+.inoni-dashboard-metric .inoni-stat-card-value,
+.inoni-dashboard-metric.inoni-card--amber .inoni-stat-card-value,
+.inoni-dashboard-metric.inoni-card--yellow .inoni-stat-card-value {
+    color: #0f172a !important;
+}
+
+.inoni-dashboard-metric .inoni-stat-card-icon {
+    background: #eff6ff !important;
+    color: #1d4ed8 !important;
+    box-shadow: none !important;
+}
+
 #department-directory>section:first-of-type {
     position: relative;
     overflow: hidden;
@@ -3000,8 +3053,128 @@ input {
     line-height: 1.2;
 }
 
+.inoni-dashboard-metric.inoni-stat-card {
+    min-height: 132px;
+    padding: 1rem;
+}
+
+.inoni-dashboard-metric.inoni-card {
+    border: 1px solid transparent !important;
+    border-top-width: 1px !important;
+    background-image: linear-gradient(135deg, #1685ed, #0864cf) !important;
+    background-color: transparent !important;
+    box-shadow: 0 10px 24px rgb(37 99 235 / 16%) !important;
+    color: #fff !important;
+}
+
+.inoni-dashboard-metric.inoni-card--green,
+.inoni-dashboard-metric.inoni-card--emerald,
+.inoni-dashboard-metric.inoni-card--mint {
+    background-image: linear-gradient(135deg, #17bd78, #07985d) !important;
+    box-shadow: 0 10px 24px rgb(16 185 129 / 16%) !important;
+}
+
+.inoni-dashboard-metric.inoni-card--yellow,
+.inoni-dashboard-metric.inoni-card--amber {
+    background-image: linear-gradient(135deg, #ffc83d, #f0aa00) !important;
+    box-shadow: 0 10px 24px rgb(245 158 11 / 16%) !important;
+    color: #422006 !important;
+}
+
+.inoni-dashboard-metric.inoni-card--violet,
+.inoni-dashboard-metric.inoni-card--purple {
+    background-image: linear-gradient(135deg, #8b5cf6, #6d3ee7) !important;
+    box-shadow: 0 10px 24px rgb(139 92 246 / 16%) !important;
+}
+
+.inoni-dashboard-metric.inoni-card--rose,
+.inoni-dashboard-metric.inoni-card--red {
+    background-image: linear-gradient(135deg, #fb7185, #e11d48) !important;
+    box-shadow: 0 10px 24px rgb(244 63 94 / 16%) !important;
+}
+
+.inoni-dashboard-metric.inoni-card--orange {
+    background-image: linear-gradient(135deg, #fb923c, #ea580c) !important;
+    box-shadow: 0 10px 24px rgb(249 115 22 / 16%) !important;
+}
+
+.inoni-dashboard-metric.inoni-card--teal {
+    background-image: linear-gradient(135deg, #14b8a6, #0f766e) !important;
+    box-shadow: 0 10px 24px rgb(20 184 166 / 16%) !important;
+}
+
+.inoni-dashboard-metric .inoni-stat-card-label {
+    color: rgb(255 255 255 / 88%);
+}
+
+.inoni-dashboard-metric.inoni-card--amber .inoni-stat-card-label,
+.inoni-dashboard-metric.inoni-card--yellow .inoni-stat-card-label {
+    color: rgb(66 32 6 / 82%);
+}
+
+.inoni-dashboard-metric .inoni-stat-card-value {
+    color: #fff;
+}
+
+.inoni-dashboard-metric.inoni-card--amber .inoni-stat-card-value,
+.inoni-dashboard-metric.inoni-card--yellow .inoni-stat-card-value {
+    color: #422006;
+}
+
 .inoni-stat-card-icon {
     border-radius: 0.8125rem;
+}
+
+/* Shared overview-card geometry for sidebar summary metrics. */
+.feeding-metric,
+.transport-metric,
+.school-supply-metric {
+    min-height: 132px;
+    border: 1px solid #e2e8f0 !important;
+    border-top: 4px solid #1685ed !important;
+    background: #fff !important;
+    box-shadow: 0 2px 6px rgb(15 23 42 / 12%) !important;
+}
+
+.feeding-metric,
+.transport-metric,
+.school-supply-metric {
+    padding: 1rem !important;
+}
+
+.parent-metric-card,
+.family-dashboard-card,
+.family-dashboard-child-card,
+.teacher-metric-card,
+.teacher-dashboard-card,
+.dos-workspace-card,
+.report-metric-card,
+.permission-metric-card {
+    min-height: 132px !important;
+    border: 1px solid #e2e8f0 !important;
+    border-top: 4px solid #1685ed !important;
+    border-radius: 1.125rem !important;
+    background: #fff !important;
+    padding: 1rem !important;
+    box-shadow: 0 2px 6px rgb(15 23 42 / 12%) !important;
+}
+
+.parent-metric-card::before,
+.family-dashboard-card::before,
+.family-dashboard-child-card::before,
+.teacher-metric-card::before,
+.teacher-dashboard-card::before,
+.dos-workspace-card::before,
+.report-metric-card::before,
+.permission-metric-card::before {
+    display: none !important;
+}
+
+.feeding-metric [class*="text-2xl"],
+.transport-metric [class*="text-2xl"],
+.school-supply-metric [class*="text-2xl"] {
+    font-size: 1.875rem;
+    line-height: 1;
 }
 
 :is(article, button, section, div):is([class*="card"], [class*="metric"])[class*="--green"],

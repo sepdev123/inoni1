@@ -39,7 +39,7 @@ const CATEGORIES = {
   },
 };
 
-const MANAGER_ROLES = ['admin', 'school_director', 'school_admin', 'accountant'];
+const MANAGER_ROLES = ['school_admin', 'school_director', 'accountant'];
 
 function currentAcademicYear(date = new Date()) {
   const year = date.getFullYear() - (date.getMonth() < 6 ? 1 : 0);

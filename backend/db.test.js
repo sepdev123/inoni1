@@ -99,6 +99,26 @@ test('wrapped PostgreSQL client removes its error listener before pool release',
   assert.equal(client.listenerCount('error'), 0);
 });
 
+test('wrapped client sets transaction isolation in BEGIN before any scoped query', async () => {
+  const client = new EventEmitter();
+  const statements = [];
+  client.query = async (sql) => {
+    statements.push(sql);
+    return { command: 'SELECT', rowCount: 1, rows: [] };
+  };
+  const wrapped = wrapClient(client, () => false);
+  try {
+    await wrapped.beginTransaction('REPEATABLE READ');
+    await wrapped.query('SELECT 1');
+    assert.match(statements[0], /^BEGIN ISOLATION LEVEL REPEATABLE READ$/);
+    assert.match(statements[1], /^SELECT set_config/);
+    assert.equal(statements.includes('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ'), false);
+    await assert.rejects(wrapped.beginTransaction('READ UNCOMMITTED'), /Unsupported transaction isolation level/);
+  } finally {
+    wrapped.release();
+  }
+});
+
 test('insert without an id column can fall back without aborting its transaction', async () => {
   const client = new EventEmitter();
   const statements = [];

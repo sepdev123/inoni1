@@ -25,7 +25,7 @@ CREATE TABLE users (
   phone VARCHAR(30) NULL,
   photo_key VARCHAR(255) NULL,
   password_hash VARCHAR(255) NOT NULL,
-  role ENUM('super_admin','admin','school_director','school_admin','dos','teacher','doctor','student','parent','accountant','librarian','security_guard') NOT NULL,
+  role ENUM('super_admin','school_director','school_admin','dos','teacher','doctor','student','parent','accountant','librarian','security_guard') NOT NULL,
   school_id INT UNSIGNED NULL,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,

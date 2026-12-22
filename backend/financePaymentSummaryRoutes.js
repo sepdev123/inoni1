@@ -1,6 +1,6 @@
 const express = require('express');
 
-const PAYMENT_ROLES = ['admin', 'super_admin', 'school_director', 'school_admin', 'accountant'];
+const PAYMENT_ROLES = ['school_admin', 'super_admin', 'school_director', 'accountant'];
 
 function createFinancePaymentSummaryRouter({
   pool,

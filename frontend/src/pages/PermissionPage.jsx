@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, BarChart3, CheckCircle2, CircleX, Clock3, FileText, Save, ShieldCheck, UploadCloud } from 'lucide-react';
+import OverviewMetricCard from '../components/OverviewMetricCard';
 import api from '../lib/api';
 import { PermissionSlip } from './PermissionSlip';
 
@@ -10,7 +11,7 @@ const roleLabelMap = {
   librarian: 'Librarian',
   accountant: 'Accountant',
   doctor: 'Doctor / health worker',
-  admin: 'Admin',
+  school_admin: 'Headteacher',
   dos: 'DOS',
 };
 
@@ -38,7 +39,7 @@ export default function PermissionPage({ user, t, onBack }) {
     studentId: '',
   });
 
-  const isAdmin = ['admin', 'dos'].includes(user?.role);
+  const isAdmin = ['school_admin', 'school_director', 'dos'].includes(user?.role);
 
   useEffect(() => {
     let active = true;
@@ -187,7 +188,7 @@ export default function PermissionPage({ user, t, onBack }) {
 
       {isAdmin && <section className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
-          {departmentCounts.map((item, index) => <button type="button" key={item.role} onClick={() => setSelectedDepartment(item.role)} aria-pressed={selectedDepartment === item.role} className={`permission-metric-card permission-metric-card--${['blue', 'orange', 'purple'][index % 3]} ${selectedDepartment === item.role ? 'permission-metric-card--selected' : ''}`}><p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{roleLabelMap[item.role]}</p><p className="mt-2 text-2xl font-black text-slate-800">{item.total}</p><p className="mt-1 text-[11px] text-emerald-700">{item.approved} allowed · {item.denied} denied</p></button>)}
+          {departmentCounts.map((item, index) => <OverviewMetricCard key={item.role} label={roleLabelMap[item.role]} value={item.total} detail={`${item.approved} allowed · ${item.denied} denied`} tone={['blue', 'amber', 'violet'][index % 3]} onClick={() => setSelectedDepartment(item.role)} ariaLabel={`${roleLabelMap[item.role]}: ${item.total} requests`} />)}
         </div>
         <div className="permission-panel permission-panel--purple rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <div className="flex items-center justify-between gap-3"><div className="flex items-center gap-2"><BarChart3 className="text-cyan-700" size={18} /><h2 className="font-display text-base font-bold text-slate-800">Permission requests by department</h2></div><button type="button" onClick={() => setSelectedDepartment('all')} className="text-xs font-bold text-cyan-700">Show all</button></div>

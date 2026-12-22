@@ -1,6 +1,6 @@
 const express = require('express');
 
-const MANAGEMENT_ROLES = ['admin', 'school_admin', 'school_director', 'dos', 'accountant'];
+const MANAGEMENT_ROLES = ['school_admin', 'school_director', 'dos', 'accountant'];
 const DAILY_ROLES = [...MANAGEMENT_ROLES, 'teacher', 'parent'];
 const MEAL_TYPES = ['Breakfast', 'Lunch', 'Dinner'];
 const EXPENSE_CATEGORIES = ['Food Purchase', 'Transportation', 'Cooking', 'Kitchen Supplies', 'Other'];

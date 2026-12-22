@@ -1,8 +1,10 @@
 const express = require('express');
 const crypto = require('node:crypto');
+const jwt = require('jsonwebtoken');
 const fs = require('node:fs');
 const path = require('node:path');
 const sanitizeHtml = require('sanitize-html');
+const bcrypt = require('bcryptjs');
 const { normalizeSdmsConfiguration, buildSdmsClasses } = require('./sdmsStructure');
 const { createSchoolSettlementRouter } = require('./schoolSettlementRoutes');
 const {
@@ -16,9 +18,29 @@ const {
   inspectReferencedFiles,
   summarizeStorage,
 } = require('./storageMonitoring');
+const { archiveSchoolForDeletion, removeSchoolArchive } = require('./schoolDeletion');
 
 const storageCategories = new Set(['data', 'pdf', 'documents', 'images', 'video', 'other']);
 const formatNumber = (value) => Number(value || 0).toLocaleString();
+const SCHOOL_DELETION_OTP_TTL_MINUTES = 5;
+const SCHOOL_DELETION_OTP_MAX_ATTEMPTS = 5;
+const SCHOOL_DELETION_GRACE_PERIOD_DAYS = 7;
+
+function hashSchoolDeletionCode(code, secret) {
+  return crypto.createHmac('sha256', secret).update(code).digest('hex');
+}
+
+function maskEmail(email) {
+  const [name, domain] = String(email || '').split('@');
+  if (!domain) return '';
+  return `${name.slice(0, 1)}${'*'.repeat(Math.max(2, name.length - 1))}@${domain}`;
+}
+
+function escapeEmailText(value) {
+  return String(value || '').replace(/[&<>"]/g, (character) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;',
+  })[character]);
+}
 const supportHtmlOptions = {
   allowedTags: [
     'a', 'b', 'blockquote', 'br', 'caption', 'col', 'colgroup', 'div', 'em',
@@ -68,6 +90,41 @@ function isValidSupportHtmlSize(value) {
   return Buffer.byteLength(String(value || ''), 'utf8') <= 900_000;
 }
 
+function isValidIsoDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function validateAcademicYearPayload(body) {
+  const name = String(body?.name || '').trim();
+  const startDate = String(body?.startDate || '').trim();
+  const endDate = String(body?.endDate || '').trim();
+  const terms = Array.isArray(body?.terms) ? body.terms.slice(0, 3) : [];
+  if (!name || name.length > 20) return { error: 'Academic year name is required and must be at most 20 characters.' };
+  if (!isValidIsoDate(startDate) || !isValidIsoDate(endDate) || endDate <= startDate) {
+    return { error: 'Enter valid academic year start and end dates.' };
+  }
+  if (terms.length !== 3) return { error: 'Exactly three academic terms are required.' };
+  const normalizedTerms = terms.map((term, index) => ({
+    name: String(term?.name || '').trim() || `Term ${index + 1}`,
+    startDate: String(term?.startDate || '').trim(),
+    endDate: String(term?.endDate || '').trim(),
+  }));
+  if (normalizedTerms.some((term) => term.name.length > 40
+    || !isValidIsoDate(term.startDate)
+    || !isValidIsoDate(term.endDate)
+    || term.endDate <= term.startDate
+    || term.startDate < startDate
+    || term.endDate > endDate)) {
+    return { error: 'All term dates must be valid and stay inside the academic year.' };
+  }
+  if (normalizedTerms.some((term, index) => index > 0 && term.startDate <= normalizedTerms[index - 1].endDate)) {
+    return { error: 'Academic terms must use consecutive, non-overlapping date ranges.' };
+  }
+  return { value: { name, startDate, endDate, setCurrent: Boolean(body?.setCurrent), terms: normalizedTerms } };
+}
+
 const editableSchoolFields = {
   schoolName: ['school_name', 180],
   schoolCode: ['school_code', 40],
@@ -89,7 +146,8 @@ const schoolSelect = `id, school_name AS "schoolName", school_code AS "schoolCod
   registration_number AS "registrationNumber", province, district, sector, cell, village,
   address, email, phone, school_type AS "schoolType", education_levels AS "educationLevels",
   contact_person AS "contactPerson", logo_url AS "logoUrl", status,
-  created_at AS "createdAt", approval_date AS "approvalDate", review_reason AS "reviewReason"`;
+  created_at AS "createdAt", approval_date AS "approvalDate", review_reason AS "reviewReason",
+  deletion_requested_at AS "deletionRequestedAt", deletion_due_at AS "deletionDueAt"`;
 
 const financeCategories = new Set([
   'school-fees', 'school-feeding', 'transport', 'school-uniform', 'school-material',
@@ -211,8 +269,15 @@ const financeRowsCte = `
     UNION ALL SELECT * FROM cancelled_rows
   )`;
 
-function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, storagePaths = {}) {
+function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, storagePaths = {}, deletionOptions = {}) {
   const router = express.Router();
+  const {
+    archivePool,
+    archiveSchema = 'inoni',
+    archiveReady = Promise.resolve(true),
+    sendEmail,
+    jwtSecret,
+  } = deletionOptions;
   const uploadDirectory = storagePaths.uploadDirectory || path.join(__dirname, 'uploads');
   const quarantineDirectory = storagePaths.quarantineDirectory || path.join(__dirname, '.storage-quarantine');
   let storageRefreshPromise = null;
@@ -1071,6 +1136,138 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, st
     return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
   }
 
+  router.get('/academic-years', async (_req, res) => {
+    try {
+      const [rows] = await pool.query(`SELECT y.id, y.name, y.start_date AS "startDate", y.end_date AS "endDate",
+        y.status, y.is_current AS "isCurrent", y.created_at AS "createdAt",
+        COALESCE(json_agg(json_build_object(
+          'id', t.id, 'termNumber', t.term_number, 'name', t.name,
+          'startDate', t.start_date, 'endDate', t.end_date, 'status', t.status
+        ) ORDER BY t.term_number) FILTER (WHERE t.id IS NOT NULL), '[]'::json) AS terms
+        FROM academic_years y
+        LEFT JOIN academic_year_terms t ON t.academic_year_id = y.id
+        GROUP BY y.id
+        ORDER BY y.start_date DESC, y.id DESC`);
+      return res.json({ years: rows });
+    } catch (error) {
+      console.error('GET /api/platform-admin/academic-years failed:', error);
+      return res.status(503).json({ error: 'Unable to load academic years.' });
+    }
+  });
+
+  router.post('/academic-years', async (req, res) => {
+    const result = validateAcademicYearPayload(req.body);
+    if (result.error) return res.status(400).json({ error: result.error });
+    const year = result.value;
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [existing] = await connection.query('SELECT id FROM academic_years WHERE LOWER(name) = LOWER(?) LIMIT 1', [year.name]);
+      if (existing.length) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'That academic year already exists.' });
+      }
+      if (year.setCurrent) await connection.query('UPDATE academic_years SET is_current = FALSE, status = CASE WHEN status = \'active\' THEN \'planning\' ELSE status END');
+      const [created] = await connection.query(`INSERT INTO academic_years
+        (name, start_date, end_date, status, is_current, created_by)
+        VALUES (?, ?, ?, ?, ?, ?)`,
+      [year.name, year.startDate, year.endDate, year.setCurrent ? 'active' : 'planning', year.setCurrent, req.user.sub]);
+      for (let index = 0; index < year.terms.length; index += 1) {
+        const term = year.terms[index];
+        await connection.query(`INSERT INTO academic_year_terms
+          (academic_year_id, term_number, name, start_date, end_date, status)
+          VALUES (?, ?, ?, ?, ?, 'upcoming')`,
+        [created.insertId, index + 1, term.name, term.startDate, term.endDate]);
+      }
+      await audit(req, year.setCurrent ? 'academic_year_created_and_activated' : 'academic_year_created',
+        'academic_year', created.insertId, null, { name: year.name, setCurrent: year.setCurrent }, connection);
+      await connection.commit();
+      return res.status(201).json({ id: created.insertId, message: year.setCurrent
+        ? 'Academic year created and set as the current system year.'
+        : 'Academic year created.' });
+    } catch (error) {
+      await connection.rollback();
+      if (error.code === '23505') return res.status(409).json({ error: 'That academic year already exists.' });
+      console.error('POST /api/platform-admin/academic-years failed:', error);
+      return res.status(503).json({ error: 'Unable to create the academic year.' });
+    } finally {
+      connection.release();
+    }
+  });
+
+  router.post('/academic-years/:id/set-current', async (req, res) => {
+    const yearId = Number(req.params.id);
+    if (!Number.isSafeInteger(yearId) || yearId < 1) return res.status(400).json({ error: 'A valid academic year is required.' });
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [[year]] = await connection.query('SELECT id, name FROM academic_years WHERE id = ? LIMIT 1', [yearId]);
+      if (!year) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Academic year not found.' });
+      }
+      await connection.query(`UPDATE academic_years
+        SET is_current = FALSE,
+            status = CASE WHEN status = 'active' THEN 'planning' ELSE status END`);
+      await connection.query(`UPDATE academic_years
+        SET is_current = TRUE, status = 'active'
+        WHERE id = ?`, [yearId]);
+      await audit(req, 'academic_year_set_current', 'academic_year', yearId, null, { name: year.name }, connection);
+      await connection.commit();
+      return res.json({ message: `${year.name} is now the current system academic year.` });
+    } catch (error) {
+      await connection.rollback();
+      console.error('POST /api/platform-admin/academic-years/:id/set-current failed:', error);
+      return res.status(503).json({ error: 'Unable to set the current academic year.' });
+    } finally {
+      connection.release();
+    }
+  });
+
+  router.post('/academic-years/:yearId/terms/:termId/end', async (req, res) => {
+    const yearId = Number(req.params.yearId);
+    const termId = Number(req.params.termId);
+    if (!Number.isSafeInteger(yearId) || !Number.isSafeInteger(termId)) {
+      return res.status(400).json({ error: 'Valid academic year and term ids are required.' });
+    }
+    try {
+      const [result] = await pool.query(`UPDATE academic_year_terms
+        SET status = 'ended' WHERE id = ? AND academic_year_id = ? AND status <> 'ended'`, [termId, yearId]);
+      if (!result.affectedRows) return res.status(404).json({ error: 'Academic term not found or already ended.' });
+      await audit(req, 'academic_term_ended', 'academic_year_term', termId, null, { academicYearId: yearId });
+      return res.json({ message: 'Academic term ended system-wide.' });
+    } catch (error) {
+      console.error('POST /api/platform-admin/academic-years/:yearId/terms/:termId/end failed:', error);
+      return res.status(503).json({ error: 'Unable to end this academic term.' });
+    }
+  });
+
+  router.post('/academic-years/:id/terms/end-all', async (req, res) => {
+    const yearId = Number(req.params.id);
+    if (!Number.isSafeInteger(yearId) || yearId < 1) return res.status(400).json({ error: 'A valid academic year is required.' });
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [[year]] = await connection.query('SELECT id, name FROM academic_years WHERE id = ? LIMIT 1', [yearId]);
+      if (!year) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Academic year not found.' });
+      }
+      const [result] = await connection.query(`UPDATE academic_year_terms
+        SET status = 'ended' WHERE academic_year_id = ? AND status <> 'ended'`, [yearId]);
+      await audit(req, 'academic_year_terms_ended', 'academic_year', yearId, null,
+        { name: year.name, termsEnded: result.affectedRows }, connection);
+      await connection.commit();
+      return res.json({ message: `All terms for ${year.name} were ended system-wide.`, termsEnded: result.affectedRows });
+    } catch (error) {
+      await connection.rollback();
+      console.error('POST /api/platform-admin/academic-years/:id/terms/end-all failed:', error);
+      return res.status(503).json({ error: 'Unable to end academic terms.' });
+    } finally {
+      connection.release();
+    }
+  });
+
   router.get('/dashboard', async (req, res) => {
     try {
       const [
@@ -1883,7 +2080,7 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, st
     const sort = String(req.query.sort || 'newest');
     const conditions = [];
     const values = [];
-    if (status && ['pending', 'approved', 'active', 'inactive', 'rejected', 'suspended', 'archived'].includes(status)) {
+    if (status && ['pending', 'approved', 'active', 'inactive', 'rejected', 'suspended', 'archived', 'deleting'].includes(status)) {
       conditions.push('status = ?'); values.push(status);
     }
     if (province) { conditions.push('province = ?'); values.push(province); }
@@ -2009,6 +2206,11 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, st
   router.patch('/schools/:id', async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'A valid school id is required.' });
+    const [[currentSchool]] = await pool.query('SELECT status FROM schools WHERE id = ?', [id]);
+    if (!currentSchool) return res.status(404).json({ error: 'School not found.' });
+    if (currentSchool.status === 'deleting' && req.body?.status !== undefined) {
+      return res.status(409).json({ error: 'A school pending deletion cannot have its status edited. Restore it first.' });
+    }
     const updates = [];
     const values = [];
     for (const [key, [column, maxLength]] of Object.entries(editableSchoolFields)) {
@@ -2060,6 +2262,9 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, st
     }
     if (status === 'rejected' && reason.length < 5) return res.status(400).json({ error: 'Provide a reason when rejecting a school application.' });
     try {
+      const [[school]] = await pool.query('SELECT status FROM schools WHERE id = ?', [id]);
+      if (!school) return res.status(404).json({ error: 'School not found.' });
+      if (school.status === 'deleting') return res.status(409).json({ error: 'Restore this school before changing its status.' });
       const approvalUpdate = ['approved', 'active'].includes(status) ? ', approval_date = COALESCE(approval_date, NOW()), approved_by = ?' : '';
       const params = ['approved', 'active'].includes(status)
         ? [status, reason || null, req.user.sub, id]
@@ -2091,6 +2296,243 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, st
     }
   });
 
+  router.post('/schools/:id/deletion/request-otp', async (req, res) => {
+    const schoolId = Number(req.params.id);
+    if (!Number.isSafeInteger(schoolId) || schoolId < 1) return res.status(400).json({ error: 'A valid school id is required.' });
+    if (!archivePool || archivePool === pool || !(await archiveReady)) return res.status(503).json({ error: 'A separate archive database must be configured and available before a school can be deleted.' });
+    if (typeof sendEmail !== 'function' || !jwtSecret) return res.status(503).json({ error: 'School deletion OTP email is not configured.' });
+    try {
+      const [[school]] = await pool.query('SELECT id, school_name AS "schoolName", school_code AS "schoolCode", status FROM schools WHERE id = ?', [schoolId]);
+      if (!school) return res.status(404).json({ error: 'School not found.' });
+      if (school.status === 'deleting') return res.status(409).json({ error: 'This school is already pending deletion.' });
+      const [[admin]] = await pool.query(`SELECT full_name AS "fullName", email
+        FROM users WHERE id = ? AND role = 'super_admin' AND is_active = TRUE`, [req.user.sub]);
+      if (!admin?.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(admin.email)) {
+        return res.status(422).json({ error: 'Add a valid email address to your Super Admin account before requesting deletion.' });
+      }
+      const [recent] = await pool.query(`SELECT COUNT(*) AS total FROM school_deletion_otp_challenges
+        WHERE user_id = ? AND created_at >= CURRENT_TIMESTAMP - INTERVAL '15 minutes'`, [req.user.sub]);
+      if (Number(recent[0]?.total || 0) >= 5) return res.status(429).json({ error: 'Too many OTP requests. Try again in 15 minutes.' });
+      const [last] = await pool.query(`SELECT created_at AS "createdAt" FROM school_deletion_otp_challenges
+        WHERE user_id = ? ORDER BY created_at DESC LIMIT 1`, [req.user.sub]);
+      if (last.length && Date.now() - new Date(last[0].createdAt).getTime() < 30_000) {
+        return res.status(429).json({ error: 'Wait 30 seconds before requesting another OTP.' });
+      }
+
+      const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+      const challengeId = crypto.randomUUID();
+      await pool.query(`INSERT INTO school_deletion_otp_challenges
+        (id, school_id, user_id, code_hash, expires_at)
+        VALUES (?::UUID, ?, ?, ?, CURRENT_TIMESTAMP + INTERVAL '5 minutes')`,
+      [challengeId, schoolId, req.user.sub, hashSchoolDeletionCode(code, jwtSecret)]);
+      try {
+        const delivery = await sendEmail({
+          to: admin.email,
+          subject: `Confirm deletion of ${school.schoolName}`,
+          text: `Hello ${admin.fullName || 'Super Admin'}. Your code to start the 7-day deletion period for ${school.schoolName} is ${code}. It expires in ${SCHOOL_DELETION_OTP_TTL_MINUTES} minutes. The school will be archived and blocked from login; it can be restored during the 7-day period.`,
+          html: `<p>Hello ${escapeEmailText(admin.fullName || 'Super Admin')},</p><p>Your code to start the 7-day deletion period for <strong>${escapeEmailText(school.schoolName)}</strong> is:</p><p style="font-size:28px;font-weight:700;letter-spacing:8px">${code}</p><p>It expires in ${SCHOOL_DELETION_OTP_TTL_MINUTES} minutes. During the 7-day period, school accounts are blocked from login and the school can be restored.</p>`,
+        });
+        if (!delivery) throw new Error('The OTP email was not delivered.');
+      } catch (error) {
+        await pool.query(`UPDATE school_deletion_otp_challenges SET consumed_at = CURRENT_TIMESTAMP
+          WHERE id = ?::UUID AND user_id = ?`, [challengeId, req.user.sub]);
+        console.error('[FKAMS school deletion] OTP email delivery failed:', error.message);
+        return res.status(503).json({ error: 'Unable to deliver the school deletion code.' });
+      }
+      await pool.query(`UPDATE school_deletion_otp_challenges SET consumed_at = CURRENT_TIMESTAMP
+        WHERE user_id = ? AND school_id = ? AND id <> ?::UUID AND consumed_at IS NULL`,
+      [req.user.sub, schoolId, challengeId]);
+      return res.status(201).json({
+        challengeId,
+        destination: maskEmail(admin.email),
+        expiresInSeconds: SCHOOL_DELETION_OTP_TTL_MINUTES * 60,
+      });
+    } catch (error) {
+      console.error('POST /api/platform-admin/schools/:id/deletion/request-otp failed:', error);
+      return res.status(503).json({ error: 'Unable to request a school deletion code.' });
+    }
+  });
+
+  router.post('/schools/:id/deletion/verify-otp', async (req, res) => {
+    const schoolId = Number(req.params.id);
+    const challengeId = String(req.body?.challengeId || '').trim();
+    const code = String(req.body?.code || '').trim();
+    if (!Number.isSafeInteger(schoolId) || schoolId < 1 || !/^[0-9a-f-]{36}$/i.test(challengeId) || !/^\d{6}$/.test(code)) {
+      return res.status(400).json({ error: 'Enter the six-digit OTP sent to your email.' });
+    }
+    if (!jwtSecret) return res.status(503).json({ error: 'School deletion OTP is not configured.' });
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [[challenge]] = await connection.query(`SELECT code_hash AS "codeHash", attempts,
+          expires_at <= CURRENT_TIMESTAMP AS expired,
+          verified_at AS "verifiedAt", consumed_at AS "consumedAt"
+        FROM school_deletion_otp_challenges
+        WHERE id = ?::UUID AND school_id = ? AND user_id = ? FOR UPDATE`,
+      [challengeId, schoolId, req.user.sub]);
+      if (!challenge || challenge.expired || challenge.verifiedAt || challenge.consumedAt) {
+        await connection.rollback();
+        return res.status(401).json({ error: 'This OTP is invalid or expired. Request a new code.' });
+      }
+      if (Number(challenge.attempts) >= SCHOOL_DELETION_OTP_MAX_ATTEMPTS) {
+        await connection.rollback();
+        return res.status(429).json({ error: 'Too many incorrect attempts. Request a new OTP.' });
+      }
+      const expected = Buffer.from(String(challenge.codeHash).trim(), 'hex');
+      const actual = Buffer.from(hashSchoolDeletionCode(code, jwtSecret), 'hex');
+      if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
+        await connection.query(`UPDATE school_deletion_otp_challenges SET attempts = attempts + 1
+          WHERE id = ?::UUID AND user_id = ?`, [challengeId, req.user.sub]);
+        await connection.commit();
+        return res.status(401).json({ error: 'That OTP is incorrect.' });
+      }
+      await connection.query(`UPDATE school_deletion_otp_challenges
+        SET verified_at = CURRENT_TIMESTAMP, expires_at = CURRENT_TIMESTAMP + INTERVAL '10 minutes'
+        WHERE id = ?::UUID AND user_id = ?`, [challengeId, req.user.sub]);
+      await connection.commit();
+      const deletionAuthorization = jwt.sign({
+        sub: Number(req.user.sub),
+        schoolId,
+        challengeId,
+        purpose: 'school_deletion',
+      }, jwtSecret, { expiresIn: '10m' });
+      return res.json({ deletionAuthorization, expiresInSeconds: 600 });
+    } catch (error) {
+      await connection.rollback();
+      console.error('POST /api/platform-admin/schools/:id/deletion/verify-otp failed:', error);
+      return res.status(503).json({ error: 'Unable to verify the school deletion code.' });
+    } finally {
+      connection.release();
+    }
+  });
+
+  router.post('/schools/:id/deletion', async (req, res) => {
+    const schoolId = Number(req.params.id);
+    if (!Number.isSafeInteger(schoolId) || schoolId < 1) return res.status(400).json({ error: 'A valid school id is required.' });
+    if (!archivePool || archivePool === pool || !(await archiveReady)) return res.status(503).json({ error: 'A separate archive database must be configured and available before a school can be deleted.' });
+    if (!jwtSecret) return res.status(503).json({ error: 'School deletion authorization is not configured.' });
+    let authorization;
+    try {
+      authorization = jwt.verify(String(req.body?.deletionAuthorization || ''), jwtSecret);
+    } catch {
+      return res.status(401).json({ error: 'Verify the email OTP again before deleting this school.' });
+    }
+    if (authorization.purpose !== 'school_deletion'
+      || Number(authorization.sub) !== Number(req.user.sub)
+      || Number(authorization.schoolId) !== schoolId
+      || !/^[0-9a-f-]{36}$/i.test(authorization.challengeId || '')) {
+      return res.status(401).json({ error: 'The deletion authorization is invalid or belongs to another school.' });
+    }
+
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction('REPEATABLE READ');
+      const [[school]] = await connection.query(`SELECT id, school_name AS "schoolName",
+          school_code AS "schoolCode", status
+        FROM schools WHERE id = ? FOR UPDATE`, [schoolId]);
+      if (!school) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'School not found.' });
+      }
+      if (school.status === 'deleting') {
+        await connection.rollback();
+        return res.status(409).json({ error: 'This school is already pending deletion.' });
+      }
+      const [[challenge]] = await connection.query(`SELECT verified_at AS "verifiedAt", consumed_at AS "consumedAt",
+          expires_at <= CURRENT_TIMESTAMP AS expired
+        FROM school_deletion_otp_challenges
+        WHERE id = ?::UUID AND school_id = ? AND user_id = ? FOR UPDATE`,
+      [authorization.challengeId, schoolId, req.user.sub]);
+      if (!challenge || !challenge.verifiedAt || challenge.consumedAt
+        || challenge.expired) {
+        await connection.rollback();
+        return res.status(401).json({ error: 'Verify the email OTP again before deleting this school.' });
+      }
+
+      const requestedAt = new Date();
+      const deleteAfter = new Date(requestedAt.getTime() + SCHOOL_DELETION_GRACE_PERIOD_DAYS * 24 * 60 * 60 * 1000);
+      const archivedRecords = await archiveSchoolForDeletion({
+        sourcePool: { query: (sql, values) => connection.query(sql, values) },
+        archivePool,
+        archiveSchema,
+        schoolId,
+        requestedBy: req.user.sub,
+        requestedAt,
+        deleteAfter,
+        previousStatus: school.status,
+      });
+      const [result] = await connection.query(`UPDATE schools SET status = 'deleting',
+          deletion_requested_at = ?, deletion_due_at = ?, deletion_requested_by = ?,
+          deletion_previous_status = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND status <> 'deleting'`,
+      [requestedAt, deleteAfter, req.user.sub, school.status, schoolId]);
+      if (!result.affectedRows) throw new Error('School status changed while deletion was being scheduled.');
+      const [challengeResult] = await connection.query(`UPDATE school_deletion_otp_challenges
+        SET consumed_at = CURRENT_TIMESTAMP
+        WHERE id = ?::UUID AND user_id = ? AND consumed_at IS NULL`, [authorization.challengeId, req.user.sub]);
+      if (!challengeResult.affectedRows) throw new Error('The OTP was already used.');
+      await connection.query(`INSERT INTO platform_admin_audit_logs
+        (actor_id, actor_role, action, resource_type, resource_id, school_id, ip_address, metadata)
+        VALUES (?, 'super_admin', 'school_deletion_scheduled', 'school', ?, ?, ?, ?::jsonb)`,
+      [req.user.sub, String(schoolId), schoolId, String(req.socket.remoteAddress || '').slice(0, 80),
+        JSON.stringify({ deletionDueAt: deleteAfter.toISOString(), archivedRecords })]);
+      await connection.commit();
+      return res.json({
+        message: 'School archived and scheduled for permanent deletion in 7 days. School accounts are blocked from login.',
+        deletionDueAt: deleteAfter.toISOString(),
+      });
+    } catch (error) {
+      await connection.rollback();
+      console.error('POST /api/platform-admin/schools/:id/deletion failed:', error);
+      return res.status(503).json({
+        error: 'Unable to archive and schedule this school for deletion.',
+        ...(process.env.NODE_ENV !== 'production' && error?.message ? { detail: error.message } : {}),
+      });
+    } finally {
+      connection.release();
+    }
+  });
+
+  router.post('/schools/:id/deletion/restore', async (req, res) => {
+    const schoolId = Number(req.params.id);
+    if (!Number.isSafeInteger(schoolId) || schoolId < 1) return res.status(400).json({ error: 'A valid school id is required.' });
+    if (!archivePool || archivePool === pool || !(await archiveReady)) return res.status(503).json({ error: 'The archive database is unavailable; this school cannot be restored safely.' });
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [[school]] = await connection.query(`SELECT status, deletion_due_at AS "deletionDueAt",
+          deletion_previous_status AS "previousStatus"
+        FROM schools WHERE id = ? FOR UPDATE`, [schoolId]);
+      if (!school || school.status !== 'deleting') {
+        await connection.rollback();
+        return res.status(404).json({ error: 'No pending school deletion was found.' });
+      }
+      if (!school.deletionDueAt || new Date(school.deletionDueAt).getTime() <= Date.now()) {
+        await connection.rollback();
+        return res.status(410).json({ error: 'The 7-day restore period has expired.' });
+      }
+      await removeSchoolArchive(archivePool, archiveSchema, schoolId);
+      const [result] = await connection.query(`UPDATE schools SET status = ?, deletion_requested_at = NULL,
+          deletion_due_at = NULL, deletion_requested_by = NULL, deletion_previous_status = NULL,
+          updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND status = 'deleting' AND deletion_due_at > CURRENT_TIMESTAMP`,
+      [school.previousStatus || 'active', schoolId]);
+      if (!result.affectedRows) throw new Error('The school restore period expired before restoration completed.');
+      await connection.query(`INSERT INTO platform_admin_audit_logs
+        (actor_id, actor_role, action, resource_type, resource_id, school_id, ip_address, metadata)
+        VALUES (?, 'super_admin', 'school_deletion_cancelled', 'school', ?, ?, ?, '{}'::jsonb)`,
+      [req.user.sub, String(schoolId), schoolId, String(req.socket.remoteAddress || '').slice(0, 80)]);
+      await connection.commit();
+      return res.json({ message: 'School deletion cancelled. Its previous status and access have been restored.' });
+    } catch (error) {
+      await connection.rollback();
+      console.error('POST /api/platform-admin/schools/:id/deletion/restore failed:', error);
+      return res.status(503).json({ error: 'Unable to restore the school.' });
+    } finally {
+      connection.release();
+    }
+  });
+
   router.get('/users', async (req, res) => {
     const { page, pageSize, offset } = pagination(req);
     const search = String(req.query.search || '').trim().slice(0, 120);
@@ -2114,6 +2556,83 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, st
     } catch (error) {
       console.error('GET /api/platform-admin/users failed:', error);
       return res.status(503).json({ error: 'Unable to load platform users.' });
+    }
+  });
+
+  router.post('/users', async (req, res) => {
+    const fullName = String(req.body?.fullName || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const username = String(req.body?.username || '').trim().toLowerCase();
+    const phone = String(req.body?.phone || '').trim();
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const role = String(req.body?.role || '').trim();
+    const schoolId = Number(req.body?.schoolId);
+    const allowedRoles = new Set([
+      'school_director', 'school_admin', 'dos', 'teacher',
+      'doctor', 'accountant', 'librarian', 'security_guard', 'parent',
+    ]);
+
+    if (!fullName || fullName.length > 120) return res.status(400).json({ error: 'Enter a valid full name.' });
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 190) {
+      return res.status(400).json({ error: 'Enter a valid email address.' });
+    }
+    if (!/^[a-zA-Z0-9._-]{3,60}$/.test(username)) {
+      return res.status(400).json({ error: 'Username may contain letters, numbers, dots, underscores and hyphens.' });
+    }
+    if (password.length < 8 || password.length > 128) {
+      return res.status(400).json({ error: 'Password must be between 8 and 128 characters.' });
+    }
+    if (phone.length > 30) return res.status(400).json({ error: 'Phone must be at most 30 characters.' });
+    if (!allowedRoles.has(role)) return res.status(400).json({ error: 'Choose a supported school role.' });
+    if (!Number.isSafeInteger(schoolId) || schoolId < 1) {
+      return res.status(400).json({ error: 'Choose the school where this account will belong.' });
+    }
+
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [[school]] = await connection.query(
+        `SELECT id FROM schools WHERE id = ? AND status IN ('pending', 'approved', 'active') LIMIT 1`,
+        [schoolId],
+      );
+      if (!school) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'The selected school was not found or is unavailable.' });
+      }
+      const [existing] = await connection.query(
+        'SELECT id FROM users WHERE LOWER(username) = ? OR LOWER(email) = ? LIMIT 1',
+        [username, email],
+      );
+      if (existing.length) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'This username or email is already registered.' });
+      }
+      const passwordHash = await bcrypt.hash(password, 12);
+      const [created] = await connection.query(
+        `INSERT INTO users
+          (full_name, username, email, phone, password_hash, role, school_id, is_active)
+         VALUES (?, ?, ?, ?, ?, ?, ?, TRUE)`,
+        [fullName, username, email, phone || null, passwordHash, role, schoolId],
+      );
+      await audit(req, 'school_user_created', 'user', created.insertId, schoolId, {
+        role,
+        username,
+        email,
+      }, connection);
+      await connection.commit();
+      return res.status(201).json({
+        user: { id: created.insertId, fullName, username, email, phone: phone || null, role, schoolId, isActive: true },
+        message: `${fullName} was added to the school with the ${role.replaceAll('_', ' ')} role.`,
+      });
+    } catch (error) {
+      await connection.rollback();
+      if (error.code === '23505' || error.code === 'ER_DUP_ENTRY') {
+        return res.status(409).json({ error: 'This username or email is already registered.' });
+      }
+      console.error('POST /api/platform-admin/users failed:', error);
+      return res.status(503).json({ error: 'Unable to add this user to the school.' });
+    } finally {
+      connection.release();
     }
   });
 
@@ -2205,15 +2724,25 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, st
 
   router.get('/audit', async (req, res) => {
     const { page, pageSize, offset } = pagination(req);
+    const search = String(req.query.search || '').trim().slice(0, 120);
+    const conditions = [];
+    const values = [];
+    if (search) {
+      conditions.push(`(a.action ILIKE ? OR u.full_name ILIKE ? OR s.school_name ILIKE ? OR CAST(a.resource_id AS TEXT) ILIKE ? OR a.resource_type ILIKE ?)`);
+      values.push(...Array(5).fill(`%${search}%`));
+    }
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     try {
       const [rows, counts] = await Promise.all([
         pool.query(`SELECT a.id, a.actor_id AS "actorId", u.full_name AS "actorName", a.actor_role AS "actorRole",
           a.action, a.resource_type AS "resourceType", a.resource_id AS "resourceId", a.school_id AS "schoolId",
           s.school_name AS "schoolName", a.ip_address AS "ipAddress", a.metadata, a.created_at AS "createdAt"
           FROM platform_admin_audit_logs a LEFT JOIN users u ON u.id = a.actor_id
-          LEFT JOIN schools s ON s.id = a.school_id
-          ORDER BY a.created_at DESC LIMIT ? OFFSET ?`, [pageSize, offset]),
-        pool.query('SELECT COUNT(*) AS total FROM platform_admin_audit_logs'),
+          LEFT JOIN schools s ON s.id = a.school_id ${where}
+          ORDER BY a.created_at DESC LIMIT ? OFFSET ?`, [...values, pageSize, offset]),
+        pool.query(`SELECT COUNT(*) AS total FROM platform_admin_audit_logs a
+          LEFT JOIN users u ON u.id = a.actor_id
+          LEFT JOIN schools s ON s.id = a.school_id ${where}`, values),
       ]);
       return res.json({ entries: rows[0], total: Number(counts[0][0].total), page, pageSize });
     } catch (error) {
@@ -2285,9 +2814,10 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, st
     const message = String(req.body?.message || '').trim();
     const audience = String(req.body?.audience || '');
     if (!title || title.length > 180 || !message || message.length > 5000
-      || !['all_schools', 'school_directors', 'school_admins', 'selected_schools'].includes(audience)) {
+      || !['all_schools', 'school_directors', 'school_admins', 'selected_schools', 'all_non_students'].includes(audience)) {
       return res.status(400).json({ error: 'Provide a title, message and valid recipient audience.' });
     }
+    const allNonStudents = audience === 'all_non_students';
     const roles = audience === 'school_directors' ? ['school_director']
       : audience === 'school_admins' ? ['school_admin'] : ['school_director', 'school_admin'];
     const schoolIds = Array.isArray(req.body.schoolIds) ? req.body.schoolIds.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0) : [];
@@ -2301,20 +2831,65 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, st
       }
       const rolePlaceholders = roles.map(() => '?').join(', ');
       const schoolClause = audience === 'selected_schools' ? `AND school_id IN (${schoolIds.map(() => '?').join(', ')})` : '';
+      const recipientFilter = allNonStudents
+        ? "WHERE is_active = TRUE AND role <> 'student'"
+        : `WHERE is_active = TRUE AND role IN (${rolePlaceholders}) ${schoolClause}`;
+      const recipientValues = allNonStudents ? [] : [...roles, ...schoolIds];
       const [recipients] = await pool.query(
         `SELECT id, full_name AS fullName, email, phone FROM users
-         WHERE is_active = TRUE AND role IN (${rolePlaceholders}) ${schoolClause}`,
-        [...roles, ...schoolIds],
+         ${recipientFilter}`,
+        recipientValues,
       );
       const [result] = await pool.query(`INSERT INTO notifications (recipient_id, school_id, channel, source, title, message, sent_at)
         SELECT id, school_id, 'in_app', 'platform', ?, ?, NOW() FROM users
-        WHERE is_active = TRUE AND role IN (${rolePlaceholders}) ${schoolClause}`,
-      [title, message, ...roles, ...schoolIds]);
-      await Promise.allSettled(recipients.map((user) => sendNotificationToUser({
-        recipientId: user.id, user, title, message, context: 'FKAMS platform announcement',
-      })));
-      await audit(req, 'platform_notification_sent', 'notification', null, null, { audience, recipientCount: result.affectedRows });
-      return res.status(201).json({ recipientCount: result.affectedRows });
+        ${recipientFilter}`,
+      [title, message, ...recipientValues]);
+      let emailDelivery = null;
+      if (allNonStudents) {
+        const emailRecipients = recipients.filter((user) => typeof user.email === 'string' && user.email.trim());
+        emailDelivery = {
+          emailSentCount: 0,
+          emailFailedCount: 0,
+          emailSkippedCount: recipients.length - emailRecipients.length,
+        };
+        if (typeof sendNotificationToUser !== 'function') {
+          emailDelivery.emailFailedCount = emailRecipients.length;
+          console.error('Platform announcement email sender is unavailable.');
+        } else {
+          const batchSize = 10;
+          for (let index = 0; index < emailRecipients.length; index += batchSize) {
+            const batch = emailRecipients.slice(index, index + batchSize);
+            const deliveries = await Promise.allSettled(batch.map((user) => sendNotificationToUser({
+              recipientId: user.id,
+              user: { ...user, email: user.email.trim() },
+              title,
+              message,
+              context: 'FKAMS platform announcement',
+              channels: ['email'],
+            })));
+            deliveries.forEach((delivery, batchIndex) => {
+              if (delivery.status === 'fulfilled' && delivery.value?.email === 'sent') {
+                emailDelivery.emailSentCount += 1;
+              } else {
+                emailDelivery.emailFailedCount += 1;
+                const userId = batch[batchIndex].id;
+                const reason = delivery.status === 'rejected'
+                  ? delivery.reason?.message || 'Unknown error.'
+                  : 'Email delivery did not complete.';
+                console.error(`Platform announcement email failed for user ${userId}: ${reason}`);
+              }
+            });
+          }
+        }
+      } else {
+        await Promise.allSettled(recipients.map((user) => sendNotificationToUser({
+          recipientId: user.id, user, title, message, context: 'FKAMS platform announcement',
+        })));
+      }
+      await audit(req, 'platform_notification_sent', 'notification', null, null, {
+        audience, recipientCount: result.affectedRows, ...(emailDelivery || {}),
+      });
+      return res.status(201).json({ recipientCount: result.affectedRows, ...(emailDelivery || {}) });
     } catch (error) {
       console.error('POST /api/platform-admin/notifications failed:', error);
       return res.status(503).json({ error: 'Unable to send platform notification.' });
@@ -2324,4 +2899,4 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, st
   return router;
 }
 
-module.exports = { createPlatformAdminRouter };
+module.exports = { createPlatformAdminRouter, validateAcademicYearPayload };

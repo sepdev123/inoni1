@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { notifyToast } from './toastEvents';
+import { shouldClearAuthSession } from './authTokenGuard';
 
 const defaultApiHost = typeof window === 'undefined' ? 'localhost' : window.location.hostname;
 const configuredApiBase = import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || `http://${defaultApiHost}:4000`;
@@ -14,7 +15,10 @@ const api = axios.create({
 
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('fkams_token');
-  if (token && !config.headers.Authorization) config.headers.Authorization = `Bearer ${token}`;
+  if (token && !config.headers.Authorization) {
+    config.headers.Authorization = `Bearer ${token}`;
+    config._fkamsAccessToken = token;
+  }
   return config;
 });
 
@@ -30,12 +34,16 @@ api.interceptors.response.use(
     return response;
   },
   (error) => {
-    if (error.response?.status === 401 && !error.config?.url?.includes('/auth/')) {
+    const expiredAuthSession = shouldClearAuthSession(error, localStorage.getItem('fkams_token'));
+    if (expiredAuthSession) {
       localStorage.removeItem('fkams_token');
       localStorage.removeItem('fkams_user');
+      window.dispatchEvent(new CustomEvent('fkams-auth-expired'));
     }
     if (!error.config?.toastDisabled) {
-      const message = error.response?.data?.error || error.response?.data?.message || error.message || 'The request could not be completed.';
+      const message = expiredAuthSession
+        ? 'Your session has expired. Please sign in again.'
+        : error.response?.data?.error || error.response?.data?.message || error.message || 'The request could not be completed.';
       notifyToast(message, 'error');
     }
     return Promise.reject(error);

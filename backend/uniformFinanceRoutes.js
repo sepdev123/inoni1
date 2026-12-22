@@ -1,6 +1,6 @@
 const express = require('express');
 
-const MANAGER_ROLES = ['admin', 'super_admin', 'school_admin', 'school_director', 'dos', 'accountant'];
+const MANAGER_ROLES = ['school_admin', 'super_admin', 'school_director', 'dos', 'accountant'];
 const VIEWER_ROLES = ['parent', 'student'];
 
 function positiveInteger(value) {

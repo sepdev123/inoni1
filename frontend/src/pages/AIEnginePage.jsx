@@ -34,10 +34,10 @@ function normalizeLabel(value) {
 const BACKEND_URL = API_BASE_URL;
 
 export default function AIEnginePage({ user, activePage = 'ai-engine', onBack, onNavigate }) {
-    const canUseAdvancedTools = ['teacher', 'admin', 'super_admin', 'school_director', 'school_admin', 'dos'].includes(user?.role);
+    const canUseAdvancedTools = ['teacher', 'school_admin', 'super_admin', 'school_director', 'dos'].includes(user?.role);
     const canReviewKnowledge = canUseAdvancedTools;
     const canBuildAssessment = ['teacher', 'dos'].includes(user?.role);
-    const canViewPredictive = ['admin', 'school_director', 'school_admin', 'dos'].includes(user?.role);
+    const canViewPredictive = ['school_admin', 'school_director', 'dos'].includes(user?.role);
     const audienceLabel = user?.role === 'student' ? 'student' : user?.role === 'parent' ? 'parent' : 'teacher';
     const showBuildAssessment = activePage === 'ai-engine-build-assessment' && canBuildAssessment;
     const showPredictiveSupport = activePage === 'ai-engine-predictive' && canViewPredictive;

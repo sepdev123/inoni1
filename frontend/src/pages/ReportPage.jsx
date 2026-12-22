@@ -7,7 +7,7 @@ import AcademicReportCard from '../components/AcademicReportCard';
 
 export default function ReportPage({ user, onBack, onNavigate, t }) {
     if (user?.role === 'teacher') return <TeacherReports onBack={onBack} onNavigate={onNavigate} t={t} />;
-    if (['dos', 'admin'].includes(user?.role)) return <DosReports onBack={onBack} t={t} />;
+    if (['dos', 'school_admin', 'school_director'].includes(user?.role)) return <DosReports onBack={onBack} t={t} />;
     if (user?.role === 'parent') return <ParentLearningReport onBack={onBack} />;
     return <StudentReportView user={user} onBack={onBack} t={t} />;
 }

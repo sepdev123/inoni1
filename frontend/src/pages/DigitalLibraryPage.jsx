@@ -138,7 +138,7 @@ export default function DigitalLibraryPage({ user, onBack, embedded = false }) {
 
       {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
 
-      {['teacher', 'admin', 'school_admin', 'school_director', 'dos', 'librarian'].includes(user?.role) && <form onSubmit={submit} className="digital-library-card digital-library-card--blue rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
+      {['teacher', 'school_admin', 'school_director', 'dos', 'librarian'].includes(user?.role) && <form onSubmit={submit} className="digital-library-card digital-library-card--blue rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
         <div className="mb-5 flex items-center gap-3">
           <span className="grid h-11 w-11 place-items-center rounded-xl border border-blue-100 bg-white text-blue-600"><UploadCloud size={21} /></span>
           <div><p className="text-xs font-bold uppercase tracking-[0.14em] text-blue-700">Teacher upload</p><h2 className="mt-1 font-display text-xl font-bold text-slate-800">Add a book to the library</h2></div>

@@ -3,11 +3,12 @@ import { Activity, ArrowLeft, Award, BookOpen, Bus, CalendarDays, CircleDollarSi
 import ActionCard from '../components/ActionCard';
 import DataTable from '../components/DataTable';
 import StatCard from '../components/StatCard';
+import OverviewMetricCard from '../components/OverviewMetricCard';
 import api from '../lib/api';
 import SchoolTimetablePage from './SchoolTimetablePage';
 
 const roleCopy = {
-  admin: { title: 'Administration centre', description: 'Full visibility across academic year, financial and operational work.', actions: [['Documents', FileText, 'Manage contracts, certificates and policies.', 'documents', 'violet'], ['School dashboard', Activity, 'Review the complete school pulse.', 'overview', 'cyan'], ['User access', ShieldCheck, 'Manage roles, accounts and security.', 'students', 'emerald']] },
+  school_admin: { title: 'Headteacher workspace', description: 'Full visibility across academic year, financial and operational work.', actions: [['Documents', FileText, 'Manage contracts, certificates and policies.', 'documents', 'violet'], ['School dashboard', Activity, 'Review the complete school pulse.', 'overview', 'cyan'], ['User access', ShieldCheck, 'Manage roles, accounts and security.', 'students', 'emerald']] },
   dos: { title: 'Director of studies workspace', description: 'Make decisions, approve applications and keep the academy moving.', actions: [['Academic Years', CalendarDays, 'Manage academic years, terms and promotions.', 'academic-years', 'violet'], ['Class & subject management', School, 'Create classes, subjects and teacher assignments.', 'class-management', 'cyan'], ['Review admissions', UserCheck, 'Approve students and teachers with comments.', 'admissions', 'amber'], ['Register records', Users, 'Register students who did not apply and new teachers.', 'registration', 'cyan'], ['Timetable', CalendarDays, 'Build classes, rooms and teacher schedules.', 'timetable', 'cyan'], ['Teacher management', Users, 'Contracts, attendance, payroll and assignments.', 'teachers', 'violet'], ['Student reports', Award, 'Prepare complete report cards and rankings.', 'reports', 'emerald'], ['School notices', MessageSquare, 'Publish updates for the community.', 'notices', 'rose']] },
   doctor: { title: 'Doctor / health worker workspace', description: 'View all students in your school and request medical permission when a student is unwell.', actions: [['Student directory', Users, 'Read-only access to all students in your school.', 'students', 'cyan'], ['Medical permission', ShieldCheck, 'Request permission for a student who is ill.', 'permission', 'amber']] },
   teacher: { title: 'Teacher workspace', description: 'Everything you need for your classes, assessments and daily teaching.', actions: [['My students', Users, 'Only students in your assigned classes.', 'students', 'cyan'], ['Take attendance', ClipboardCheck, 'Mark present, absent or late.', 'attendance', 'emerald'], ['Create assessment', BookOpen, 'Choice, fill and match tests with a timer.', 'academics', 'violet'], ['Homework', FileText, 'Publish work and track due dates.', 'homework', 'amber'], ['My timetable', CalendarDays, 'See your classes and rooms.', 'timetable', 'cyan'], ['Submit report', MessageSquare, 'Send an academic year update to DOS.', 'reports', 'rose']] },
@@ -161,16 +162,8 @@ function TeacherManagementView({ rows, loading, error, onBack, onDashboard, load
 }
 
 function TeacherMetric({ icon: Icon, label, value, detail, tone }) {
-  return <article className={`teacher-metric-card teacher-metric-card--${tone}`}>
-    <div className="teacher-metric-card__content">
-      <div className="teacher-metric-card__icon"><Icon size={23} strokeWidth={2.2} /></div>
-      <div className="min-w-0">
-        <p className="text-sm font-bold text-slate-600">{label}</p>
-        <p className="mt-1 font-display text-3xl font-bold leading-none text-slate-900 sm:text-4xl">{value}</p>
-      </div>
-    </div>
-    <p className="mt-5 border-t border-slate-100 pt-4 text-sm text-slate-500">{detail}</p>
-  </article>;
+  const toneName = tone === 'purple' ? 'violet' : tone === 'orange' ? 'amber' : 'blue';
+  return <OverviewMetricCard label={label} value={value} detail={detail} icon={Icon} tone={toneName} />;
 }
 
 function TimetableDocument({ user, onBack }) {
@@ -218,7 +211,7 @@ function TimetableExample({ user, onBack }) {
     { period: '16:20-17:00', monday: 'Reading and numeracy activities', tuesday: 'French', wednesday: 'French', thursday: 'French', friday: 'Reading and numeracy activities' }
   ]);
 
-  const canEdit = ['admin', 'dos', 'teacher', 'student'].includes(user?.role);
+  const canEdit = ['school_admin', 'school_director', 'dos', 'teacher', 'student'].includes(user?.role);
 
   const updateNurseryRow = (index, value) => setNurseryRows((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, period: value } : row));
   const updatePrimaryRow = (index, day, value) => setPrimaryRows((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, [day]: value } : row));

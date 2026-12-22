@@ -20,7 +20,7 @@ const newTimetable = () => ({
 });
 
 export default function SchoolTimetablePage({ user, onBack, onViewExample }) {
-  const canManage = ['admin', 'dos', 'school_admin', 'school_director'].includes(user?.role);
+  const canManage = ['school_admin', 'dos', 'school_director'].includes(user?.role);
   const [timetables, setTimetables] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
   const [draft, setDraft] = useState(null);

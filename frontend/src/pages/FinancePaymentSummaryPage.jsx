@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, CalendarDays, CircleDollarSign, LoaderCircle, RefreshCw, TrendingUp } from 'lucide-react';
 import ChartPair from '../components/ChartPair';
+import OverviewMetricCard from '../components/OverviewMetricCard';
 import api from '../lib/api';
 
 const money = (amount) => `${Number(amount || 0).toLocaleString()} RWF`;
@@ -137,12 +138,10 @@ export default function FinancePaymentSummaryPage() {
       ? <div className="grid min-h-48 place-items-center rounded-3xl border border-slate-200 bg-white"><LoaderCircle className="animate-spin text-blue-800" /></div>
       : summary && <>
         <section aria-label="Payment totals" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {cards.map(({ key, label, note, icon: Icon, tone }) => <article key={key} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-            <span className={`grid h-12 w-12 place-items-center rounded-xl ${tone}`}><Icon size={21} /></span>
-            <p className="mt-5 break-words text-2xl font-black tracking-tight text-[#17333d]">{money(summary[key])}</p>
-            <h2 className="mt-1 text-sm font-bold text-slate-800">{label}</h2>
-            <p className="mt-1 text-xs text-slate-500">{note}</p>
-          </article>)}
+          {cards.map(({ key, label, note, icon: Icon, tone }) => {
+            const dashboardTone = tone.includes('emerald') ? 'emerald' : tone.includes('violet') ? 'violet' : tone.includes('amber') ? 'amber' : 'blue';
+            return <OverviewMetricCard key={key} label={label} value={money(summary[key])} detail={note} icon={Icon} tone={dashboardTone} />;
+          })}
         </section>
 
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">

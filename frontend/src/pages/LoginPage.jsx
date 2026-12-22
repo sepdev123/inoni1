@@ -8,25 +8,40 @@ export default function LoginPage({ t, language, onLanguageChange, initialIdenti
   const [step, setStep] = useState('password');
   const [form, setForm] = useState({ identifier: initialIdentifier, password: '', code: '', challengeId: '', resetToken: '', newPassword: '', confirmPassword: '' });
   const [secondsLeft, setSecondsLeft] = useState(0);
+  const [otpDeadline, setOtpDeadline] = useState(0);
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const update = (key) => (event) => setForm((current) => ({ ...current, [key]: event.target.value }));
+  const setCountdownFromResponse = (data, fallbackSeconds) => {
+    const serverNow = Number(data?.serverNow || 0);
+    const expiresAt = Number(data?.expiresAt || 0);
+    if (serverNow && expiresAt) {
+      setOtpDeadline(Date.now() + Math.max(0, expiresAt - serverNow));
+    } else {
+      setOtpDeadline(Date.now() + (fallbackSeconds * 1000));
+    }
+  };
 
   useEffect(() => {
-    if (!secondsLeft) return undefined;
-    const timer = window.setInterval(() => setSecondsLeft((value) => Math.max(value - 1, 0)), 1000);
+    if (!otpDeadline) {
+      setSecondsLeft(0);
+      return undefined;
+    }
+    const updateTimer = () => setSecondsLeft(Math.max(0, Math.ceil((otpDeadline - Date.now()) / 1000)));
+    updateTimer();
+    const timer = window.setInterval(updateTimer, 1000);
     return () => window.clearInterval(timer);
-  }, [secondsLeft]);
+  }, [otpDeadline]);
 
   async function submitPassword(event) {
     event.preventDefault(); setError(''); setNotice('');
-    if (!form.identifier.trim() || form.password.length < 8) return setError('Enter your email or student admission code, and a password of at least 8 characters.');
+    if (!form.identifier.trim() || form.password.length < 8) return setError('Enter your email, phone number or student admission code, and a password of at least 8 characters.');
     setBusy(true);
     try {
       const { data } = await api.post('/auth/login', { identifier: form.identifier.trim(), password: form.password });
-      if (data.requiresOtp) { setForm((current) => ({ ...current, challengeId: data.challengeId, code: '' })); setNotice(`${t.otpHint} ${data.destination}`); setSecondsLeft(data.expiresInSeconds || 300); setStep('otp'); } else onAuthenticated(data);
+      if (data.requiresOtp) { setForm((current) => ({ ...current, challengeId: data.challengeId, code: '' })); setNotice(`${t.otpHint} ${data.destination}`); setCountdownFromResponse(data, data.expiresInSeconds || 300); setStep('otp'); } else onAuthenticated(data);
     } catch (requestError) { setError(requestError.response?.data?.error || (requestError.response?.status === 503 ? 'Sign-in is temporarily unavailable. Check the backend OTP and email configuration.' : 'Unable to sign in. Please try again.')); } finally { setBusy(false); }
   }
 
@@ -34,19 +49,38 @@ export default function LoginPage({ t, language, onLanguageChange, initialIdenti
     event.preventDefault(); setError('');
     if (!/^\d{6}$/.test(form.code)) return setError(t.incorrectOtp);
     setBusy(true);
-    try { const { data } = await api.post('/auth/verify-otp', { challengeId: form.challengeId, code: form.code }); onAuthenticated(data); } catch (requestError) { setError(requestError.response?.data?.error || 'The verification code is not valid.'); } finally { setBusy(false); }
+    try { const { data } = await api.post('/auth/verify-otp', { challengeId: form.challengeId, code: form.code }); onAuthenticated(data); } catch (requestError) {
+      const message = requestError.response?.data?.error || 'The verification code is not valid.';
+      setError(message);
+      if (requestError.response?.status === 401 && /expired|no longer valid/i.test(message)) setOtpDeadline(0);
+    } finally { setBusy(false); }
   }
 
   async function resendLogin() {
     setError(''); setBusy(true);
-    try { const { data } = await api.post('/auth/resend-otp', { challengeId: form.challengeId }); setForm((current) => ({ ...current, challengeId: data.challengeId, code: '' })); setNotice(`${t.otpHint} ${data.destination}`); setSecondsLeft(data.expiresInSeconds || 300); } catch (requestError) { setError(requestError.response?.data?.error || 'Unable to resend the code.'); } finally { setBusy(false); }
+    try {
+      const { data } = await api.post('/auth/resend-otp', { challengeId: form.challengeId });
+      setForm((current) => ({ ...current, challengeId: data.challengeId, code: '' }));
+      setNotice(`${t.otpHint} ${data.destination}`);
+      setCountdownFromResponse(data, data.expiresInSeconds || 300);
+    } catch (requestError) {
+      if (requestError.response?.status === 404) {
+        setForm((current) => ({ ...current, challengeId: '', code: '' }));
+        setOtpDeadline(0);
+        setNotice('');
+        setError('This OTP session no longer exists. Go back and sign in again to request a new code.');
+        setStep('password');
+      } else {
+        setError(requestError.response?.data?.error || 'Unable to resend the code.');
+      }
+    } finally { setBusy(false); }
   }
 
   async function requestReset(event) {
     event.preventDefault(); setError(''); setNotice('');
     if (!form.identifier.trim()) return setError('Enter your email address or username.');
     setBusy(true);
-    try { const { data } = await api.post('/auth/forgot-password', { identifier: form.identifier.trim() }); setForm((current) => ({ ...current, challengeId: data.challengeId, code: '' })); setNotice(`A reset code was sent to ${data.destination}.`); setSecondsLeft(120); setStep('resetOtp'); } catch (requestError) { setError(requestError.response?.data?.error || 'Unable to send a reset code.'); } finally { setBusy(false); }
+    try { const { data } = await api.post('/auth/forgot-password', { identifier: form.identifier.trim() }); setForm((current) => ({ ...current, challengeId: data.challengeId, code: '' })); setNotice(`A reset code was sent to ${data.destination}.`); setCountdownFromResponse(data, data.expiresInSeconds || 120); setStep('resetOtp'); } catch (requestError) { setError(requestError.response?.data?.error || 'Unable to send a reset code.'); } finally { setBusy(false); }
   }
 
   async function verifyReset(event) {
@@ -54,20 +88,24 @@ export default function LoginPage({ t, language, onLanguageChange, initialIdenti
     if (!/^\d{6}$/.test(form.code)) return setError('Enter the six-digit OTP.');
     if (!secondsLeft) return setError('This OTP is invalid or expired. Request a new code.');
     setBusy(true);
-    try { const { data } = await api.post('/auth/verify-reset-otp', { challengeId: form.challengeId, code: form.code }); setForm((current) => ({ ...current, resetToken: data.resetToken })); setStep('newPassword'); setNotice('OTP verified. Create your new password.'); } catch (requestError) { setError(requestError.response?.data?.error || 'This OTP is invalid or expired.'); } finally { setBusy(false); }
+    try { const { data } = await api.post('/auth/verify-reset-otp', { challengeId: form.challengeId, code: form.code }); setForm((current) => ({ ...current, resetToken: data.resetToken })); setStep('newPassword'); setNotice('OTP verified. Create your new password.'); } catch (requestError) {
+      const message = requestError.response?.data?.error || 'This OTP is invalid or expired.';
+      setError(message);
+      if (requestError.response?.status === 401 && /expired|invalid/i.test(message)) setOtpDeadline(0);
+    } finally { setBusy(false); }
   }
 
-  async function resendReset() { setError(''); setBusy(true); try { const { data } = await api.post('/auth/forgot-password', { identifier: form.identifier.trim() }); setForm((current) => ({ ...current, challengeId: data.challengeId, code: '' })); setNotice(`A new reset code was sent to ${data.destination}.`); setSecondsLeft(120); } catch (requestError) { setError(requestError.response?.data?.error || 'Unable to resend the reset code.'); } finally { setBusy(false); } }
+  async function resendReset() { setError(''); setBusy(true); try { const { data } = await api.post('/auth/forgot-password', { identifier: form.identifier.trim() }); setForm((current) => ({ ...current, challengeId: data.challengeId, code: '' })); setNotice(`A new reset code was sent to ${data.destination}.`); setCountdownFromResponse(data, data.expiresInSeconds || 120); } catch (requestError) { setError(requestError.response?.data?.error || 'Unable to resend the reset code.'); } finally { setBusy(false); } }
 
   async function savePassword(event) {
     event.preventDefault(); setError('');
     if (form.newPassword.length < 8) return setError('Password must be at least 8 characters.');
     if (form.newPassword !== form.confirmPassword) return setError('Passwords do not match.');
     setBusy(true);
-    try { await api.post('/auth/reset-password', { resetToken: form.resetToken, password: form.newPassword }); setNotice('Password reset successfully. You can now sign in.'); setForm((current) => ({ ...current, password: '', code: '', newPassword: '', confirmPassword: '' })); setStep('password'); } catch (requestError) { setError(requestError.response?.data?.error || 'Unable to reset password.'); } finally { setBusy(false); }
+    try { await api.post('/auth/reset-password', { resetToken: form.resetToken, password: form.newPassword }); setNotice('Password reset successfully. You can now sign in.'); setForm((current) => ({ ...current, password: '', code: '', newPassword: '', confirmPassword: '' })); setStep('password'); } catch (requestError) { const message = requestError.response?.data?.error || 'Unable to reset password.'; setError(message); if (requestError.response?.status === 401 && message === 'Reset session expired. Request a new OTP.') { setForm((current) => ({ ...current, resetToken: '', code: '', newPassword: '', confirmPassword: '' }));     setOtpDeadline(0); setStep('resetOtp'); } } finally { setBusy(false); }
   }
 
-  const backToPassword = () => { setError(''); setNotice(''); setSecondsLeft(0); setStep('password'); };
+  const backToPassword = () => { setError(''); setNotice(''); setOtpDeadline(0); setStep('password'); };
   const minutes = String(Math.floor(secondsLeft / 60)).padStart(2, '0'); const seconds = String(secondsLeft % 60).padStart(2, '0');
   return (
     <div className="min-h-screen bg-[#0d4f98] text-white">
@@ -92,12 +130,12 @@ export default function LoginPage({ t, language, onLanguageChange, initialIdenti
             </div>
             <div className="rounded-3xl border border-white bg-white p-6 text-slate-800 shadow-2xl shadow-blue-950/20 sm:p-8">
               <LockKeyhole className="text-blue-700" size={24} />
-              <h2 className="mt-5 font-display text-2xl font-bold text-[#17345e]">{step === 'password' ? 'Welcome back' : step === 'newPassword' ? 'Create new password' : 'Verify your code'}</h2>
-              <p className="mt-2 text-sm leading-6 text-slate-600">{step === 'password' ? 'Sign in to your secure school workspace.' : step === 'newPassword' ? 'Your OTP was accepted. Choose a strong password.' : 'The code expires after two minutes for password recovery.'}</p>
+              <h2 className="mt-5 font-display text-2xl font-bold text-[#17345e]">{step === 'password' ? 'Welcome back' : step === 'forgot' ? 'Reset password' : step === 'newPassword' ? 'Create new password' : 'Verify your code'}</h2>
+              <p className="mt-2 text-sm leading-6 text-slate-600">{step === 'password' ? 'Sign in to your secure school workspace.' : step === 'forgot' ? 'Enter your account email or username. We will send a password reset code.' : step === 'newPassword' ? 'Your OTP was accepted. Choose a strong password.' : step === 'resetOtp' ? 'The code expires after two minutes for password recovery.' : 'Enter the verification code sent for sign-in.'}</p>
               {notice && <p className="mt-5 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-xs text-teal-800">{notice}</p>}
               {error && <p className="mt-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">{error}</p>}
               {step === 'password' && <form onSubmit={submitPassword} className="mt-7 grid gap-4">
-                <Input label="Username or email" value={form.identifier} onChange={update('identifier')} labelSize="text-sm" />
+                <Input label="Email, phone number or student admission code" value={form.identifier} onChange={update('identifier')} labelSize="text-sm" />
                 <label className="grid gap-2 text-sm font-semibold text-slate-700">Password
                   <div className="relative">
                     <input type={showPassword ? 'text' : 'password'} value={form.password} onChange={update('password')} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 pr-11 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:ring-2 focus:ring-blue-100" />

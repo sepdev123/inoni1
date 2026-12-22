@@ -11,7 +11,7 @@ export default function ActivitiesTab({ subject, user }) {
 
   const subjectId = Number(subject?.subjectId ?? subject?.id ?? 0);
   const classId = Number(subject?.classId ?? 0);
-  const canManage = ['admin', 'dos', 'teacher'].includes(user?.role);
+  const canManage = ['school_admin', 'school_director', 'dos', 'teacher'].includes(user?.role);
 
   useEffect(() => {
     let active = true;

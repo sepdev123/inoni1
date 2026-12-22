@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, FileText, Mic, Paperclip, Reply, Search, Send, X } from 'lucide-react';
 import api from '../lib/api';
+import roleDisplayName from '../lib/roleDisplayName';
 
 const attachmentTypes = 'image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip';
 
@@ -156,8 +157,8 @@ export default function InternalChat({ user }) {
         }
     };
 
-    const visibleConversations = conversations.filter((item) => `${item.recipientName} ${item.recipientRole} ${item.lastMessage || ''}`.toLowerCase().includes(search.toLowerCase()));
-    const visibleContacts = contacts.filter((item) => `${item.fullName} ${item.role}`.toLowerCase().includes(contactSearch.toLowerCase()));
+    const visibleConversations = conversations.filter((item) => `${item.recipientName} ${roleDisplayName(item.recipientRole)} ${item.lastMessage || ''}`.toLowerCase().includes(search.toLowerCase()));
+    const visibleContacts = contacts.filter((item) => `${item.fullName} ${roleDisplayName(item.role)}`.toLowerCase().includes(contactSearch.toLowerCase()));
 
     return <>
         <button type="button" onClick={() => setOpen((value) => !value)} aria-label={open ? 'Close chat' : 'Open messages'} title="Messages" className="fixed bottom-[5.5rem] right-5 z-50 grid h-14 w-14 place-items-center rounded-full bg-[#126a8a] text-white shadow-lg shadow-sky-950/25 transition hover:scale-105 hover:bg-[#0d5874] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-300 sm:bottom-[6.5rem] sm:right-7">
@@ -167,7 +168,7 @@ export default function InternalChat({ user }) {
         {open && <section aria-label="Messages" className="fixed bottom-[9.5rem] right-3 z-[60] flex h-[min(680px,calc(100dvh-11rem))] w-[min(420px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:right-7">
             <header className="flex items-center gap-3 bg-[#123b4b] px-4 py-3 text-white">
                 {activeConversation && <button type="button" onClick={() => { setActiveConversation(null); setMessages([]); }} aria-label="Back to chats" className="rounded-lg p-2 hover:bg-white/10"><ArrowLeft size={18} /></button>}
-                <div className="min-w-0 flex-1"><p className="truncate text-sm font-bold">{activeConversation?.recipientName || (showContacts ? 'New message' : 'Messages')}</p><p className="text-[10px] text-sky-100/80">{activeConversation ? activeConversation.recipientRole : 'Forever King Academy'}</p></div>
+                <div className="min-w-0 flex-1"><p className="truncate text-sm font-bold">{activeConversation?.recipientName || (showContacts ? 'New message' : 'Messages')}</p><p className="text-[10px] text-sky-100/80">{activeConversation ? roleDisplayName(activeConversation.recipientRole) : 'Forever King Academy'}</p></div>
                 {!activeConversation && <button type="button" onClick={() => { setShowContacts(true); loadContacts(); }} aria-label="New chat" className="rounded-lg px-3 py-2 text-xs font-bold hover:bg-white/10">New</button>}
                 <button type="button" onClick={() => setOpen(false)} aria-label="Close chat" className="rounded-lg p-2 hover:bg-white/10"><X size={18} /></button>
             </header>
@@ -177,7 +178,7 @@ export default function InternalChat({ user }) {
             {!activeConversation ? <div className="flex min-h-0 flex-1 flex-col bg-slate-50">
                 {showContacts ? <>
                     <label className="m-3 flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5"><Search size={15} className="text-slate-400" /><input autoFocus value={contactSearch} onChange={(event) => { setContactSearch(event.target.value); loadContacts(event.target.value); }} placeholder="Find a colleague or family" className="min-w-0 flex-1 text-xs outline-none" /></label>
-                    <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">{visibleContacts.map((contact) => <button key={contact.id} type="button" onClick={() => startConversation(contact)} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left hover:bg-white"><Avatar name={contact.fullName} /><span className="min-w-0 flex-1"><b className="block truncate text-xs text-slate-800">{contact.fullName}</b><small className="capitalize text-[10px] text-slate-500">{contact.role}</small></span></button>)}{!loading && !visibleContacts.length && <p className="p-5 text-center text-xs text-slate-500">No matching contacts.</p>}</div>
+                    <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">{visibleContacts.map((contact) => <button key={contact.id} type="button" onClick={() => startConversation(contact)} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left hover:bg-white"><Avatar name={contact.fullName} /><span className="min-w-0 flex-1"><b className="block truncate text-xs text-slate-800">{contact.fullName}</b><small className="capitalize text-[10px] text-slate-500">{roleDisplayName(contact.role)}</small></span></button>)}{!loading && !visibleContacts.length && <p className="p-5 text-center text-xs text-slate-500">No matching contacts.</p>}</div>
                 </> : <>
                     <label className="m-3 flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5"><Search size={15} className="text-slate-400" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search chats" className="min-w-0 flex-1 text-xs outline-none" /></label>
                     <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">{visibleConversations.map((conversation) => <button key={conversation.id} type="button" onClick={() => openConversation(conversation)} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left hover:bg-white"><Avatar name={conversation.recipientName} /><span className="min-w-0 flex-1"><b className="block truncate text-xs text-slate-800">{conversation.recipientName}</b><small className="block truncate text-[10px] text-slate-500">{conversation.lastMessage || conversation.lastAttachmentName || conversation.recipientRole}</small></span>{Number(conversation.unreadCount) > 0 && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-cyan-700 px-1 text-[10px] font-bold text-white">{conversation.unreadCount}</span>}</button>)}{!visibleConversations.length && <p className="p-6 text-center text-xs text-slate-500">No chats yet. Start a new message.</p>}</div>

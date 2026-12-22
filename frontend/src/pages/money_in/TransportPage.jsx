@@ -4,9 +4,10 @@ import {
   Landmark, MapPin, Navigation, Phone, Plus, RefreshCw, Route,
   Send, ShieldCheck, TrendingDown, TrendingUp, UserRound, Users, WalletCards, X,
 } from 'lucide-react';
+import OverviewMetricCard from '../../components/OverviewMetricCard';
 import api from '../../lib/api';
 
-const MANAGER_ROLES = ['admin', 'school_admin', 'school_director', 'dos', 'accountant'];
+const MANAGER_ROLES = ['school_admin', 'school_director', 'dos', 'accountant'];
 const money = (value) => `${Number(value || 0).toLocaleString()} RWF`;
 
 function currentAcademicYear() {
@@ -628,14 +629,8 @@ function Field({ label, children }) {
 }
 
 function Metric({ title, value, icon, accent }) {
-  const colors = {
-    cyan: 'bg-cyan-50 text-cyan-800',
-    blue: 'bg-blue-50 text-blue-700',
-    rose: 'bg-rose-50 text-rose-700',
-    amber: 'bg-amber-50 text-amber-700',
-    emerald: 'bg-emerald-50 text-emerald-700',
-  };
-  return <article className="transport-metric relative overflow-hidden rounded-2xl border border-cyan-100 bg-white p-5 shadow-sm transition hover:shadow-md sm:p-6"><span className="absolute inset-x-0 top-0 h-1 bg-cyan-700" /><div className="flex items-center gap-3"><div className={`grid h-12 w-12 shrink-0 place-items-center rounded-xl ${colors[accent] || colors.cyan}`}>{icon}</div><div className="min-w-0"><p className="text-xs font-bold uppercase tracking-wide text-slate-500">{title}</p><p className="mt-1 break-words text-2xl font-black text-[#17333d]">{value}</p></div></div></article>;
+  const Icon = () => icon;
+  return <OverviewMetricCard label={title} value={value} icon={Icon} tone={accent || 'cyan'} />;
 }
 
 function MiniStat({ label, value }) {

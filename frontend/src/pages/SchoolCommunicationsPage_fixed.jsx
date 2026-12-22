@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Bell, Check, Eye, FileText, Megaphone, RefreshCw, Search, Users, X } from 'lucide-react';
 import api from '../lib/api';
+import roleDisplayName from '../lib/roleDisplayName';
 
 const initialForm = {
   title: '',
@@ -15,8 +16,8 @@ const initialForm = {
 };
 
 export default function SchoolCommunicationsPageFixed({ user, onBack }) {
-  const manager = ['admin', 'dos', 'doc'].includes(user?.role);
-  const canClose = ['admin', 'dos'].includes(user?.role);
+  const manager = ['school_admin', 'school_director', 'dos', 'doc'].includes(user?.role);
+  const canClose = ['school_admin', 'school_director', 'dos'].includes(user?.role);
   const [form, setForm] = useState(initialForm);
   const [file, setFile] = useState(null);
   const [classes, setClasses] = useState([]);
@@ -96,7 +97,7 @@ export default function SchoolCommunicationsPageFixed({ user, onBack }) {
   );
 
   const visibleRecipients = useMemo(
-    () => recipients.filter((item) => `${item.fullName} ${item.email} ${item.role}`.toLowerCase().includes(recipientQuery.toLowerCase())),
+    () => recipients.filter((item) => `${item.fullName} ${item.email} ${roleDisplayName(item.role)}`.toLowerCase().includes(recipientQuery.toLowerCase())),
     [recipients, recipientQuery],
   );
 
@@ -655,7 +656,7 @@ function DetailPanel({
                   <span>
                     <b>{recipient.fullName}</b>
                     <small className="ml-2 text-slate-400">
-                      {recipient.role} · {recipient.viewedAt ? 'viewed' : 'not viewed'}
+                      {roleDisplayName(recipient.role)} · {recipient.viewedAt ? 'viewed' : 'not viewed'}
                     </small>
                   </span>
                   {isMeeting && (

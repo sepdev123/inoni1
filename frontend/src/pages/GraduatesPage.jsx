@@ -30,7 +30,7 @@ const initials = (first, last) =>
 
 const Graduates = () => {
     const { user } = useAuthStore();
-    const allowed = ['admin', 'director', 'registrar', 'dod', 'director_of_discipline', 'accountant'].includes(user?.role);
+    const allowed = ['school_admin', 'school_director', 'director', 'registrar', 'dod', 'director_of_discipline', 'accountant'].includes(user?.role);
     const { t } = useTranslation();
 
     const [loading, setLoading] = useState(true);

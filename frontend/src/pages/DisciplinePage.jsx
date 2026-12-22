@@ -11,7 +11,7 @@ function csvCell(value) {
 }
 
 export default function DisciplinePage({ user, t, onBack }) {
-    const canModify = ['admin', 'dos', 'teacher'].includes(user?.role);
+    const canModify = ['school_admin', 'school_director', 'dos', 'teacher'].includes(user?.role);
     const isStudent = user?.role === 'student';
     const [students, setStudents] = useState([]);
     const [records, setRecords] = useState([]);

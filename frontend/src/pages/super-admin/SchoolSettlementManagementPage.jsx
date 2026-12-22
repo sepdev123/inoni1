@@ -244,7 +244,7 @@ function Overview({ dashboard, schoolsByBalance, loading, onSelectSchool, pendin
 }
 
 function Metric({ title, value, detail, icon: Icon, tone, loading }) {
-  return <MetricCard label={title} value={value} detail={detail} icon={Icon} tone={tone} loading={loading} />;
+  return <MetricCard label={title} value={value} detail={detail} icon={Icon} tone={tone} loading={loading} dashboardVariant />;
 }
 
 function SchoolSettings({ schools, selectedSchool, setSelectedSchool, selectedSchoolData, frequency, setFrequency, platformFee, setPlatformFee, providerFee, setProviderFee, saveSettings, accountForm, setAccountForm, addAccount, busy, settlementPeriod, setSettlementPeriod, prepareSettlement }) {

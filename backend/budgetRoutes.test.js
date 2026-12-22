@@ -37,10 +37,10 @@ test('budget API manager access matches the school finance page roles', () => {
   const authorizedRoles = new Set(router.stack
     .filter((layer) => layer.route)
     .flatMap((layer) => layer.route.stack.flatMap((handler) => handler.handle.allowedRoles || [])));
-  const allowedSchoolRoles = ['admin', 'school_admin', 'school_director', 'accountant'];
+  const allowedSchoolRoles = ['school_admin', 'school_director', 'accountant'];
 
   assert.deepEqual(overview.stack[0].handle.allowedRoles, [
-    'admin', 'school_admin', 'school_director', 'accountant',
+    'school_admin', 'school_director', 'accountant',
   ]);
   assert.deepEqual([...authorizedRoles].sort(), [...allowedSchoolRoles].sort());
 });
@@ -687,7 +687,7 @@ test('pending requests and linked feeding costs reserve budget atomically', asyn
   assert.match(queries.find(({ sql }) => sql.includes('AS reserved')).sql, /budget_source_expense_links/);
 });
 
-test('school admin role can approve expenses while source costs remain reserved', async () => {
+test('school director can approve expenses while source costs remain reserved', async () => {
   const writes = [];
   const connection = {
     async beginTransaction() {},
@@ -725,7 +725,7 @@ test('school admin role can approve expenses while source costs remain reserved'
   const response = createResponse();
 
   await handler({
-    user: { role: 'admin', sub: 10, schoolId: 4 },
+    user: { role: 'school_director', sub: 10, schoolId: 4 },
     params: { id: '9' },
     body: { decision: 'approved' },
   }, response);
@@ -902,7 +902,7 @@ test('payment reversal requires an explanation and does not open a transaction w
   assert.equal(connectionRequested, false);
 });
 
-test('expense cancellation is limited to pending requests and records its reason', async () => {
+test('school directors can cancel another users pending expense and record a reason', async () => {
   const writes = [];
   const connection = {
     async beginTransaction() {},
@@ -924,7 +924,7 @@ test('expense cancellation is limited to pending requests and records its reason
 
   await handler({
     params: { id: '5' },
-    user: { role: 'accountant', sub: 8, schoolId: 4 },
+    user: { role: 'school_director', sub: 10, schoolId: 4 },
     body: { reason: 'Request entered in error' },
   }, response);
 
@@ -1503,7 +1503,7 @@ test('admin approval leaves the budget pending director approval', async () => {
   const response = createResponse();
 
   await handler({
-    user: { role: 'admin', sub: 10, schoolId: 4 },
+    user: { role: 'school_admin', sub: 10, schoolId: 4 },
     params: { id: '12' },
     body: { decision: 'approved' },
   }, response);

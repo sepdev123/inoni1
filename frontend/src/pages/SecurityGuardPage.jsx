@@ -3,6 +3,8 @@ import { AlertCircle, CheckCircle2, Clock3, DoorOpen, ImagePlus, Mail, Phone, Se
 import api from '../lib/api';
 import TablePaginationControls from '../components/TablePagination';
 import useTablePagination from '../components/useTablePagination';
+import OverviewMetricCard from '../components/OverviewMetricCard';
+import roleDisplayName from '../lib/roleDisplayName';
 
 const storageKey = 'fkams_security_requests_v1';
 const securityGuardPermissionKey = 'fkams_security_guard_review_permission';
@@ -66,12 +68,12 @@ export default function SecurityGuardPage({ user, onBack, language = 'en' }) {
       return false;
     }
   });
-  const canApproveByDefault = ['admin', 'dos', 'doc'].includes(user?.role);
+  const canApproveByDefault = ['school_admin', 'school_director', 'dos', 'doc'].includes(user?.role);
   const canDecide = canApproveByDefault || (user?.role === 'security_guard' && guardReviewEnabled);
   const locale = language === 'fr' ? 'fr' : language === 'rw' ? 'rw' : 'en';
   const [requests, setRequests] = useState(readRequests);
   const [activeTab, setActiveTab] = useState('guest');
-  const [requestView, setRequestView] = useState(['admin', 'dos', 'doc'].includes(user?.role) ? 'all' : 'guest');
+  const [requestView, setRequestView] = useState(['school_admin', 'school_director', 'dos', 'doc'].includes(user?.role) ? 'all' : 'guest');
   const [search, setSearch] = useState('');
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -223,7 +225,7 @@ export default function SecurityGuardPage({ user, onBack, language = 'en' }) {
   };
 
   const updateDecision = async (id, nextStatus, comment) => {
-    const actorLabel = user?.role === 'security_guard' ? 'security guard' : ['admin', 'dos', 'doc'].includes(user?.role) ? 'school admin' : 'review team';
+    const actorLabel = user?.role === 'security_guard' ? 'security guard' : user?.role === 'school_admin' ? 'Headteacher' : user?.role === 'school_director' ? 'School Director' : ['dos', 'doc'].includes(user?.role) ? roleDisplayName(user.role) : 'review team';
 
     try {
       const { data } = await api.patch(`/security-guard/visits/${id}/status`, { status: nextStatus, comment });
@@ -370,7 +372,7 @@ export default function SecurityGuardPage({ user, onBack, language = 'en' }) {
         <SummaryCard label="Rejected" value={stats.rejected} tone="rose" icon={XCircle} />
       </section>
 
-      {['admin', 'dos', 'doc'].includes(user?.role) && (
+      {['school_admin', 'school_director', 'dos', 'doc'].includes(user?.role) && (
         <form onSubmit={handleGrantRole} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
           <div className="mb-5 flex items-start gap-3">
             <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-cyan-50 text-cyan-700"><UserPlus size={21} /></span>
@@ -528,29 +530,7 @@ function Field({ label, children }) {
 }
 
 function SummaryCard({ label, value, tone, icon: Icon }) {
-  const tones = {
-    cyan: { card: 'border-cyan-200 from-cyan-50 to-white', icon: 'bg-cyan-100 text-cyan-800', label: 'text-cyan-800' },
-    amber: { card: 'border-amber-200 from-amber-50 to-white', icon: 'bg-amber-100 text-amber-800', label: 'text-amber-800' },
-    emerald: { card: 'border-emerald-200 from-emerald-50 to-white', icon: 'bg-emerald-100 text-emerald-800', label: 'text-emerald-800' },
-    rose: { card: 'border-rose-200 from-rose-50 to-white', icon: 'bg-rose-100 text-rose-800', label: 'text-rose-800' },
-  };
-
-  return (
-    <div className={`group relative overflow-hidden rounded-2xl border bg-gradient-to-br p-5 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-lg ${tones[tone]?.card || tones.cyan.card}`}>
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className={`text-xs font-bold uppercase tracking-[0.16em] ${tones[tone]?.label || tones.cyan.label}`}>{label}</p>
-          <p className="mt-3 font-display text-4xl font-black leading-none text-[#17333d]">{value}</p>
-        </div>
-        <span className={`grid h-12 w-12 shrink-0 place-items-center rounded-2xl shadow-sm transition group-hover:scale-105 ${tones[tone]?.icon || tones.cyan.icon}`}>
-          <Icon size={23} strokeWidth={2.2} />
-        </span>
-      </div>
-      <div className="mt-5 h-1.5 overflow-hidden rounded-full bg-white/80">
-        <div className={`h-full w-2/5 rounded-full ${tone === 'amber' ? 'bg-amber-400' : tone === 'emerald' ? 'bg-emerald-500' : tone === 'rose' ? 'bg-rose-400' : 'bg-cyan-500'}`} />
-      </div>
-    </div>
-  );
+  return <OverviewMetricCard label={label} value={value} icon={Icon} tone={tone} />;
 }
 
 function StatusBadge({ status }) {

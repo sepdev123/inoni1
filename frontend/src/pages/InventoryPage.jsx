@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowLeft, BarChart3, Boxes, ClipboardList, DollarSign, Edit3, Package, Plus, Printer, Search, Trash2, TrendingDown, X } from 'lucide-react';
 import ChartPair from '../components/ChartPair';
 import DataTable from '../components/DataTable';
+import OverviewMetricCard from '../components/OverviewMetricCard';
 import api from '../lib/api';
 
 const money = (value) => `${Number(value || 0).toLocaleString()} RWF`;
-const managerRoles = ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'accountant'];
+const managerRoles = ['school_admin', 'super_admin', 'school_director', 'dos', 'accountant'];
 
 export default function InventoryPage({ user, t, onBack, initialCategory = '', workspaceTitle = 'Inventory dashboard' }) {
     const canManage = managerRoles.includes(user?.role);
@@ -54,14 +55,9 @@ export default function InventoryPage({ user, t, onBack, initialCategory = '', w
 }
 
 function Metric({ title, value, icon }) {
-    const tones = {
-        'Total products': ['border-blue-200 from-blue-50/80 to-white', 'bg-blue-50 text-blue-700 ring-blue-100', 'bg-blue-500', 'bg-blue-50 text-blue-700'],
-        'Total stock': ['border-orange-200 from-orange-50/80 to-white', 'bg-orange-50 text-orange-700 ring-orange-100', 'bg-orange-500', 'bg-orange-50 text-orange-700'],
-        'Low stock': ['border-violet-200 from-violet-50/80 to-white', 'bg-violet-50 text-violet-700 ring-violet-100', 'bg-violet-500', 'bg-violet-50 text-violet-700'],
-        'Stock value': ['border-emerald-200 from-emerald-50/80 to-white', 'bg-emerald-50 text-emerald-700 ring-emerald-100', 'bg-emerald-500', 'bg-emerald-50 text-emerald-700'],
-    };
-    const [cardTone, iconTone, accentTone, badgeTone] = tones[title] || tones['Total products'];
-    return <div className={`group relative min-h-48 overflow-hidden rounded-3xl border bg-gradient-to-br p-5 pt-6 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-lg ${cardTone}`}><span className={`absolute inset-x-0 top-0 h-1.5 ${accentTone}`} /><div className="flex items-center justify-between gap-3"><span className={`grid h-14 w-14 place-items-center rounded-2xl ring-1 ${iconTone}`}>{icon}</span><span className={`rounded-full border border-white/80 px-3 py-2 text-[10px] font-extrabold tracking-[0.12em] shadow-sm ${badgeTone}`}>OVERVIEW</span></div><p className="mt-6 text-sm font-semibold text-slate-600">{title}</p><p className="mt-2 font-display text-3xl font-black leading-tight text-[#17333d]">{value}</p></div>;
+    const tone = title === 'Low stock' ? 'violet' : title === 'Stock value' ? 'emerald' : title === 'Total stock' ? 'amber' : 'blue';
+    const Icon = () => icon;
+    return <OverviewMetricCard label={title} value={value} icon={Icon} tone={tone} />;
 }
 function Panel({ title, icon, children }) { return <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"><div className="mb-5 flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-cyan-50 text-cyan-800">{icon}</span><h2 className="font-display text-lg font-bold text-[#17333d]">{title}</h2></div>{children}</div>; }
 function Empty({ text }) { return <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 py-8 text-center text-sm text-slate-500">{text}</p>; }

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, CircleDollarSign, GraduationCap, LoaderCircle, RefreshCw } from 'lucide-react';
 import ChartPair from '../../components/ChartPair';
+import OverviewMetricCard from '../../components/OverviewMetricCard';
 import api from '../../lib/api';
 
-const SCHOOL_FEES_ROLES = ['admin', 'dos', 'accountant', 'parent'];
+const SCHOOL_FEES_ROLES = ['school_admin', 'school_director', 'dos', 'accountant', 'parent'];
 const money = (amount) => `${Number(amount || 0).toLocaleString()} RWF`;
 
 function currentAcademicYear(date = new Date()) {
@@ -184,7 +185,7 @@ export default function FinanceDashboardPage({ user }) {
     const invoices = data.invoices || [];
     const payments = data.payments || [];
     const settings = data.settings || [];
-    const isManager = ['admin', 'school_admin', 'school_director', 'dos', 'accountant'].includes(user?.role);
+    const isManager = ['school_admin', 'school_director', 'dos', 'accountant'].includes(user?.role);
     const expectedByStudent = new Map(students.map((student) => {
       let expected = 0;
       if (!isManager) {
@@ -221,7 +222,7 @@ export default function FinanceDashboardPage({ user }) {
     const invoices = data.invoices || [];
     const payments = data.payments || [];
     const settings = data.settings || [];
-    const isManager = ['admin', 'super_admin', 'school_admin', 'school_director', 'dos', 'accountant'].includes(user?.role);
+    const isManager = ['school_admin', 'super_admin', 'school_director', 'dos', 'accountant'].includes(user?.role);
     const expectedByStudent = new Map(students.map((student) => {
       const studentSetting = settings.find((setting) => setting.scope === 'student'
         && Number(setting.studentId) === Number(student.id)
@@ -256,7 +257,7 @@ export default function FinanceDashboardPage({ user }) {
     const invoices = data.invoices || [];
     const payments = data.payments || [];
     const settings = data.settings || [];
-    const isManager = ['admin', 'super_admin', 'school_admin', 'school_director', 'dos', 'accountant'].includes(user?.role);
+    const isManager = ['school_admin', 'super_admin', 'school_director', 'dos', 'accountant'].includes(user?.role);
     const expectedByStudent = new Map(students.map((student) => {
       const studentSetting = settings.find((setting) => setting.scope === 'student'
         && Number(setting.studentId) === Number(student.id)
@@ -445,6 +446,29 @@ export default function FinanceDashboardPage({ user }) {
       </section>
       {canViewSchoolFees && <section className="space-y-4">
         {error && <div role="alert" className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"><AlertTriangle size={16} />{error}</div>}
+        <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">
+          {[
+            ['School Fees', fees, 'blue'],
+            ['School Feeding', feedingFees, 'emerald'],
+            ['Transport', transportFees, 'cyan'],
+            ['School Uniform', uniformFees, 'violet'],
+            ['School Material', materialFees, 'amber'],
+          ].map(([title, values, tone]) => {
+            const expected = Number(values?.expected || 0);
+            const paid = Number(values?.paid || 0);
+            const futureUse = Number(values?.futureUse || 0);
+            const outstanding = Math.max(expected - (paid - futureUse), 0);
+            return <OverviewMetricCard
+              key={title}
+              label={title}
+              value={money(paid)}
+              detail={values == null ? 'Loading finance records' : `Outstanding: ${money(outstanding)}`}
+              icon={CircleDollarSign}
+              tone={tone}
+              loading={values == null}
+            />;
+          })}
+        </div>
         <div className="flex justify-end">
           <button type="button" onClick={() => void refreshSchoolFees()} disabled={loading} aria-label="Refresh School Fees chart" className="grid h-10 w-10 place-items-center rounded-xl border border-slate-200 text-slate-600 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-800 disabled:opacity-50"><RefreshCw size={16} className={loading ? 'animate-spin' : ''} /></button>
         </div>

@@ -80,6 +80,7 @@ export default function AdminDashboardPage({ t, user, onNavigate }) {
     responses.forEach((response, index) => {
       const [key] = sources[index];
       if (response.status === 'rejected') {
+        if (response.reason.response?.status === 401) return;
         nextErrors.push(`${key}: ${response.reason.response?.data?.error || response.reason.message || 'Unable to load data.'}`);
         return;
       }

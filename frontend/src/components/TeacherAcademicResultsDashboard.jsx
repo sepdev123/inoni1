@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Download, GraduationCap, LoaderCircle, TrendingUp, Trophy, Users } from 'lucide-react';
+import OverviewMetricCard from './OverviewMetricCard';
 import api from '../lib/api';
 
 const terms = [
@@ -313,12 +314,5 @@ function Select({ label, value, disabled, onChange, children }) {
 }
 
 function Metric({ icon: Icon, label, value, detail }) {
-    return <article className="rounded-xl border border-slate-100 bg-white p-3 shadow-sm">
-        <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-bold text-slate-600">{label}</span>
-            <Icon size={17} className="text-emerald-700" />
-        </div>
-        <strong className="mt-2 block truncate text-xl font-extrabold text-slate-900">{value}</strong>
-        <p className="mt-1 truncate text-[10px] text-slate-500">{detail}</p>
-    </article>;
+    return <OverviewMetricCard label={label} value={value} detail={detail} icon={Icon} tone="emerald" />;
 }

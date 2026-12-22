@@ -6,7 +6,7 @@ const PDFDocument = require('pdfkit');
 const QRCode = require('qrcode');
 const sharp = require('sharp');
 
-const MANAGER_ROLES = ['admin', 'super_admin', 'accountant'];
+const MANAGER_ROLES = ['school_admin', 'super_admin', 'school_director', 'accountant'];
 const CATEGORIES = {
   school_fees: {
     label: 'School Fees', table: 'fees', invoices: 'invoices',

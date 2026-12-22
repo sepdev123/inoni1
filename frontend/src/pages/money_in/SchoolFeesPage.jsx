@@ -3,9 +3,10 @@ import { ArrowLeft, BarChart3, Building2, FileText, Landmark, Plus, Printer, Ref
 import DataTable from '../../components/DataTable';
 import TablePaginationControls from '../../components/TablePagination';
 import useTablePagination from '../../components/useTablePagination';
+import OverviewMetricCard from '../../components/OverviewMetricCard';
 import api from '../../lib/api';
 
-const managerRoles = ['admin', 'dos', 'accountant'];
+const managerRoles = ['school_admin', 'school_director', 'dos', 'accountant'];
 const money = (value) => `${Number(value || 0).toLocaleString()} RWF`;
 
 function currentAcademicYear(date = new Date()) {
@@ -393,27 +394,8 @@ export default function SchoolFeesPage({ user, t, onBack, initialTab = 'payments
 }
 
 function SummaryCard({ title, value, tone, note, icon, action }) {
-    const colors = {
-        blue: 'bg-blue-50 text-blue-700',
-        emerald: 'bg-emerald-50 text-emerald-700',
-        amber: 'bg-amber-50 text-amber-700',
-        rose: 'bg-rose-50 text-rose-700',
-    };
-
-    return (
-        <div className="relative overflow-hidden rounded-2xl border border-cyan-100 bg-white p-5 shadow-sm transition hover:shadow-md">
-            <span className="absolute inset-x-0 top-0 h-1 bg-cyan-600" />
-            <div className="flex items-start justify-between gap-3">
-                <div className={`grid h-12 w-12 place-items-center rounded-xl ${colors[tone] || colors.blue}`}>
-                    {icon}
-                </div>
-                <button onClick={action} className="rounded-lg px-2 py-1 text-xs font-bold text-cyan-800 transition hover:bg-cyan-50">View more</button>
-            </div>
-            <p className="mt-5 text-xs font-bold uppercase tracking-[0.12em] text-slate-500">{title}</p>
-            <p className="mt-2 break-words text-2xl font-black text-[#17333d] sm:text-3xl">{value}</p>
-            <p className="mt-2 text-sm text-slate-600">{note}</p>
-        </div>
-    );
+    const Icon = () => icon;
+    return <OverviewMetricCard label={title} value={value} note={note} icon={Icon} tone={tone} onClick={action} />;
 }
 
 function InfoCard({ title, amount, tone, icon }) {

@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const { runWithSchoolContext } = require('./schoolContext');
 const { saveMark, hasClassSubjectAccess } = require('./gradingRoutes');
+const { normalizeRole } = require('./accessControl');
 
 function registerGradingSocket(io, { pool, jwtSecret }) {
     io.use(async (socket, next) => {
@@ -9,9 +10,11 @@ function registerGradingSocket(io, { pool, jwtSecret }) {
             const token = socket.handshake.auth?.token
                 || String(socket.handshake.headers.authorization || '').replace(/^Bearer\s+/i, '');
             const user = jwt.verify(token, jwtSecret);
+            user.role = normalizeRole(user.role);
             const schoolId = Number(user.schoolId ?? user.school_id);
-            if (user.role !== 'teacher' || !Number.isSafeInteger(schoolId) || schoolId <= 0) {
-                throw new Error('A school-assigned teacher account is required.');
+            if (!['teacher', 'dos', 'school_admin', 'school_director'].includes(user.role)
+                || !Number.isSafeInteger(schoolId) || schoolId <= 0) {
+                throw new Error('A school-assigned academic account is required.');
             }
             socket.data.user = user;
             socket.data.schoolId = schoolId;

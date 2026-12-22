@@ -4,9 +4,9 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const MANAGERS = ['admin', 'school_admin', 'school_director', 'dos', 'librarian'];
-const DIGITAL_UPLOADERS = ['admin', 'school_admin', 'school_director', 'dos', 'teacher', 'librarian'];
-const STAFF_TYPES = ['teacher', 'librarian', 'accountant', 'school_admin', 'school_director', 'dos', 'admin'];
+const MANAGERS = ['school_admin', 'school_director', 'dos', 'librarian'];
+const DIGITAL_UPLOADERS = ['school_admin', 'school_director', 'dos', 'teacher', 'librarian'];
+const STAFF_TYPES = ['teacher', 'librarian', 'accountant', 'school_admin', 'school_director', 'dos'];
 
 function positiveInteger(value) {
   const number = Number(value);
@@ -55,7 +55,7 @@ function createLibraryRouter({ pool, requireAuth, authorize, uploadDirectory }) 
       `INSERT INTO library_members (school_id, user_id, membership_number, member_type)
        SELECT u.school_id, u.id, 'MEM-' || u.id, u.role
        FROM users u
-       WHERE u.id = ? AND u.role IN ('student', 'teacher', 'parent', 'librarian', 'accountant', 'school_admin', 'school_director', 'dos', 'admin')
+       WHERE u.id = ? AND u.role IN ('student', 'teacher', 'parent', 'librarian', 'accountant', 'school_admin', 'school_director', 'dos')
        ON CONFLICT (school_id, user_id) DO NOTHING`,
       [userId],
     );
@@ -309,7 +309,7 @@ function createLibraryRouter({ pool, requireAuth, authorize, uploadDirectory }) 
         INSERT INTO library_members (school_id, user_id, membership_number, member_type)
         SELECT u.school_id, u.id, 'MEM-' || u.id, u.role
         FROM users u
-        WHERE u.role IN ('student', 'teacher', 'librarian', 'accountant', 'school_admin', 'school_director', 'dos', 'admin')
+        WHERE u.role IN ('student', 'teacher', 'librarian', 'accountant', 'school_admin', 'school_director', 'dos')
         ON CONFLICT (school_id, user_id) DO NOTHING
       `);
     }
@@ -654,7 +654,7 @@ function createLibraryRouter({ pool, requireAuth, authorize, uploadDirectory }) 
     res.json({ settings: await settings(req.user.schoolId) });
   });
 
-  router.put('/settings', requireAuth, authorize('admin', 'school_admin', 'school_director', 'dos'), async (req, res) => {
+  router.put('/settings', requireAuth, authorize('school_admin', 'school_director', 'dos'), async (req, res) => {
     const data = req.body || {};
     const integerFields = ['loanDays', 'studentBorrowingLimit', 'teacherBorrowingLimit', 'maxRenewals', 'gracePeriodDays', 'reservationDays'];
     if (integerFields.some((key) => !Number.isInteger(Number(data[key])) || Number(data[key]) < 0)

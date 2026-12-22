@@ -3,7 +3,7 @@ const PDFDocument = require('pdfkit');
 const QRCode = require('qrcode');
 const { createReportSnapshot, loadReportImages } = require('./financePaymentCategoryChangeRoutes');
 
-const STAFF_ROLES = ['admin', 'super_admin', 'accountant'];
+const STAFF_ROLES = ['school_admin', 'super_admin', 'school_director', 'accountant'];
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_REPORT_ROWS = 5000;
 const MAX_SINGLE_PAGE_ROWS = 12;

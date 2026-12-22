@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Activity, Brain, ChevronDown, ChevronUp, RefreshCw, TrendingDown } from 'lucide-react';
 import api from '../lib/api';
 
-const financeRoles = ['admin', 'school_director', 'school_admin', 'dos'];
+const financeRoles = ['school_admin', 'school_director', 'dos'];
 
 export default function PredictiveInsightsSection({ user }) {
   const [attendance, setAttendance] = useState(null);

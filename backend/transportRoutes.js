@@ -1,6 +1,6 @@
 const express = require('express');
 
-const MANAGER_ROLES = ['admin', 'school_admin', 'school_director', 'dos', 'accountant'];
+const MANAGER_ROLES = ['school_admin', 'school_director', 'dos', 'accountant'];
 const VIEWER_ROLES = ['parent', 'student'];
 const VALID_MORNING_STATUSES = ['on_bus', 'not_using'];
 

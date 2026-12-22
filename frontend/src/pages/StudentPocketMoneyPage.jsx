@@ -3,10 +3,11 @@ import {
   AlertTriangle, ArrowDownLeft, ArrowLeft, ArrowUpRight, BarChart3,
   CalendarDays, Check, CircleDollarSign, Clock3, ShieldCheck, Users, Wallet, X,
 } from 'lucide-react';
+import OverviewMetricCard from '../components/OverviewMetricCard';
 import api from '../lib/api';
 
 const cash = (value) => `${Number(value || 0).toLocaleString()} RWF`;
-const staffRoles = ['admin', 'super_admin', 'school_director', 'school_admin', 'accountant'];
+const staffRoles = ['school_admin', 'super_admin', 'school_director', 'accountant'];
 const dateValue = (date) => date.toISOString().slice(0, 10);
 const recentWeek = () => {
   const end = new Date();
@@ -456,7 +457,9 @@ function ClassDetails({ item, onBack }) {
 }
 
 function Metric({ label, amount, icon, tone }) {
-  return <article className={`rounded-2xl border p-5 shadow-sm ${tone}`}><div className="flex items-center justify-between gap-3"><span className="text-[10px] font-bold uppercase tracking-wide">{label}</span>{icon}</div><strong className="mt-3 block font-display text-xl font-bold">{amount == null ? '—' : cash(amount)}</strong></article>;
+  const toneName = tone?.includes('emerald') ? 'emerald' : tone?.includes('rose') ? 'rose' : tone?.includes('amber') || tone?.includes('orange') ? 'amber' : 'cyan';
+  const Icon = () => icon;
+  return <OverviewMetricCard label={label} value={amount == null ? '—' : cash(amount)} icon={Icon} tone={toneName} />;
 }
 
 function DailyChart({ rows }) {
@@ -479,7 +482,7 @@ function WithdrawWorkspace({ withdrawals, admissionNumber, setAdmissionNumber, s
   const approved = withdrawals.filter((request) => request.status === 'approved');
   return <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(340px,0.8fr)]">
     <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
-      <div className="mb-5 flex items-center gap-3"><div className="grid h-11 w-11 place-items-center rounded-xl bg-cyan-100 text-cyan-900"><Wallet size={20} /></div><div><h2 className="font-display text-lg font-bold">Record a cash withdrawal</h2><p className="text-xs text-slate-500">Only school administrators and accountants can hand out student funds.</p></div></div>
+      <div className="mb-5 flex items-center gap-3"><div className="grid h-11 w-11 place-items-center rounded-xl bg-cyan-100 text-cyan-900"><Wallet size={20} /></div><div><h2 className="font-display text-lg font-bold">Record a cash withdrawal</h2><p className="text-xs text-slate-500">Only Headteachers and accountants can hand out student funds.</p></div></div>
       {step === 'lookup' && <form onSubmit={onLookup} className="space-y-3">
         <label className="block text-xs font-bold text-slate-600">Student admission number<input autoFocus required value={admissionNumber} onChange={(event) => setAdmissionNumber(event.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-normal" placeholder="Enter admission number" /></label>
         <button type="submit" className="rounded-xl bg-cyan-800 px-5 py-3 text-sm font-bold text-white">Next</button>

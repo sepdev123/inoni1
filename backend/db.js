@@ -181,7 +181,14 @@ function wrapClient(client, isTenantIsolationEnabled) {
             }
         },
         execute(sql, values = []) { return this.query(sql, values); },
-        async beginTransaction() { await client.query('BEGIN'); transactionActive = true; },
+        async beginTransaction(isolationLevel) {
+            const allowedIsolationLevels = new Set(['READ COMMITTED', 'REPEATABLE READ', 'SERIALIZABLE']);
+            if (isolationLevel !== undefined && !allowedIsolationLevels.has(isolationLevel)) {
+                throw new Error('Unsupported transaction isolation level.');
+            }
+            await client.query(isolationLevel ? `BEGIN ISOLATION LEVEL ${isolationLevel}` : 'BEGIN');
+            transactionActive = true;
+        },
         async commit() { await client.query('COMMIT'); transactionActive = false; },
         async rollback() { await client.query('ROLLBACK'); transactionActive = false; },
         release() {

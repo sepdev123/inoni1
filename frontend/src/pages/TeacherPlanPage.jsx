@@ -8,6 +8,7 @@ import TeacherPlanAppeals from '../components/TeacherPlanAppeals';
 import TeacherPlanReports from '../components/TeacherPlanReports';
 import TeacherPlanTeacherReports from '../components/TeacherPlanTeacherReports';
 import UploadTestSidebar from '../components/UploadTestSidebar';
+import OverviewMetricCard from '../components/OverviewMetricCard';
 
 const blankSubtopic = () => ({ title: '' });
 const blankTest = () => ({ title: '', startsAt: '', endsAt: '' });
@@ -1170,7 +1171,7 @@ function CompletionOverview({ completed, total, graded, pendingAppeals }) {
 }
 
 function Metric({ title, value, icon: Icon }) {
-  return <article className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><span className="grid h-11 w-11 place-items-center rounded-xl bg-cyan-50 text-cyan-800"><Icon size={20} /></span><div><p className="text-xs font-semibold text-slate-500">{title}</p><b className="text-2xl text-slate-800">{value}</b></div></article>;
+  return <OverviewMetricCard label={title} value={value} icon={Icon} tone="blue" />;
 }
 
 function DashboardScoreChart({ score }) {

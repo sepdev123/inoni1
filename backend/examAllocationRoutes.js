@@ -3,7 +3,7 @@ const crypto = require('node:crypto');
 const PDFDocument = require('pdfkit');
 const QRCode = require('qrcode');
 
-const MANAGER_ROLES = new Set(['dos', 'admin', 'school_director', 'school_admin']);
+const MANAGER_ROLES = new Set(['dos', 'school_admin', 'school_director']);
 
 function positiveInteger(value) {
   const number = Number(value);
@@ -14,6 +14,12 @@ function uniquePositiveIntegers(values) {
   if (!Array.isArray(values)) return null;
   const result = [...new Set(values.map(positiveInteger))];
   return result.length === values.length && result.every(Boolean) ? result : null;
+}
+
+function isPngSignature(value) {
+  if (typeof value !== 'string' || value.length > 160000 || !value.startsWith('data:image/png;base64,')) return false;
+  const bytes = Buffer.from(value.slice('data:image/png;base64,'.length), 'base64');
+  return bytes.length >= 24 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
 }
 
 function interleaveClasses(students) {
@@ -62,6 +68,7 @@ function seatIsBlocked(roomId, rowNumber, seatNumber, settings) {
 
 function createSeatPlan(students, rooms, settings = {}, requestedSeed = null) {
   if (!rooms.length) throw Object.assign(new Error('Select at least one active examination room.'), { statusCode: 400 });
+  const totalStudents = students.length;
   const emptySeatEvery = Math.max(0, Math.min(10, Number(settings.emptySeatEvery) || 0));
   const capacityAfterEmptySeats = (room) => {
     let capacity = 0;
@@ -80,13 +87,6 @@ function createSeatPlan(students, rooms, settings = {}, requestedSeed = null) {
   };
   const usableCapacity = rooms.reduce((total, room) => total + capacityAfterEmptySeats(room), 0);
   const totalCapacity = rooms.reduce((total, room) => total + room.capacity, 0);
-  if (students.length > usableCapacity) {
-    const additionalSeats = students.length - usableCapacity;
-    throw Object.assign(
-      new Error(`There are ${students.length} students but only ${usableCapacity} seats are usable with these settings. Add ${additionalSeats} more ${additionalSeats === 1 ? 'seat' : 'seats'} or select additional rooms.`),
-      { statusCode: 409 },
-    );
-  }
 
   const seed = settings.randomizationEnabled
     ? (Number.isSafeInteger(Number(requestedSeed)) && Number(requestedSeed) !== 0
@@ -125,11 +125,13 @@ function createSeatPlan(students, rooms, settings = {}, requestedSeed = null) {
   } else {
     orderedStudents = seededShuffle(students, seed);
   }
+  const allocatableStudents = orderedStudents.slice(0, usableCapacity);
+  const unallocatedStudents = orderedStudents.slice(usableCapacity);
   const perRoom = rooms.map((room) => ({ room, students: [] }));
   const availableRooms = () => perRoom.filter(({ room, students: assigned }) => assigned.length < capacityAfterEmptySeats(room));
   if (settings.keepClassesTogether) {
     const classGroups = new Map();
-    for (const student of orderedStudents) {
+    for (const student of allocatableStudents) {
       const queue = classGroups.get(student.classId) || [];
       queue.push(student);
       classGroups.set(student.classId, queue);
@@ -157,7 +159,7 @@ function createSeatPlan(students, rooms, settings = {}, requestedSeed = null) {
       }
     }
   } else {
-    for (const student of orderedStudents) {
+    for (const student of allocatableStudents) {
       const available = availableRooms();
       const destination = settings.spreadAcrossRooms === false
         ? available[0]
@@ -214,33 +216,40 @@ function createSeatPlan(students, rooms, settings = {}, requestedSeed = null) {
   }
   return {
     allocations,
+    unallocatedStudents,
     seed,
-    totalStudents: students.length,
+    totalStudents,
     totalCapacity,
     usableCapacity,
     separationLimitations,
   };
 }
 
-function createExamAllocationRouter({ pool, requireAuth, authorize }) {
+function createExamAllocationRouter({ pool, requireAuth, authorize, sendEmail }) {
   const router = express.Router();
-  router.get('/student/allocations', requireAuth, authorize('admin', 'dos', 'teacher', 'student'), async (req, res) => {
+  router.get('/student/allocations', requireAuth, authorize('school_admin', 'dos', 'teacher', 'student'), async (req, res) => {
     const schoolId = schoolIdFor(req, res);
     if (!schoolId) return;
     const [allocations] = await pool.query(`
       SELECT es.id AS "sessionId", es.exam_name AS "examName",
         es.academic_year AS "academicYear", es.term, es.exam_date AS "examDate",
-        es.start_time AS "startTime", es.end_time AS "endTime", es.status AS "sessionStatus",
+        es.start_time AS "startTime", es.end_time AS "endTime", es.exam_shift AS "examShift",
+        COALESCE(es.subject_label, subject.name, 'Examination') AS "subjectName",
+        es.status AS "sessionStatus",
+        (es.timetable_published_at IS NOT NULL) AS "timetablePublished",
         r.room_name AS "roomName", r.room_code AS "roomCode", r.location,
         a.row_number AS "rowNumber", a.seat_number AS "seatNumber",
         a.seat_label AS "seatLabel", c.name AS "className"
       FROM students s
-      JOIN exam_allocations a ON a.student_id = s.id AND a.school_id = s.school_id
-      JOIN examination_sessions es ON es.id = a.examination_session_id AND es.school_id = a.school_id
-      JOIN examination_rooms r ON r.id = a.room_id AND r.school_id = a.school_id
-      LEFT JOIN student_classes sc ON sc.student_id = s.id AND sc.school_id = s.school_id
-      LEFT JOIN classes c ON c.id = sc.class_id AND c.school_id = sc.school_id
-      WHERE s.school_id = ? AND s.user_id = ? AND es.status IN ('published', 'completed')
+      JOIN student_classes sc ON sc.student_id = s.id AND sc.school_id = s.school_id
+      JOIN examination_session_classes esc ON esc.class_id = sc.class_id AND esc.school_id = sc.school_id
+      JOIN examination_sessions es ON es.id = esc.examination_session_id AND es.school_id = esc.school_id
+      LEFT JOIN exam_allocations a ON a.student_id = s.id AND a.school_id = s.school_id
+        AND a.examination_session_id = es.id
+      LEFT JOIN examination_rooms r ON r.id = a.room_id AND r.school_id = a.school_id
+      LEFT JOIN subjects subject ON subject.id = es.subject_id AND subject.school_id = es.school_id
+      JOIN classes c ON c.id = sc.class_id AND c.school_id = sc.school_id
+      WHERE s.school_id = ? AND s.user_id = ? AND es.timetable_published_at IS NOT NULL
       ORDER BY es.exam_date, es.start_time`, [schoolId, req.user.sub]);
     res.json({ allocations });
   });
@@ -251,25 +260,30 @@ function createExamAllocationRouter({ pool, requireAuth, authorize }) {
       SELECT s.id AS "studentId", s.full_name AS "studentName",
         es.id AS "sessionId", es.exam_name AS "examName",
         es.academic_year AS "academicYear", es.term, es.exam_date AS "examDate",
-        es.start_time AS "startTime", es.end_time AS "endTime", es.status AS "sessionStatus",
+        es.start_time AS "startTime", es.end_time AS "endTime", es.exam_shift AS "examShift",
+        COALESCE(es.subject_label, subject.name, 'Examination') AS "subjectName",
+        es.status AS "sessionStatus",
+        (es.timetable_published_at IS NOT NULL) AS "timetablePublished",
         r.room_name AS "roomName", r.room_code AS "roomCode", r.location,
         a.row_number AS "rowNumber", a.seat_number AS "seatNumber",
         a.seat_label AS "seatLabel",
-        (SELECT c.name FROM student_classes sc
-         JOIN classes c ON c.id = sc.class_id AND c.school_id = sc.school_id
-         WHERE sc.student_id = s.id AND sc.school_id = s.school_id
-         ORDER BY sc.class_id LIMIT 1) AS "className"
+        c.name AS "className"
       FROM parent_students ps
       JOIN students s ON s.id = ps.student_id AND s.school_id = ps.school_id
-      JOIN exam_allocations a ON a.student_id = s.id AND a.school_id = s.school_id
-      JOIN examination_sessions es ON es.id = a.examination_session_id AND es.school_id = a.school_id
-      JOIN examination_rooms r ON r.id = a.room_id AND r.school_id = a.school_id
-      WHERE ps.school_id = ? AND ps.parent_id = ? AND es.status IN ('published', 'completed')
+      JOIN student_classes sc ON sc.student_id = s.id AND sc.school_id = s.school_id
+      JOIN examination_session_classes esc ON esc.class_id = sc.class_id AND esc.school_id = sc.school_id
+      JOIN examination_sessions es ON es.id = esc.examination_session_id AND es.school_id = esc.school_id
+      JOIN classes c ON c.id = esc.class_id AND c.school_id = esc.school_id
+      LEFT JOIN exam_allocations a ON a.student_id = s.id AND a.school_id = s.school_id
+        AND a.examination_session_id = es.id
+      LEFT JOIN examination_rooms r ON r.id = a.room_id AND r.school_id = a.school_id
+      LEFT JOIN subjects subject ON subject.id = es.subject_id AND subject.school_id = es.school_id
+      WHERE ps.school_id = ? AND ps.parent_id = ? AND es.timetable_published_at IS NOT NULL
       ORDER BY s.full_name, es.exam_date, es.start_time`,
     [schoolId, req.user.sub]);
     res.json({ allocations });
   });
-  router.use(requireAuth, authorize('admin', 'dos', 'teacher'));
+  router.use(requireAuth, authorize('school_admin', 'dos', 'teacher'));
 
   function schoolIdFor(req, res) {
     const schoolId = positiveInteger(req.user?.schoolId ?? req.user?.school_id);
@@ -308,7 +322,9 @@ function createExamAllocationRouter({ pool, requireAuth, authorize }) {
     const [rows] = await connection.query(
       `SELECT id, exam_name AS "examName", academic_year AS "academicYear", term,
         exam_date AS "examDate", start_time AS "startTime", end_time AS "endTime",
-        subject_id AS "subjectId", status
+        subject_id AS "subjectId", subject_label AS "subjectLabel",
+        subject_ids AS "subjectIds", exam_shift AS "examShift",
+        timetable_published_at AS "timetablePublishedAt", status
        FROM examination_sessions
        WHERE school_id = ? AND id = ?${lock ? ' FOR UPDATE' : ''}`,
       [schoolId, sessionId],
@@ -332,6 +348,27 @@ function createExamAllocationRouter({ pool, requireAuth, authorize }) {
     return students;
   }
 
+  async function findExamConflicts(connection, schoolId, session, students) {
+    if (!students.length) return [];
+    const [conflicts] = await connection.query(`
+      SELECT DISTINCT s.id AS "studentId", s.full_name AS "fullName", es.exam_name AS "examName"
+      FROM exam_allocations a
+      JOIN examination_sessions es ON es.id = a.examination_session_id AND es.school_id = a.school_id
+      JOIN students s ON s.id = a.student_id AND s.school_id = a.school_id
+      WHERE a.school_id = ? AND a.student_id IN (?)
+        AND es.id <> ? AND es.exam_date = ?
+        AND es.start_time < ? AND es.end_time > ?
+        AND (CAST(? AS INTEGER) IS NULL OR es.subject_id IS NULL OR es.subject_id = ?)
+        AND es.status IN ('allocated', 'published', 'completed')`,
+    [schoolId, students.map((student) => student.id), session.id, session.examDate,
+      session.endTime, session.startTime, session.subjectId, session.subjectId]);
+    return conflicts.map((conflict) => ({
+      studentId: Number(conflict.studentId),
+      fullName: conflict.fullName,
+      examName: conflict.examName,
+    }));
+  }
+
   async function buildAllocationPreview(connection, schoolId, sessionId, seed) {
     const session = await getSession(connection, schoolId, sessionId);
     if (!session) throw Object.assign(new Error('Examination session not found.'), { statusCode: 404 });
@@ -349,35 +386,12 @@ function createExamAllocationRouter({ pool, requireAuth, authorize }) {
       [schoolId, sessionId],
     );
     const settings = settingRows[0]?.settings || {};
-    const plan = createSeatPlan(students, rooms, settings, seed);
-    const conflictStudentIds = new Set();
-    let conflictStudents = [];
-    if (students.length) {
-      const studentIds = students.map((student) => student.id);
-      const [conflicts] = await connection.query(`
-        SELECT DISTINCT s.id AS "studentId", s.full_name AS "fullName", es.exam_name AS "examName"
-        FROM exam_allocations a
-        JOIN examination_sessions es ON es.id = a.examination_session_id AND es.school_id = a.school_id
-        JOIN students s ON s.id = a.student_id AND s.school_id = a.school_id
-        WHERE a.school_id = ? AND a.student_id IN (?)
-          AND es.id <> ? AND es.exam_date = ?
-          AND es.start_time < ? AND es.end_time > ?
-          AND (CAST(? AS INTEGER) IS NULL OR es.subject_id IS NULL OR es.subject_id = ?)
-          AND es.status IN ('allocated', 'published', 'completed')`,
-      [schoolId, studentIds, sessionId, session.examDate, session.endTime, session.startTime,
-        session.subjectId, session.subjectId]);
-      for (const conflict of conflicts) {
-        conflictStudentIds.add(Number(conflict.studentId));
-      }
-      conflictStudents = conflicts.map((conflict) => ({
-        studentId: Number(conflict.studentId),
-        fullName: conflict.fullName,
-        examName: conflict.examName,
-      }));
-    }
+    const conflictStudents = await findExamConflicts(connection, schoolId, session, students);
+    const conflictStudentIds = new Set(conflictStudents.map((conflict) => conflict.studentId));
+    const eligibleStudents = students.filter((student) => !conflictStudentIds.has(Number(student.id)));
+    const plan = createSeatPlan(eligibleStudents, rooms, settings, seed);
     const classByStudent = new Map(students.map((student) => [student.id, student]));
-    const usableAllocations = plan.allocations.filter((allocation) => !conflictStudentIds.has(Number(allocation.studentId)));
-    const previewStudents = usableAllocations.map((allocation) => {
+    const previewStudents = plan.allocations.map((allocation) => {
       const student = classByStudent.get(allocation.studentId);
       const room = rooms.find((candidate) => candidate.id === allocation.roomId);
       return {
@@ -389,7 +403,7 @@ function createExamAllocationRouter({ pool, requireAuth, authorize }) {
       };
     });
     const previewRooms = rooms.map((room) => {
-      const occupiedSeats = usableAllocations.filter((allocation) => allocation.roomId === room.id).length;
+      const occupiedSeats = plan.allocations.filter((allocation) => allocation.roomId === room.id).length;
       return { ...room, occupiedSeats, emptySeats: room.capacity - occupiedSeats };
     });
     return {
@@ -399,8 +413,12 @@ function createExamAllocationRouter({ pool, requireAuth, authorize }) {
       settings,
       conflicts: conflictStudents,
       conflictStudentIds: [...conflictStudentIds],
+      unallocatedStudents: plan.unallocatedStudents,
       preview: {
-        totalStudents: usableAllocations.length,
+        totalStudents: students.length,
+        allocatedStudents: plan.allocations.length,
+        unallocatedStudents: plan.unallocatedStudents.length,
+        conflictStudents: conflictStudents.length,
         totalCapacity: plan.totalCapacity,
         usableCapacity: plan.usableCapacity,
         randomizationSeed: plan.seed,
@@ -466,7 +484,19 @@ function createExamAllocationRouter({ pool, requireAuth, authorize }) {
     const [sessions] = await pool.query(`
       SELECT es.id, es.exam_name AS "examName", es.academic_year AS "academicYear",
         es.term, es.exam_date AS "examDate", es.start_time AS "startTime",
-        es.end_time AS "endTime", es.status,
+        es.end_time AS "endTime", es.exam_shift AS "examShift",
+        es.subject_id AS "subjectId", es.subject_label AS "subjectLabel",
+        es.subject_ids AS "subjectIds",
+        (es.timetable_published_at IS NOT NULL) AS "timetablePublished",
+        es.status,
+        ARRAY(SELECT esc.class_id FROM examination_session_classes esc
+          WHERE esc.school_id = es.school_id AND esc.examination_session_id = es.id) AS "classIds",
+        ARRAY(SELECT esr.room_id FROM examination_session_rooms esr
+          WHERE esr.school_id = es.school_id AND esr.examination_session_id = es.id) AS "roomIds",
+        COALESCE((SELECT jsonb_agg(jsonb_build_object(
+          'teacherId', esi.teacher_id, 'roomId', esi.room_id
+        )) FROM examination_session_invigilators esi
+          WHERE esi.school_id = es.school_id AND esi.examination_session_id = es.id), '[]'::jsonb) AS invigilators,
         COUNT(DISTINCT esc.class_id) AS "classCount",
         COUNT(DISTINCT er.id) AS "roomCount",
         COUNT(DISTINCT a.student_id) AS "allocatedCount"
@@ -509,7 +539,7 @@ function createExamAllocationRouter({ pool, requireAuth, authorize }) {
       [schoolId, sessionId, schoolId, sessionId, schoolId, sessionId])
         : Promise.resolve([[]]),
       pool.query('SELECT id, name FROM subjects WHERE school_id = ? ORDER BY name', [schoolId]),
-      pool.query("SELECT id, full_name AS \"fullName\", role FROM users WHERE school_id = ? AND is_active = TRUE AND role IN ('teacher','dos','admin') ORDER BY full_name", [schoolId]),
+      pool.query("SELECT id, full_name AS \"fullName\", role FROM users WHERE school_id = ? AND is_active = TRUE AND role IN ('teacher','dos','school_admin') ORDER BY full_name", [schoolId]),
     ]);
     const stats = rawStats[0] || { selectedStudents: 0, allocatedStudents: 0, totalAvailableSeats: 0 };
     const sessionBundle = sessionId ? await readSessionBundle(schoolId, sessionId) : null;
@@ -908,22 +938,76 @@ function createExamAllocationRouter({ pool, requireAuth, authorize }) {
   }
 
   async function saveInvigilators(connection, schoolId, sessionId, invigilators) {
+    const teacherIds = (invigilators || []).map((invigilator) => Number(invigilator.teacherId));
+    if (new Set(teacherIds).size !== teacherIds.length) {
+      throw Object.assign(new Error('An invigilator can only be assigned once per examination.'), { statusCode: 400 });
+    }
+    const session = await getSession(connection, schoolId, sessionId);
+    const [selectedRooms] = await connection.query(`
+      SELECT room_id AS "roomId" FROM examination_session_rooms
+      WHERE school_id = ? AND examination_session_id = ? ORDER BY room_id`,
+    [schoolId, sessionId]);
+    let assignments = invigilators || [];
+    if (assignments.length && assignments.every((item) => !item.roomId)) {
+      if (selectedRooms.length && assignments.length < selectedRooms.length) {
+        throw Object.assign(new Error('Select at least one invigilator for every examination room.'), { statusCode: 400 });
+      }
+      if (!selectedRooms.length) {
+        throw Object.assign(new Error('Select examination rooms before assigning invigilators.'), { statusCode: 400 });
+      }
+      assignments = assignments.map((item, index) => ({
+        ...item,
+        roomId: Number(selectedRooms[index % selectedRooms.length].roomId),
+      }));
+    } else if (assignments.length) {
+      const assignedRoomIds = new Set(assignments.map((item) => Number(item.roomId)));
+      if (selectedRooms.some((room) => !assignedRoomIds.has(Number(room.roomId)))) {
+        throw Object.assign(new Error('Assign at least one invigilator to every selected room.'), { statusCode: 400 });
+      }
+    }
     await connection.query(
       'DELETE FROM examination_session_invigilators WHERE school_id = ? AND examination_session_id = ?',
       [schoolId, sessionId],
     );
-    for (const invigilator of invigilators || []) {
+    for (const invigilator of assignments) {
       const [teacher] = await connection.query(
-        "SELECT id FROM users WHERE school_id = ? AND id = ? AND is_active = TRUE AND role IN ('teacher','dos','admin')",
+        "SELECT id FROM users WHERE school_id = ? AND id = ? AND is_active = TRUE AND role IN ('teacher','dos','school_admin')",
         [schoolId, invigilator.teacherId],
       );
       if (!teacher.length) throw Object.assign(new Error('One or more invigilators are unavailable.'), { statusCode: 400 });
       if (invigilator.roomId) {
         const [room] = await connection.query(
-          'SELECT id FROM examination_rooms WHERE school_id = ? AND id = ? AND is_active = TRUE',
+          'SELECT id FROM examination_rooms WHERE school_id = ? AND id = ? AND is_active = TRUE AND is_broken = FALSE',
           [schoolId, invigilator.roomId],
         );
         if (!room.length) throw Object.assign(new Error('One or more invigilator rooms are unavailable.'), { statusCode: 400 });
+      }
+      const [overlaps] = await connection.query(`
+        SELECT 1 FROM examination_session_invigilators esi
+        JOIN examination_sessions other ON other.id = esi.examination_session_id AND other.school_id = esi.school_id
+        WHERE esi.school_id = ? AND esi.teacher_id = ? AND other.id <> ?
+          AND other.exam_date = ? AND other.start_time < ? AND other.end_time > ?
+        LIMIT 1`,
+      [schoolId, invigilator.teacherId, sessionId, session.examDate, session.endTime, session.startTime]);
+      if (overlaps.length) {
+        throw Object.assign(new Error('An invigilator is already assigned to an overlapping examination.'), { statusCode: 409 });
+      }
+      const sessionSubjectIds = Array.isArray(session.subjectIds)
+        ? session.subjectIds.map(Number)
+        : (session.subjectId ? [Number(session.subjectId)] : []);
+      if (!sessionSubjectIds.length && session.subjectId) sessionSubjectIds.push(Number(session.subjectId));
+      if (sessionSubjectIds.length) {
+        const [teachesSubject] = await connection.query(`
+          SELECT 1 FROM teacher_assignments ta
+          JOIN examination_session_classes esc
+            ON esc.class_id = ta.class_id AND esc.school_id = ta.school_id
+          WHERE ta.school_id = ? AND ta.teacher_id = ? AND ta.subject_id = ANY(?::INTEGER[])
+            AND esc.examination_session_id = ?
+          LIMIT 1`,
+        [schoolId, invigilator.teacherId, sessionSubjectIds, sessionId]);
+        if (teachesSubject.length) {
+          throw Object.assign(new Error('A teacher cannot invigilate a subject they teach to a participating class.'), { statusCode: 400 });
+        }
       }
       await connection.query(`
         INSERT INTO examination_session_invigilators
@@ -954,19 +1038,114 @@ function createExamAllocationRouter({ pool, requireAuth, authorize }) {
     const classIds = uniquePositiveIntegers(body.classIds);
     const roomIds = uniquePositiveIntegers(body.roomIds);
     const subjectId = body.subjectId ? positiveInteger(body.subjectId) : null;
+    const subjectIds = body.subjectIds === undefined
+      ? (subjectId ? [subjectId] : [])
+      : uniquePositiveIntegers(body.subjectIds);
+    const subjectLabel = String(body.subjectLabel || '').trim();
+    const subjectMode = body.subjectMode === 'only' || body.subjectMode === 'combined' ? body.subjectMode : null;
+    const examShift = body.examShift === 'morning' || body.examShift === 'afternoon'
+      ? body.examShift
+      : (startTime < '12:00' ? 'morning' : 'afternoon');
     const invigilators = Array.isArray(body.invigilators)
       ? body.invigilators.map((item) => ({
           teacherId: positiveInteger(item.teacherId),
           roomId: item.roomId ? positiveInteger(item.roomId) : null,
         })).filter((item) => item.teacherId)
       : [];
-    if (invigilators.some((item) => item.roomId === null && body.invigilators.some((entry) => entry.roomId))) {
-      return { error: 'Assign every invigilator to a valid room.' };
+    if (body.subjectId && !subjectId) return { error: 'Choose a valid examination subject.' };
+    if (!subjectIds || subjectIds.length > 12 || subjectIds.some((id) => !id)) {
+      return { error: 'Choose up to 12 valid timetable subjects.' };
+    }
+    if ((subjectMode === 'only' && subjectIds.length !== 1)
+      || (subjectMode === 'combined' && subjectIds.length < 2)) {
+      return { error: subjectMode === 'only' ? 'Choose exactly one subject.' : 'Choose at least two subjects to combine.' };
+    }
+    if (subjectIds.length > 1 && (!subjectLabel || subjectLabel.length > 180)) {
+      return { error: 'Give a combined examination a label of up to 180 characters.' };
+    }
+    if (body.subjectLabel && subjectLabel.length > 180) return { error: 'The subject label must be at most 180 characters.' };
+    const assignedRoomCount = invigilators.filter((item) => item.roomId).length;
+    if (assignedRoomCount > 0 && assignedRoomCount !== invigilators.length) {
+      return { error: 'Either assign every invigilator to a room or let the system distribute them automatically.' };
     }
     if (!classIds || !classIds.length || !roomIds) {
       return { error: 'Select at least one class and provide a valid list of rooms.' };
     }
-    return { values: { examName, academicYear, term, examDate, startTime, endTime, classIds, roomIds, subjectId, invigilators } };
+    return {
+      values: {
+        examName, academicYear, term, examDate, startTime, endTime, classIds, roomIds,
+        subjectId: subjectIds.length === 1 ? subjectIds[0] : null,
+        subjectIds, subjectLabel: subjectLabel || null, examShift, invigilators,
+      },
+    };
+  }
+
+  async function validateTimetableSubjects(connection, schoolId, classIds, subjectIds) {
+    if (!subjectIds.length) return;
+    const [entries] = await connection.query(`
+      SELECT DISTINCT t.class_id AS "classId", t.subject_id AS "subjectId"
+      FROM timetable_entries t
+      JOIN classes c ON c.id = t.class_id AND c.school_id = ?
+      JOIN subjects s ON s.id = t.subject_id AND s.school_id = c.school_id
+      WHERE t.class_id = ANY(?::INTEGER[]) AND t.subject_id = ANY(?::INTEGER[])`,
+    [schoolId, classIds, subjectIds]);
+    const available = new Set(entries.map((entry) => `${entry.classId}:${entry.subjectId}`));
+    if (classIds.some((classId) => subjectIds.some((subjectId) => !available.has(`${classId}:${subjectId}`)))) {
+      throw Object.assign(new Error('Every selected subject must appear in the timetable of every participating class.'), { statusCode: 400 });
+    }
+  }
+
+  async function validateClassScheduleNoOverlap(connection, schoolId, classIds, examDate, startTime, endTime, excludedSessionId = null) {
+    const excludeCurrent = excludedSessionId ? 'AND es.id <> ?' : '';
+    const values = [schoolId, classIds, examDate, endTime, startTime];
+    if (excludedSessionId) values.push(excludedSessionId);
+    const [overlaps] = await connection.query(`
+      SELECT DISTINCT c.name AS "className", es.exam_name AS "examName",
+        es.start_time AS "startTime", es.end_time AS "endTime"
+      FROM examination_sessions es
+      JOIN examination_session_classes esc
+        ON esc.school_id = es.school_id AND esc.examination_session_id = es.id
+      JOIN classes c ON c.id = esc.class_id AND c.school_id = esc.school_id
+      WHERE es.school_id = ? AND esc.class_id = ANY(?::INTEGER[])
+        AND es.exam_date = ? AND es.start_time < ? AND es.end_time > ?
+        ${excludeCurrent}`,
+    values);
+    if (overlaps.length) {
+      throw Object.assign(new Error(`The examination overlaps another scheduled paper for ${overlaps.map((item) => item.className).join(', ')}.`), { statusCode: 409 });
+    }
+  }
+
+  async function checkTimetableCoverage(connection, schoolId, examName, academicYear, term) {
+    const [entries] = await connection.query(`
+      SELECT DISTINCT t.class_id AS "classId", c.name AS "className",
+        s.id AS "subjectId", s.name AS "subjectName"
+      FROM timetable_entries t
+      JOIN classes c ON c.id = t.class_id AND c.school_id = ? AND c.is_active = TRUE
+      JOIN subjects s ON s.id = t.subject_id AND s.school_id = c.school_id
+      ORDER BY c.name, s.name`, [schoolId]);
+    const [scheduled] = await connection.query(`
+      SELECT esc.class_id AS "classId", es.subject_id AS "subjectId", es.subject_ids AS "subjectIds"
+      FROM examination_sessions es
+      JOIN examination_session_classes esc
+        ON esc.school_id = es.school_id AND esc.examination_session_id = es.id
+      WHERE es.school_id = ? AND es.exam_name = ? AND es.academic_year = ? AND es.term = ?`,
+    [schoolId, examName, academicYear, term]);
+    const [excluded] = await connection.query(`
+      SELECT class_id AS "classId", subject_id AS "subjectId"
+      FROM exam_timetable_exclusions
+      WHERE school_id = ? AND exam_name = ? AND academic_year = ? AND term = ?`,
+    [schoolId, examName, academicYear, term]);
+    const covered = new Set();
+    for (const item of scheduled) {
+      if (item.subjectId) covered.add(`${item.classId}:${item.subjectId}`);
+      const subjectIds = Array.isArray(item.subjectIds)
+        ? item.subjectIds
+        : (typeof item.subjectIds === 'string' ? JSON.parse(item.subjectIds) : []);
+      for (const subjectId of subjectIds) covered.add(`${item.classId}:${subjectId}`);
+    }
+    for (const item of excluded) covered.add(`${item.classId}:${item.subjectId}`);
+    const missingSubjects = entries.filter((entry) => !covered.has(`${entry.classId}:${entry.subjectId}`));
+    return { missingSubjects, complete: missingSubjects.length === 0 };
   }
 
   router.get('/sessions', async (req, res) => {
@@ -975,14 +1154,99 @@ function createExamAllocationRouter({ pool, requireAuth, authorize }) {
     const [sessions] = await pool.query(`
       SELECT es.id, es.exam_name AS "examName", es.academic_year AS "academicYear",
         es.term, es.exam_date AS "examDate", es.start_time AS "startTime",
-        es.end_time AS "endTime", es.status,
+        es.end_time AS "endTime", es.exam_shift AS "examShift",
+        es.subject_id AS "subjectId", es.subject_label AS "subjectLabel",
+        es.subject_ids AS "subjectIds",
+        (es.timetable_published_at IS NOT NULL) AS "timetablePublished",
+        es.status,
         ARRAY(SELECT esc.class_id FROM examination_session_classes esc
           WHERE esc.school_id = es.school_id AND esc.examination_session_id = es.id) AS "classIds",
         ARRAY(SELECT esr.room_id FROM examination_session_rooms esr
-          WHERE esr.school_id = es.school_id AND esr.examination_session_id = es.id) AS "roomIds"
+          WHERE esr.school_id = es.school_id AND esr.examination_session_id = es.id) AS "roomIds",
+        COALESCE((SELECT jsonb_agg(jsonb_build_object(
+          'teacherId', esi.teacher_id, 'roomId', esi.room_id
+        )) FROM examination_session_invigilators esi
+          WHERE esi.school_id = es.school_id AND esi.examination_session_id = es.id), '[]'::jsonb) AS invigilators
       FROM examination_sessions es WHERE es.school_id = ?
       ORDER BY es.exam_date DESC, es.id DESC`, [schoolId]);
     res.json({ sessions });
+  });
+
+  router.get('/timetable-subjects', async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    if (!schoolId || !requireManager(req, res)) return;
+    const classIds = uniquePositiveIntegers(String(req.query.classIds || '').split(',').filter(Boolean));
+    if (!classIds || !classIds.length) return res.status(400).json({ error: 'Select at least one class.' });
+    const [classes] = await pool.query(
+      'SELECT id, name FROM classes WHERE school_id = ? AND is_active = TRUE AND id = ANY(?::INTEGER[]) ORDER BY name',
+      [schoolId, classIds],
+    );
+    if (classes.length !== classIds.length) return res.status(400).json({ error: 'One or more selected classes are unavailable.' });
+    const [entries] = await pool.query(`
+      SELECT DISTINCT t.class_id AS "classId", c.name AS "className",
+        s.id AS "subjectId", s.name AS "subjectName"
+      FROM timetable_entries t
+      JOIN classes c ON c.id = t.class_id AND c.school_id = ?
+      JOIN subjects s ON s.id = t.subject_id AND s.school_id = c.school_id
+      WHERE t.class_id = ANY(?::INTEGER[])
+      ORDER BY c.name, s.name`, [schoolId, classIds]);
+    const classCount = classes.length;
+    const subjectCounts = new Map();
+    for (const entry of entries) {
+      const current = subjectCounts.get(Number(entry.subjectId)) || { ...entry, classIds: new Set() };
+      current.classIds.add(Number(entry.classId));
+      subjectCounts.set(Number(entry.subjectId), current);
+    }
+    res.json({
+      subjects: [...subjectCounts.values()].map((item) => ({
+        subjectId: Number(item.subjectId),
+        subjectName: item.subjectName,
+        classIds: [...item.classIds],
+        availableForAllClasses: item.classIds.size === classCount,
+      })),
+      classes,
+    });
+  });
+
+  router.get('/timetable-check', async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    if (!schoolId || !requireManager(req, res)) return;
+    const examName = String(req.query.examName || '').trim();
+    const academicYear = String(req.query.academicYear || '').trim();
+    const term = String(req.query.term || '').trim();
+    if (!examName || examName.length > 160 || !academicYear || academicYear.length > 30 || !term || term.length > 60) {
+      return res.status(400).json({ error: 'Provide the examination name, academic year, and term to check timetable coverage.' });
+    }
+    const coverage = await checkTimetableCoverage(pool, schoolId, examName, academicYear, term);
+    res.json(coverage);
+  });
+
+  router.post('/timetable-exclusions', async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    if (!schoolId || !requireManager(req, res)) return;
+    const examName = String(req.body?.examName || '').trim();
+    const academicYear = String(req.body?.academicYear || '').trim();
+    const term = String(req.body?.term || '').trim();
+    const classId = positiveInteger(req.body?.classId);
+    const subjectId = positiveInteger(req.body?.subjectId);
+    if (!examName || examName.length > 160 || !academicYear || academicYear.length > 30
+      || !term || term.length > 60 || !classId || !subjectId) {
+      return res.status(400).json({ error: 'Provide a valid exam, class, and timetable subject.' });
+    }
+    const [entry] = await pool.query(`
+      SELECT 1 FROM timetable_entries t
+      JOIN classes c ON c.id = t.class_id AND c.school_id = ?
+      JOIN subjects s ON s.id = t.subject_id AND s.school_id = c.school_id
+      WHERE t.class_id = ? AND t.subject_id = ? LIMIT 1`,
+    [schoolId, classId, subjectId]);
+    if (!entry.length) return res.status(400).json({ error: 'The subject is not on this class timetable.' });
+    await pool.query(`
+      INSERT INTO exam_timetable_exclusions
+        (school_id, exam_name, academic_year, term, class_id, subject_id, excluded_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (school_id, exam_name, academic_year, term, class_id, subject_id) DO NOTHING`,
+    [schoolId, examName, academicYear, term, classId, subjectId, req.user.sub]);
+    res.status(201).json({ message: 'This class subject is marked as not examined.' });
   });
 
   router.post('/sessions', async (req, res) => {
@@ -993,12 +1257,15 @@ function createExamAllocationRouter({ pool, requireAuth, authorize }) {
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
-      const { examName, academicYear, term, examDate, startTime, endTime, classIds, roomIds, subjectId, invigilators } = parsed.values;
+      const { examName, academicYear, term, examDate, startTime, endTime, classIds, roomIds, subjectId, subjectIds, subjectLabel, examShift, invigilators } = parsed.values;
+      await validateTimetableSubjects(connection, schoolId, classIds, subjectIds);
+      await validateClassScheduleNoOverlap(connection, schoolId, classIds, examDate, startTime, endTime);
       const [result] = await connection.query(`
         INSERT INTO examination_sessions (school_id, exam_name, academic_year, term, exam_date,
-          start_time, end_time, subject_id, created_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [schoolId, examName, academicYear, term, examDate, startTime, endTime, subjectId, req.user.sub]);
+          start_time, end_time, subject_id, subject_label, subject_ids, exam_shift, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?)`,
+      [schoolId, examName, academicYear, term, examDate, startTime, endTime, subjectId,
+        subjectLabel, JSON.stringify(subjectIds), examShift, req.user.sub]);
       await saveSessionLinks(connection, schoolId, result.insertId, classIds, roomIds);
       await saveInvigilators(connection, schoolId, result.insertId, invigilators);
       await connection.query(`
@@ -1035,12 +1302,17 @@ function createExamAllocationRouter({ pool, requireAuth, authorize }) {
         await connection.rollback();
         return res.status(409).json({ error: 'Reset the current allocation before changing the examination session.' });
       }
-      const { examName, academicYear, term, examDate, startTime, endTime, classIds, roomIds, subjectId, invigilators } = parsed.values;
+      const { examName, academicYear, term, examDate, startTime, endTime, classIds, roomIds, subjectId, subjectIds, subjectLabel, examShift, invigilators } = parsed.values;
+      await validateTimetableSubjects(connection, schoolId, classIds, subjectIds);
+      await validateClassScheduleNoOverlap(connection, schoolId, classIds, examDate, startTime, endTime, sessionId);
       await connection.query(`
         UPDATE examination_sessions SET exam_name = ?, academic_year = ?, term = ?,
-          exam_date = ?, start_time = ?, end_time = ?, subject_id = ?, updated_at = CURRENT_TIMESTAMP
+          exam_date = ?, start_time = ?, end_time = ?, subject_id = ?, subject_label = ?,
+          subject_ids = ?::jsonb, exam_shift = ?, timetable_published_at = NULL,
+          updated_at = CURRENT_TIMESTAMP
         WHERE school_id = ? AND id = ?`,
-      [examName, academicYear, term, examDate, startTime, endTime, subjectId, schoolId, sessionId]);
+      [examName, academicYear, term, examDate, startTime, endTime, subjectId, subjectLabel,
+        JSON.stringify(subjectIds), examShift, schoolId, sessionId]);
       await saveSessionLinks(connection, schoolId, sessionId, classIds, roomIds);
       await saveInvigilators(connection, schoolId, sessionId, invigilators);
       await insertAudit(connection, schoolId, sessionId, 'session_updated', req.user.sub, {});
@@ -1202,6 +1474,9 @@ function createExamAllocationRouter({ pool, requireAuth, authorize }) {
         WHERE school_id = ? AND id = ?`, [schoolId, sessionId]);
       await insertAudit(connection, schoolId, sessionId, 'allocation_generated', req.user.sub, {
         students: plan.totalStudents,
+        allocatedStudents: plan.allocatedStudents,
+        unallocatedStudents: plan.unallocatedStudents,
+        conflictStudents: plan.conflictStudents,
         capacity: plan.totalCapacity,
         seed: plan.seed,
         separationLimitations: plan.separationLimitations,
@@ -1210,6 +1485,11 @@ function createExamAllocationRouter({ pool, requireAuth, authorize }) {
       res.json({
         message: 'Student seating allocation generated.',
         totalStudents: plan.totalStudents,
+        allocatedStudents: plan.allocatedStudents,
+        unallocatedStudents: plan.unallocatedStudents,
+        conflictStudents: plan.conflictStudents,
+        unallocatedStudentDetails: generated.unallocatedStudents,
+        conflicts: generated.conflicts,
         totalCapacity: plan.totalCapacity,
         randomizationSeed: plan.seed,
         separationLimitations: plan.separationLimitations,
@@ -1249,16 +1529,34 @@ function createExamAllocationRouter({ pool, requireAuth, authorize }) {
         return res.status(404).json({ error: 'Editable allocation not found.' });
       }
       const [seatRooms] = await connection.query(`
-        SELECT r.id FROM examination_session_rooms esr
+        SELECT r.id, r.seats_per_row AS "seatsPerRow" FROM examination_session_rooms esr
         JOIN examination_rooms r ON r.id = esr.room_id AND r.school_id = esr.school_id
         WHERE esr.school_id = ? AND esr.examination_session_id = ?
-          AND r.id = ? AND r.is_active = TRUE
+          AND r.id = ? AND r.is_active = TRUE AND r.is_broken = FALSE
           AND ? <= r.number_of_rows AND ? <= r.seats_per_row
           AND ((? - 1) * r.seats_per_row + ?) <= r.capacity`,
       [schoolId, allocation.sessionId, roomId, rowNumber, seatNumber, rowNumber, seatNumber]);
       if (!seatRooms.length) {
         await connection.rollback();
         return res.status(400).json({ error: 'That seat is outside the selected active rooms or its capacity.' });
+      }
+      const [settingRows] = await connection.query(
+        'SELECT settings_json AS settings FROM exam_allocation_settings WHERE school_id = ? AND examination_session_id = ?',
+        [schoolId, allocation.sessionId],
+      );
+      const [physicalSeats] = await connection.query(`
+        SELECT is_blocked AS "isBlocked", is_broken AS "isBroken"
+        FROM exam_room_seats
+        WHERE school_id = ? AND room_id = ? AND row_number = ? AND seat_number = ?`,
+      [schoolId, roomId, rowNumber, seatNumber]);
+      const physicalSeat = physicalSeats[0];
+      if (seatIsBlocked(roomId, rowNumber, seatNumber, {
+        ...(settingRows[0]?.settings || {}),
+        seatsPerRow: seatRooms[0].seatsPerRow,
+      })
+        || physicalSeat?.isBlocked || physicalSeat?.isBroken) {
+        await connection.rollback();
+        return res.status(400).json({ error: 'That seat is blocked, broken or reserved by allocation settings.' });
       }
       if (allocation.sessionStatus === 'published' && reason.length < 3) {
         await connection.rollback();
@@ -1274,6 +1572,288 @@ function createExamAllocationRouter({ pool, requireAuth, authorize }) {
     } catch (error) {
       await connection.rollback();
       if (error.code === '23505') return res.status(409).json({ error: 'That seat is already assigned to another student.' });
+      throw error;
+    } finally {
+      connection.release();
+    }
+  });
+
+  router.post('/sessions/:id/timetable/publish', async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    const sessionId = validSessionId(req, res);
+    if (!schoolId || !sessionId || !requireManager(req, res)) return;
+    const connection = await pool.getConnection();
+    let recipients = [];
+    let session;
+    let timetableRows = [];
+    try {
+      await connection.beginTransaction();
+      session = await getSession(connection, schoolId, sessionId, true);
+      if (!session) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Examination session not found.' });
+      }
+      if (session.status === 'completed') {
+        await connection.rollback();
+        return res.status(409).json({ error: 'A completed examination timetable cannot be published.' });
+      }
+      const [toPublish] = await connection.query(`
+        SELECT id FROM examination_sessions
+        WHERE school_id = ? AND exam_name = ? AND academic_year = ? AND term = ?
+          AND timetable_published_at IS NULL AND status <> 'completed'
+        ORDER BY exam_date, start_time, id`,
+      [schoolId, session.examName, session.academicYear, session.term]);
+      if (!toPublish.length) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'This examination timetable is already published.' });
+      }
+      const sessionIds = toPublish.map((item) => Number(item.id));
+      const [uncoveredRooms] = await connection.query(`
+        SELECT esr.examination_session_id AS "sessionId", r.room_name AS "roomName"
+        FROM examination_session_rooms esr
+        JOIN examination_rooms r ON r.id = esr.room_id AND r.school_id = esr.school_id
+        LEFT JOIN examination_session_invigilators esi
+          ON esi.school_id = esr.school_id AND esi.examination_session_id = esr.examination_session_id
+          AND esi.room_id = esr.room_id
+        WHERE esr.school_id = ? AND esr.examination_session_id = ANY(?::BIGINT[])
+        GROUP BY esr.examination_session_id, r.id
+        HAVING COUNT(esi.teacher_id) = 0`,
+      [schoolId, sessionIds]);
+      if (uncoveredRooms.length) {
+        await connection.rollback();
+        return res.status(409).json({
+          error: 'Assign at least one invigilator to every selected room before publishing.',
+          roomsWithoutInvigilators: uncoveredRooms,
+        });
+      }
+      const coverage = await checkTimetableCoverage(
+        connection, schoolId, session.examName, session.academicYear, session.term,
+      );
+      if (!coverage.complete) {
+        await connection.rollback();
+        return res.status(409).json({
+          error: 'Schedule or explicitly exclude every subject on the school timetable before publishing.',
+          missingSubjects: coverage.missingSubjects,
+        });
+      }
+      const [invigilatorAssignments] = await connection.query(`
+        SELECT u.id, u.full_name AS "fullName", u.email,
+          es.subject_label AS "subjectLabel", es.exam_date AS "examDate",
+          es.exam_shift AS "examShift", es.start_time AS "startTime",
+          es.end_time AS "endTime", r.room_name AS "roomName"
+        FROM examination_session_invigilators esi
+        JOIN users u ON u.id = esi.teacher_id AND u.school_id = esi.school_id AND u.is_active = TRUE
+        JOIN examination_sessions es
+          ON es.id = esi.examination_session_id AND es.school_id = esi.school_id
+        LEFT JOIN examination_rooms r ON r.id = esi.room_id AND r.school_id = esi.school_id
+        WHERE esi.school_id = ? AND esi.examination_session_id = ANY(?::BIGINT[])
+        ORDER BY u.id, es.exam_date, es.start_time`,
+      [schoolId, sessionIds]);
+      const recipientsById = new Map();
+      for (const assignment of invigilatorAssignments) {
+        const recipient = recipientsById.get(Number(assignment.id)) || {
+          id: Number(assignment.id),
+          fullName: assignment.fullName,
+          email: assignment.email,
+          assignments: [],
+        };
+        recipient.assignments.push(assignment);
+        recipientsById.set(recipient.id, recipient);
+      }
+      recipients = [...recipientsById.values()];
+      timetableRows = toPublish;
+      await connection.query(`
+        UPDATE examination_sessions SET timetable_published_at = CURRENT_TIMESTAMP,
+          updated_at = CURRENT_TIMESTAMP
+        WHERE school_id = ? AND id = ANY(?::BIGINT[])`, [schoolId, sessionIds]);
+      const message = `${session.examName} timetable is published. Sign in to view your assigned rooms and examination times.`;
+      for (const recipient of recipients) {
+        await connection.query(`
+          INSERT INTO notifications (recipient_id, channel, title, message, sent_at)
+          VALUES (?, 'in_app', ?, ?, CURRENT_TIMESTAMP)`,
+        [recipient.id, 'Examination invigilation assignment', message]);
+      }
+      for (const row of toPublish) {
+        await insertAudit(connection, schoolId, Number(row.id), 'timetable_published', req.user.sub, {
+          invigilatorCount: recipients.length,
+        });
+      }
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+
+    let emailFailedCount = 0;
+    for (const recipient of recipients) {
+      if (!recipient.email || typeof sendEmail !== 'function') {
+        emailFailedCount += 1;
+        continue;
+      }
+      try {
+        const delivery = await sendEmail({
+          to: recipient.email,
+          subject: `Examination invigilation: ${session.examName}`,
+          text: `Hello ${recipient.fullName},\n\nThe ${session.examName} timetable is published. Your room assignments:\n${recipient.assignments.map((item) => `${item.subjectLabel || 'Examination'} — ${item.examDate} (${item.examShift}), ${item.startTime}-${item.endTime}${item.roomName ? `, ${item.roomName}` : ''}`).join('\n')}\n\nSign in to the school system to view the full timetable and manage room attendance.`,
+        });
+        if (!delivery) emailFailedCount += 1;
+      } catch {
+        emailFailedCount += 1;
+      }
+    }
+    res.json({
+      message: 'Examination timetable published.',
+      notifiedInvigilatorCount: recipients.length,
+      publishedSessionCount: timetableRows.length,
+      emailFailedCount,
+    });
+  });
+
+  router.get('/sessions/:id/attendance', async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    const sessionId = validSessionId(req, res);
+    if (!schoolId || !sessionId) return;
+    const [sessionRows] = await pool.query(`
+      SELECT id, exam_name AS "examName", exam_date AS "examDate",
+        start_time AS "startTime", end_time AS "endTime", exam_shift AS "examShift",
+        status, timetable_published_at AS "timetablePublishedAt"
+      FROM examination_sessions WHERE school_id = ? AND id = ?`, [schoolId, sessionId]);
+    const session = sessionRows[0];
+    if (!session) return res.status(404).json({ error: 'Examination session not found.' });
+    const isManager = MANAGER_ROLES.has(req.user?.role);
+    if (!isManager) {
+      const [assignments] = await pool.query(`
+        SELECT 1 FROM examination_session_invigilators
+        WHERE school_id = ? AND examination_session_id = ? AND teacher_id = ? LIMIT 1`,
+      [schoolId, sessionId, req.user.sub]);
+      if (!assignments.length) return res.status(403).json({ error: 'You are not assigned to this examination.' });
+    }
+    const [rooms] = await pool.query(`
+      SELECT DISTINCT r.id, r.room_name AS "roomName", r.room_code AS "roomCode"
+      FROM examination_session_rooms esr
+      JOIN examination_rooms r ON r.id = esr.room_id AND r.school_id = esr.school_id
+      LEFT JOIN examination_session_invigilators esi
+        ON esi.school_id = esr.school_id AND esi.examination_session_id = esr.examination_session_id
+        AND esi.room_id = r.id
+      WHERE esr.school_id = ? AND esr.examination_session_id = ?
+        AND (? = TRUE OR esi.teacher_id = ?)
+      ORDER BY r.room_name`, [schoolId, sessionId, isManager, req.user.sub]);
+    const [students] = await pool.query(`
+      SELECT DISTINCT ON (a.room_id, a.student_id)
+        a.room_id AS "roomId", a.student_id AS "studentId",
+        s.full_name AS "fullName", s.admission_number AS "admissionNumber",
+        c.name AS "className", a.seat_label AS "seatLabel", attendance.status
+      FROM exam_allocations a
+      JOIN students s ON s.id = a.student_id AND s.school_id = a.school_id
+      JOIN student_classes sc ON sc.student_id = s.id AND sc.school_id = s.school_id
+      JOIN examination_session_classes esc ON esc.class_id = sc.class_id
+        AND esc.school_id = sc.school_id AND esc.examination_session_id = a.examination_session_id
+      JOIN classes c ON c.id = esc.class_id AND c.school_id = esc.school_id
+      LEFT JOIN exam_room_attendance attendance
+        ON attendance.school_id = a.school_id
+        AND attendance.examination_session_id = a.examination_session_id
+        AND attendance.room_id = a.room_id AND attendance.student_id = a.student_id
+      WHERE a.school_id = ? AND a.examination_session_id = ?
+        AND (? = TRUE OR EXISTS (
+          SELECT 1 FROM examination_session_invigilators esi
+          WHERE esi.school_id = a.school_id AND esi.examination_session_id = a.examination_session_id
+            AND esi.room_id = a.room_id AND esi.teacher_id = ?
+        ))
+      ORDER BY a.room_id, a.student_id, c.name`,
+    [schoolId, sessionId, isManager, req.user.sub]);
+    const [signatures] = await pool.query(`
+      SELECT room_id AS "roomId", invigilator_id AS "invigilatorId",
+        signature_data AS "signatureData", signed_at AS "signedAt"
+      FROM exam_room_signatures
+      WHERE school_id = ? AND examination_session_id = ?`,
+    [schoolId, sessionId]);
+    const [myAssignments] = await pool.query(`
+      SELECT room_id AS "roomId" FROM examination_session_invigilators
+      WHERE school_id = ? AND examination_session_id = ? AND teacher_id = ?`,
+    [schoolId, sessionId, req.user.sub]);
+    const assignedRoomIds = new Set(myAssignments.map((item) => Number(item.roomId)));
+    res.json({
+      session,
+      rooms: rooms.map((room) => ({
+        ...room,
+        assignedToMe: assignedRoomIds.has(Number(room.id)),
+        students: students.filter((student) => Number(student.roomId) === Number(room.id)),
+        signatures: signatures.filter((signature) => Number(signature.roomId) === Number(room.id)),
+      })),
+    });
+  });
+
+  router.put('/sessions/:id/attendance', async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    const sessionId = validSessionId(req, res);
+    if (!schoolId || !sessionId) return;
+    const roomId = positiveInteger(req.body?.roomId);
+    const signatureData = String(req.body?.signatureData || '');
+    const attendanceRows = req.body?.students;
+    if (!roomId || !Array.isArray(attendanceRows) || !attendanceRows.length || !isPngSignature(signatureData)) {
+      return res.status(400).json({ error: 'Provide a room, a complete attendance list, and a valid PNG signature.' });
+    }
+    const studentIds = attendanceRows.map((item) => positiveInteger(item.studentId));
+    if (studentIds.some((id) => !id) || new Set(studentIds).size !== studentIds.length
+      || attendanceRows.some((item) => !['present', 'absent'].includes(item.status))) {
+      return res.status(400).json({ error: 'Attendance must contain unique allocated students marked present or absent.' });
+    }
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const session = await getSession(connection, schoolId, sessionId, true);
+      if (!session) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Examination session not found.' });
+      }
+      if (!['published', 'completed'].includes(session.status)) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'Publish the seating plan before taking room attendance.' });
+      }
+      const [assignment] = await connection.query(`
+        SELECT 1 FROM examination_session_invigilators
+        WHERE school_id = ? AND examination_session_id = ? AND room_id = ? AND teacher_id = ?
+        LIMIT 1`, [schoolId, sessionId, roomId, req.user.sub]);
+      if (!assignment.length) {
+        await connection.rollback();
+        return res.status(403).json({ error: 'Only an invigilator assigned to this room can sign and record its attendance.' });
+      }
+      const [roster] = await connection.query(`
+        SELECT student_id AS "studentId" FROM exam_allocations
+        WHERE school_id = ? AND examination_session_id = ? AND room_id = ?`,
+      [schoolId, sessionId, roomId]);
+      const rosterIds = new Set(roster.map((item) => Number(item.studentId)));
+      if (rosterIds.size !== studentIds.length || studentIds.some((id) => !rosterIds.has(id))) {
+        await connection.rollback();
+        return res.status(400).json({ error: 'Attendance must include every student allocated to this room and no others.' });
+      }
+      for (const item of attendanceRows) {
+        await connection.query(`
+          INSERT INTO exam_room_attendance
+            (school_id, examination_session_id, room_id, student_id, status, recorded_by)
+          VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT (examination_session_id, room_id, student_id) DO UPDATE
+          SET status = EXCLUDED.status, recorded_by = EXCLUDED.recorded_by,
+              recorded_at = CURRENT_TIMESTAMP`,
+        [schoolId, sessionId, roomId, Number(item.studentId), item.status, req.user.sub]);
+      }
+      await connection.query(`
+        INSERT INTO exam_room_signatures
+          (school_id, examination_session_id, room_id, invigilator_id, signature_data)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (examination_session_id, room_id, invigilator_id) DO UPDATE
+        SET signature_data = EXCLUDED.signature_data, signed_at = CURRENT_TIMESTAMP`,
+      [schoolId, sessionId, roomId, req.user.sub, signatureData]);
+      await insertAudit(connection, schoolId, sessionId, 'room_attendance_saved', req.user.sub, {
+        roomId, presentCount: attendanceRows.filter((item) => item.status === 'present').length,
+        absentCount: attendanceRows.filter((item) => item.status === 'absent').length,
+      });
+      await connection.commit();
+      res.json({ message: 'Room attendance and invigilator signature saved.' });
+    } catch (error) {
+      await connection.rollback();
       throw error;
     } finally {
       connection.release();
@@ -1296,19 +1876,23 @@ function createExamAllocationRouter({ pool, requireAuth, authorize }) {
         await connection.rollback();
         return res.status(409).json({ error: 'Generate an allocation before publishing it.' });
       }
-      const [allocationCount] = await connection.query(
-        'SELECT COUNT(*) AS count FROM exam_allocations WHERE school_id = ? AND examination_session_id = ?',
+      const students = await getParticipatingStudents(connection, schoolId, sessionId);
+      const conflicts = await findExamConflicts(connection, schoolId, session, students);
+      const [allocationRows] = await connection.query(
+        'SELECT student_id AS "studentId" FROM exam_allocations WHERE school_id = ? AND examination_session_id = ?',
         [schoolId, sessionId],
       );
-      const [studentCount] = await connection.query(`
-          SELECT COUNT(DISTINCT s.id) AS count
-          FROM examination_session_classes esc
-          JOIN student_classes sc ON sc.class_id = esc.class_id AND sc.school_id = esc.school_id
-          JOIN students s ON s.id = sc.student_id AND s.school_id = esc.school_id AND s.status = 'active'
-          WHERE esc.school_id = ? AND esc.examination_session_id = ?`, [schoolId, sessionId]);
-      if (Number(allocationCount[0].count) !== Number(studentCount[0].count)) {
+      const allocatedStudentIds = new Set(allocationRows.map((allocation) => Number(allocation.studentId)));
+      const unallocatedStudents = students.filter((student) => !allocatedStudentIds.has(Number(student.id)));
+      if (unallocatedStudents.length || conflicts.length) {
         await connection.rollback();
-        return res.status(409).json({ error: 'Every participating student must have a seat before publishing.' });
+        return res.status(409).json({
+          error: 'Resolve examination conflicts and allocate every participating student before publishing.',
+          unallocatedCount: unallocatedStudents.length,
+          unallocatedStudents,
+          conflictCount: conflicts.length,
+          conflicts,
+        });
       }
       await connection.query(`
         UPDATE exam_allocations SET status = 'published'

@@ -1,9 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { createPlatformAdminRouter } = require('./platformAdminRoutes');
+const { createPlatformAdminRouter, validateAcademicYearPayload } = require('./platformAdminRoutes');
 
 function response() {
   return {
@@ -74,6 +75,281 @@ test('platform admin router exposes storage optimization and quarantine routes',
   assert.ok(routes.includes('/storage/schools/:id/optimization'));
   assert.ok(routes.includes('/storage/schools/:id/optimization/quarantine'));
   assert.ok(routes.includes('/storage/schools/:id/optimization/quarantine/:recordId/restore'));
+});
+
+test('school deletion OTP is not sent when a separate archive database is unavailable', async () => {
+  const router = createPlatformAdminRouter({}, (_req, _res, next) => next());
+  const result = response();
+
+  await findHandler(router, '/schools/:id/deletion/request-otp', 'post')({
+    params: { id: '8' },
+    user: { sub: 5, role: 'super_admin' },
+  }, result);
+
+  assert.equal(result.statusCode, 503);
+  assert.match(result.body.error, /separate archive database/);
+});
+
+test('school deletion OTP is emailed to the active Super Admin and verification issues scoped authorization', async () => {
+  const secret = 'school-deletion-test-secret';
+  const challengeId = 'c0ffee00-0000-4000-8000-000000000001';
+  let emailedCode;
+  let verificationLookupSql;
+  let verificationSql;
+  const pool = {
+    async query(sql) {
+      if (sql.includes('SELECT id, school_name AS "schoolName"')) return [[{
+        id: 8, schoolName: 'Forever King Academy', schoolCode: 'DEFAULT', status: 'active',
+      }], []];
+      if (sql.includes('SELECT full_name AS "fullName", email')) return [[{
+        fullName: 'Platform Admin', email: 'admin@example.com',
+      }], []];
+      if (sql.includes('SELECT COUNT(*) AS total FROM school_deletion_otp_challenges')) return [[{ total: 0 }], []];
+      if (sql.includes('SELECT created_at AS "createdAt" FROM school_deletion_otp_challenges')) return [[], []];
+      if (sql.includes('INSERT INTO school_deletion_otp_challenges')) return [{ affectedRows: 1 }, []];
+      if (sql.includes('UPDATE school_deletion_otp_challenges') && sql.includes('id <>')) return [{ affectedRows: 1 }, []];
+      throw new Error(`Unexpected OTP request query: ${sql}`);
+    },
+    async getConnection() {
+      return {
+        async beginTransaction() {},
+        async query(sql) {
+          if (sql.includes('FROM school_deletion_otp_challenges') && sql.includes('FOR UPDATE')) {
+            verificationLookupSql = sql;
+            return [[{
+              codeHash: crypto.createHmac('sha256', secret).update(emailedCode).digest('hex'),
+              attempts: 0,
+              expiresAt: new Date(0),
+              expired: false,
+              verifiedAt: null,
+              consumedAt: null,
+            }], []];
+          }
+          if (sql.includes('UPDATE school_deletion_otp_challenges') && sql.includes('verified_at')) {
+            verificationSql = sql;
+            return [{ affectedRows: 1 }, []];
+          }
+          throw new Error(`Unexpected OTP verification query: ${sql}`);
+        },
+        async commit() {},
+        async rollback() {},
+        release() {},
+      };
+    },
+  };
+  const router = createPlatformAdminRouter(pool, (_req, _res, next) => next(), undefined, {}, {
+    archivePool: {},
+    sendEmail: async ({ to, text }) => {
+      assert.equal(to, 'admin@example.com');
+      emailedCode = text.match(/\b\d{6}\b/)[0];
+      return true;
+    },
+    jwtSecret: secret,
+  });
+  const requestResult = response();
+  await findHandler(router, '/schools/:id/deletion/request-otp', 'post')({
+    params: { id: '8' },
+    user: { sub: 5, role: 'super_admin' },
+  }, requestResult);
+
+  assert.equal(requestResult.statusCode, 201);
+  assert.equal(requestResult.body.destination, 'a****@example.com');
+  const verifyResult = response();
+  await findHandler(router, '/schools/:id/deletion/verify-otp', 'post')({
+    params: { id: '8' },
+    body: { challengeId, code: emailedCode },
+    user: { sub: 5, role: 'super_admin' },
+  }, verifyResult);
+
+  assert.equal(verifyResult.statusCode, 200);
+  assert.match(verificationLookupSql, /expires_at <= CURRENT_TIMESTAMP AS expired/);
+  const jwt = require('jsonwebtoken');
+  const authorization = jwt.verify(verifyResult.body.deletionAuthorization, secret);
+  assert.equal(authorization.sub, 5);
+  assert.equal(authorization.schoolId, 8);
+  assert.equal(authorization.challengeId, challengeId);
+  assert.equal(authorization.purpose, 'school_deletion');
+  assert.match(verificationSql, /INTERVAL '10 minutes'/);
+});
+
+test('resending a school deletion OTP invalidates earlier challenges for that school', async () => {
+  const insertedIds = [];
+  const invalidationQueries = [];
+  const emailedCodes = [];
+  let lastCreatedAt = null;
+  const pool = {
+    async query(sql, values = []) {
+      if (sql.includes('SELECT id, school_name AS "schoolName"')) return [[{
+        id: 8, schoolName: 'Forever King Academy', schoolCode: 'DEFAULT', status: 'active',
+      }], []];
+      if (sql.includes('SELECT full_name AS "fullName", email')) return [[{
+        fullName: 'Platform Admin', email: 'admin@example.com',
+      }], []];
+      if (sql.includes('SELECT COUNT(*) AS total FROM school_deletion_otp_challenges')) {
+        return [[{ total: insertedIds.length }], []];
+      }
+      if (sql.includes('SELECT created_at AS "createdAt" FROM school_deletion_otp_challenges')) {
+        return [lastCreatedAt ? [{ createdAt: lastCreatedAt }] : [], []];
+      }
+      if (sql.includes('INSERT INTO school_deletion_otp_challenges')) {
+        insertedIds.push(values[0]);
+        lastCreatedAt = new Date(Date.now() - 31_000);
+        return [{ affectedRows: 1 }, []];
+      }
+      if (sql.includes('UPDATE school_deletion_otp_challenges') && sql.includes('id <>')) {
+        invalidationQueries.push({ sql, values });
+        return [{ affectedRows: 1 }, []];
+      }
+      throw new Error(`Unexpected OTP resend query: ${sql}`);
+    },
+  };
+  const router = createPlatformAdminRouter(pool, (_req, _res, next) => next(), undefined, {}, {
+    archivePool: {},
+    sendEmail: async ({ to, text }) => {
+      assert.equal(to, 'admin@example.com');
+      emailedCodes.push(text.match(/\b\d{6}\b/)[0]);
+      return true;
+    },
+    jwtSecret: 'school-deletion-test-secret',
+  });
+  const handler = findHandler(router, '/schools/:id/deletion/request-otp', 'post');
+  const request = { params: { id: '8' }, user: { sub: 5, role: 'super_admin' } };
+  const firstResult = response();
+  await handler(request, firstResult);
+  const resendResult = response();
+  await handler(request, resendResult);
+
+  assert.equal(firstResult.statusCode, 201);
+  assert.equal(resendResult.statusCode, 201);
+  assert.notEqual(firstResult.body.challengeId, resendResult.body.challengeId);
+  assert.equal(emailedCodes.length, 2);
+  assert.equal(invalidationQueries.length, 2);
+  assert.deepEqual(invalidationQueries[1].values, [5, 8, resendResult.body.challengeId]);
+  assert.match(invalidationQueries[1].sql, /id <> \?::UUID AND consumed_at IS NULL/);
+});
+
+test('Super Admin can archive a school for deletion and restore it during the grace period', async () => {
+  const schoolId = 8;
+  const challengeId = 'c0ffee00-0000-4000-8000-000000000001';
+  const secret = 'school-deletion-test-secret';
+  const school = { id: schoolId, schoolName: 'Forever King Academy', schoolCode: 'DEFAULT', status: 'active' };
+  const challenge = {
+    verifiedAt: new Date(),
+    consumedAt: null,
+    expired: false,
+  };
+  const primaryQueries = [];
+  const archiveQueries = [];
+  let transactionIsolationLevel;
+  const primaryConnection = {
+    async beginTransaction(isolationLevel) { transactionIsolationLevel = isolationLevel; },
+    async query(sql, values = []) {
+      primaryQueries.push({ sql, values });
+      if (sql.includes('information_schema.columns')) {
+        return [[{ tableName: 'classes' }, { tableName: 'users' }], []];
+      }
+      if (sql.includes('information_schema.table_constraints')) {
+        return [[{ tableName: 'classes', columnName: 'id' }, { tableName: 'users', columnName: 'id' }], []];
+      }
+      if (sql.includes('FROM schools WHERE id = ? FOR UPDATE')) return [[{ ...school }], []];
+      if (sql.includes('FROM school_deletion_otp_challenges') && sql.includes('FOR UPDATE')) {
+        return [[{ ...challenge }], []];
+      }
+      if (sql.startsWith('SELECT * FROM public.schools')) {
+        return [values[2] === 0 ? [{ ...school }] : [], []];
+      }
+      if (sql.includes('FROM public."classes"')) {
+        return [values[2] === 0 ? [{ id: 2, school_id: schoolId, name: 'P1' }] : [], []];
+      }
+      if (sql.includes('FROM public."users"')) {
+        return [values[2] === 0 ? [{ id: 3, school_id: schoolId, role: 'teacher' }] : [], []];
+      }
+      if (sql.includes('FROM public."audit_sessions"')) {
+        return [values[2] === 0 ? [{ id: 'session', user_id: 3 }] : [], []];
+      }
+      if (sql.includes('FROM public."otp_challenges"')) {
+        return [values[2] === 0 ? [{ id: 'otp', user_id: 3 }] : [], []];
+      }
+      if (sql.includes("UPDATE schools SET status = 'deleting'")) {
+        school.status = 'deleting';
+        school.deletionDueAt = values[1];
+        school.previousStatus = values[3];
+        return [{ affectedRows: 1 }, []];
+      }
+      if (sql.includes('UPDATE schools SET status = ?')) {
+        school.status = values[0];
+        school.deletionDueAt = null;
+        school.previousStatus = null;
+        return [{ affectedRows: 1 }, []];
+      }
+      if (sql.includes('UPDATE school_deletion_otp_challenges')) {
+        challenge.consumedAt = new Date();
+        return [{ affectedRows: 1 }, []];
+      }
+      if (sql.includes('INSERT INTO platform_admin_audit_logs')) return [{ affectedRows: 1 }, []];
+      throw new Error(`Unexpected school deletion query: ${sql}`);
+    },
+    async commit() {},
+    async rollback() {},
+    release() {},
+  };
+  const pool = {
+    async getConnection() { return primaryConnection; },
+  };
+  const archiveConnection = {
+    async beginTransaction() {},
+    async query(sql, values = []) {
+      archiveQueries.push({ sql, values });
+      return [{ affectedRows: 1 }, []];
+    },
+    async commit() {},
+    async rollback() {},
+    release() {},
+  };
+  const archivePool = { async getConnection() { return archiveConnection; } };
+  const router = createPlatformAdminRouter(pool, (_req, _res, next) => next(), undefined, {}, {
+    archivePool,
+    archiveSchema: 'archive',
+    jwtSecret: secret,
+  });
+  const jwt = require('jsonwebtoken');
+  const deletionAuthorization = jwt.sign({
+    sub: 5,
+    schoolId,
+    challengeId,
+    purpose: 'school_deletion',
+  }, secret, { expiresIn: '10m' });
+  const request = {
+    params: { id: String(schoolId) },
+    body: { deletionAuthorization },
+    user: { sub: 5, role: 'super_admin' },
+    socket: { remoteAddress: '127.0.0.1' },
+  };
+
+  const deletionResult = response();
+  await findHandler(router, '/schools/:id/deletion', 'post')(request, deletionResult);
+
+  assert.equal(deletionResult.statusCode, 200);
+  assert.equal(transactionIsolationLevel, 'REPEATABLE READ');
+  assert.match(deletionResult.body.message, /scheduled for permanent deletion in 7 days/);
+  assert.equal(school.status, 'deleting');
+  assert.equal(new Date(school.deletionDueAt).getTime() - Date.now() > 6 * 24 * 60 * 60 * 1000, true);
+  assert.equal(challenge.consumedAt instanceof Date, true);
+  assert.ok(archiveQueries.some(({ sql }) => sql.includes('INSERT INTO "archive"."school_deletion_archives"')));
+  const archivedRecordInserts = archiveQueries.filter(({ sql }) => sql.includes('INSERT INTO "archive"."school_deletion_archive_records"'));
+  assert.equal(archivedRecordInserts.reduce((count, item) => count + item.values.length / 3, 0), 5);
+  assert.ok(primaryQueries.some(({ sql }) => sql.includes("'school_deletion_scheduled'")));
+  assert.ok(primaryQueries.some(({ sql }) => sql.includes('expires_at <= CURRENT_TIMESTAMP AS expired')));
+
+  const restoreResult = response();
+  await findHandler(router, '/schools/:id/deletion/restore', 'post')(request, restoreResult);
+
+  assert.equal(restoreResult.statusCode, 200);
+  assert.match(restoreResult.body.message, /deletion cancelled/);
+  assert.equal(school.status, 'active');
+  assert.equal(school.deletionDueAt, null);
+  assert.ok(archiveQueries.some(({ sql }) => sql.includes('DELETE FROM "archive"."school_deletion_archive_records"')));
+  assert.ok(primaryQueries.some(({ sql }) => sql.includes("'school_deletion_cancelled'")));
 });
 
 test('Super Admin can add a storage support video using PostgreSQL insert results', async () => {
@@ -459,4 +735,154 @@ test('A file referenced by another school cannot be moved to quarantine', async 
   assert.equal(result.statusCode, 409);
   assert.match(result.body.error, /another school/);
   assert.equal((await fs.readdir(uploadDirectory)).includes('large.pdf'), true);
+});
+
+test('Academic year payload accepts three consecutive terms', () => {
+  const result = validateAcademicYearPayload({
+    name: '2027-2028',
+    startDate: '2027-09-01',
+    endDate: '2028-07-31',
+    setCurrent: true,
+    terms: [
+      { name: 'Term 1', startDate: '2027-09-01', endDate: '2027-12-15' },
+      { name: 'Term 2', startDate: '2028-01-10', endDate: '2028-03-30' },
+      { name: 'Term 3', startDate: '2028-04-15', endDate: '2028-07-31' },
+    ],
+  });
+  assert.equal(result.error, undefined);
+  assert.equal(result.value.terms.length, 3);
+  assert.equal(result.value.setCurrent, true);
+});
+
+test('Academic year payload rejects impossible dates and overlapping terms', () => {
+  const impossible = validateAcademicYearPayload({
+    name: '2027-2028',
+    startDate: '2027-02-30',
+    endDate: '2028-07-31',
+    terms: [],
+  });
+  assert.match(impossible.error, /start and end dates/i);
+
+  const overlapping = validateAcademicYearPayload({
+    name: '2027-2028',
+    startDate: '2027-09-01',
+    endDate: '2028-07-31',
+    terms: [
+      { name: 'Term 1', startDate: '2027-09-01', endDate: '2028-01-20' },
+      { name: 'Term 2', startDate: '2028-01-15', endDate: '2028-03-30' },
+      { name: 'Term 3', startDate: '2028-04-15', endDate: '2028-07-31' },
+    ],
+  });
+  assert.match(overlapping.error, /consecutive|non-overlapping/i);
+});
+
+test('Super Admin can add a person to a specific school with a supported role', async () => {
+  const queries = [];
+  let committed = false;
+  const connection = {
+    async beginTransaction() {},
+    async query(sql, values = []) {
+      queries.push({ sql, values });
+      if (sql.includes('SELECT id FROM schools')) return [[{ id: 9 }], {}];
+      if (sql.includes('SELECT id FROM users WHERE LOWER(username)')) return [[], {}];
+      if (sql.includes('INSERT INTO users')) return [{ affectedRows: 1, insertId: 44 }, {}];
+      if (sql.includes('INSERT INTO platform_admin_audit_logs')) return [{ affectedRows: 1, insertId: 45 }, {}];
+      throw new Error(`Unexpected school user query: ${sql}`);
+    },
+    async commit() { committed = true; },
+    async rollback() {},
+    release() {},
+  };
+  const router = createPlatformAdminRouter({
+    async getConnection() { return connection; },
+  }, (_req, _res, next) => next());
+  const result = response();
+
+  await findHandler(router, '/users', 'post')({
+    body: {
+      fullName: 'Alice Tester',
+      username: 'alice.teacher',
+      email: 'alice@example.com',
+      phone: '+250788000000',
+      password: 'StrongPass123',
+      role: 'teacher',
+      schoolId: 9,
+    },
+    user: { sub: 5 },
+    socket: { remoteAddress: '127.0.0.1' },
+  }, result);
+
+  assert.equal(result.statusCode, 201);
+  assert.equal(result.body.user.schoolId, 9);
+  assert.equal(result.body.user.role, 'teacher');
+  assert.ok(queries.some(({ sql }) => sql.includes('INSERT INTO platform_admin_audit_logs')));
+  assert.equal(committed, true);
+});
+
+test('platform announcement reaches all active users except students and reports email results', async () => {
+  const queries = [];
+  const sent = [];
+  const recipients = [
+    { id: 21, fullName: 'Teacher', email: ' teacher@example.com ' },
+    { id: 22, fullName: 'Parent', email: 'parent@example.com' },
+    { id: 23, fullName: 'Guardian', email: null },
+  ];
+  const router = createPlatformAdminRouter({
+    async query(sql, values = []) {
+      queries.push({ sql, values });
+      if (sql.includes('SELECT id, full_name AS fullName, email, phone FROM users')) {
+        assert.match(sql, /role <> 'student'/);
+        return [recipients, {}];
+      }
+      if (sql.includes('INSERT INTO notifications')) {
+        assert.match(sql, /role <> 'student'/);
+        return [{ affectedRows: recipients.length }, {}];
+      }
+      if (sql.includes('INSERT INTO platform_admin_audit_logs')) return [{ affectedRows: 1 }, {}];
+      throw new Error(`Unexpected platform notification query: ${sql}`);
+    },
+  }, (_req, _res, next) => next(), async (payload) => {
+    sent.push(payload);
+    return { email: payload.recipientId === 21 ? 'sent' : 'not_sent' };
+  });
+  const result = response();
+
+  await findHandler(router, '/notifications', 'post')({
+    body: { title: 'System update', message: 'Maintenance begins soon.', audience: 'all_non_students' },
+    user: { sub: 5 },
+    socket: { remoteAddress: '127.0.0.1' },
+  }, result);
+
+  assert.equal(result.statusCode, 201);
+  assert.equal(result.body.recipientCount, recipients.length);
+  assert.equal(result.body.emailSentCount, 1);
+  assert.equal(result.body.emailFailedCount, 1);
+  assert.equal(result.body.emailSkippedCount, 1);
+  assert.deepEqual(sent.map(({ recipientId, channels }) => [recipientId, channels]), [
+    [21, ['email']],
+    [22, ['email']],
+  ]);
+  assert.ok(queries.some(({ sql }) => sql.includes('INSERT INTO notifications')));
+});
+
+test('School user creation rejects legacy admin and platform roles without database access', async () => {
+  const router = createPlatformAdminRouter({
+    async getConnection() { throw new Error('Database access should not occur'); },
+  }, (_req, _res, next) => next());
+  for (const role of ['admin', 'super_admin']) {
+    const result = response();
+    await findHandler(router, '/users', 'post')({
+      body: {
+        fullName: 'Invalid Role',
+        username: `invalid.${role}`,
+        email: `${role}@example.com`,
+        password: 'StrongPass123',
+        role,
+        schoolId: 9,
+      },
+    }, result);
+
+    assert.equal(result.statusCode, 400);
+    assert.match(result.body.error, /supported school role/i);
+  }
 });

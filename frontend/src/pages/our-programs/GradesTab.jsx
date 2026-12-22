@@ -108,7 +108,7 @@ export default function GradesTab({ subject, user }) {
         }
     };
 
-    const canEdit = ['admin', 'dos', 'teacher'].includes(user?.role);
+    const canEdit = ['school_admin', 'school_director', 'dos', 'teacher'].includes(user?.role);
 
     return (
         <div className="space-y-4">

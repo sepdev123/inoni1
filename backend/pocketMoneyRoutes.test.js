@@ -63,3 +63,39 @@ test('student pocket money routes reject unauthorized and invalid withdrawal req
   assert.equal(invalidAmount.status, 400);
   assert.equal(queryCount, 0);
 });
+
+test('super admins see pocket money across schools even when their account has a school id', async (t) => {
+  const queries = [];
+  let context;
+  const app = express();
+  app.use('/api/pocket-money', createPocketMoneyRouter({
+    pool: {
+      async query(sql, values = []) {
+        queries.push({ sql, values });
+        return [[], {}];
+      },
+    },
+    requireAuth: (req, _res, next) => {
+      req.user = { sub: 5, role: 'super_admin', schoolId: 4 };
+      next();
+    },
+    authorize: () => (_req, _res, next) => next(),
+    runWithSchoolContext: (nextContext, callback) => {
+      context = nextContext;
+      return callback();
+    },
+    sendNotificationToUser: async () => undefined,
+  }));
+  const server = app.listen(0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  t.after(async () => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
+
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/pocket-money/overview`);
+
+  assert.equal(response.status, 200);
+  assert.equal(context.platformAdmin, true);
+  assert.equal(context.schoolId, undefined);
+  assert.ok(queries.some(({ sql }) => sql.includes('GROUP BY school.id, school.school_name')));
+  assert.ok(queries.some(({ sql }) => sql.includes('WHERE school.status = \'active\'')));
+  assert.ok(queries.every(({ sql }) => !sql.includes('WHERE school.id = ?')));
+});

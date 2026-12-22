@@ -3,6 +3,7 @@ import { Activity, BookOpen, CalendarCheck2, CalendarDays, CheckCircle2, Clipboa
 import ActionCard from '../components/ActionCard';
 import ChartPair from '../components/ChartPair';
 import TeacherAcademicResultsDashboard from '../components/TeacherAcademicResultsDashboard';
+import OverviewMetricCard from '../components/OverviewMetricCard';
 import api from '../lib/api';
 
 const emptyData = {
@@ -155,6 +156,7 @@ export default function TeacherDashboardPage({ t, onNavigate }) {
                 ['dashboard', 'Overview'],
                 ['workspace', 'Quick access'],
                 ['activity', 'Notices & timetable'],
+                ['academic-results', 'Academic results'],
             ].map(([id, label]) => <button key={id} type="button" onClick={() => setActiveView(id)} aria-current={activeView === id ? 'page' : undefined} className={`rounded-lg px-4 py-2 text-xs font-bold transition ${activeView === id ? 'bg-blue-700 text-white shadow-sm' : 'text-slate-600 hover:bg-blue-50 hover:text-blue-800'}`}>{label}</button>)}
         </nav>
 
@@ -164,7 +166,13 @@ export default function TeacherDashboardPage({ t, onNavigate }) {
         </div>}
         {loading && <p role="status" className="text-sm text-slate-500">{t.loading}</p>}
 
-        {activeView === 'workspace' ? <section className="space-y-5">
+        {activeView === 'academic-results' ? <section className="space-y-4">
+            <div>
+                <h2 className="font-display text-lg font-bold text-slate-800">Academic results</h2>
+                <p className="mt-1 text-sm text-slate-500">Review approved academic results for your assigned classes.</p>
+            </div>
+            <TeacherAcademicResultsDashboard />
+        </section> : activeView === 'workspace' ? <section className="space-y-5">
             <div className="rounded-2xl border border-blue-100 bg-gradient-to-r from-blue-50 via-white to-emerald-50 p-5">
                 <h2 className="font-display text-lg font-bold text-slate-800">Teacher quick access</h2>
                 <p className="mt-1 text-sm text-slate-500">Your teaching tools and the workspace content previously shown in Overview.</p>
@@ -181,16 +189,8 @@ export default function TeacherDashboardPage({ t, onNavigate }) {
             <LiveList title="School notices" icon={MessageSquare} empty="No teacher notices yet." rows={data.notices} render={(item) => <><p className="text-sm font-semibold text-slate-700">{item.title}</p><p className="mt-1 text-xs leading-5 text-slate-500">{item.body || item.message}</p></>} />
             <LiveList title="My timetable" icon={CalendarDays} empty="No timetable entries yet." rows={data.timetable} render={(item) => <div className="flex items-start justify-between gap-3"><div><p className="text-sm font-semibold text-slate-700">{item.className}</p><p className="mt-1 text-xs text-slate-500">{item.dayOfWeek} · {item.startsAt}–{item.endsAt} · Room {item.room || '—'}</p></div><p className="text-right text-xs font-semibold text-blue-700">{item.subjectName}</p></div>} />
         </section> : <>
-            <TeacherAcademicResultsDashboard />
-            <section aria-label="Teacher summary cards" className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-6">
-                {cards.map(({ title, value, icon: Icon, tone, detail }) => <article key={title} className={`rounded-2xl border p-4 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${cardTone[tone]}`}>
-                    <div className="flex items-center justify-between gap-3">
-                        <span className="text-xs font-bold leading-5">{title}</span>
-                        <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${cardIconTone[tone]}`}><Icon size={19} /></span>
-                    </div>
-                    <strong className="mt-2 block font-display text-3xl font-extrabold">{loading ? '—' : Number(value || 0).toLocaleString()}</strong>
-                    <div className="mt-1 flex items-center justify-between gap-2"><span className="text-[10px] font-semibold opacity-75">{detail}</span><span className="flex h-5 items-end gap-0.5 opacity-35" aria-hidden="true"><i className="h-2 w-1 rounded-t bg-current" /><i className="h-3 w-1 rounded-t bg-current" /><i className="h-4 w-1 rounded-t bg-current" /></span></div>
-                </article>)}
+            <section aria-label="Teacher summary cards" className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">
+                {cards.map(({ title, value, icon: Icon, tone, detail }) => <OverviewMetricCard key={title} label={title} value={loading ? '—' : Number(value || 0).toLocaleString()} detail={detail} icon={Icon} tone={tone === 'yellow' ? 'amber' : tone} />)}
             </section>
 
             <section className="grid gap-3">
@@ -263,17 +263,6 @@ const readingSeries = [
     { key: 'completed', label: 'Completed', color: '#16a34a' },
 ];
 
-const cardTone = {
-    blue: 'border-blue-600 bg-gradient-to-br from-[#1685ed] to-[#0864cf] text-white shadow-blue-700/15',
-    green: 'border-emerald-500 bg-gradient-to-br from-[#17bd78] to-[#07985d] text-white shadow-emerald-700/15',
-    yellow: 'border-amber-400 bg-gradient-to-br from-[#ffc83d] to-[#f0aa00] text-amber-950 shadow-amber-700/10',
-};
-const cardIconTone = {
-    blue: 'bg-white/95 text-blue-700 shadow-sm',
-    green: 'bg-white/95 text-emerald-700 shadow-sm',
-    yellow: 'bg-white/95 text-amber-700 shadow-sm',
-};
-
 function Panel({ title, description, icon: Icon, children }) {
     return <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
         <div className="flex items-center gap-2.5">
@@ -285,11 +274,7 @@ function Panel({ title, description, icon: Icon, children }) {
 }
 
 function WorkspaceStat({ icon: Icon, label, value, tone }) {
-    const styles = tone === 'green' ? 'border-emerald-100 bg-emerald-50 text-emerald-800' : 'border-blue-100 bg-blue-50 text-blue-800';
-    return <article className={`flex items-center gap-3 rounded-xl border px-4 py-3 ${styles}`}>
-        <span className="grid h-9 w-9 place-items-center rounded-lg bg-white/80"><Icon size={18} /></span>
-        <div><p className="text-[10px] font-semibold opacity-75">{label}</p><strong className="text-lg leading-5">{Number(value || 0).toLocaleString()}</strong></div>
-    </article>;
+    return <OverviewMetricCard label={label} value={Number(value || 0).toLocaleString()} icon={Icon} tone={tone === 'green' ? 'emerald' : tone} />;
 }
 
 function SectionHeading({ title, description }) {

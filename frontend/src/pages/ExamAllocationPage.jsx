@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Armchair, ArrowRight, CalendarDays, Check, ChevronDown, CircleAlert, CircleCheck, GraduationCap, Trash2,
   ClipboardList, Clock3, Download, Eye, FileText, MapPin, Pencil, Plus, Printer, Share2, Upload,
   RefreshCw, Search, Settings2, ShieldCheck, Users, WandSparkles, X,
 } from 'lucide-react';
+import OverviewMetricCard from '../components/OverviewMetricCard';
 import api from '../lib/api';
+import roleDisplayName from '../lib/roleDisplayName';
 
-const managerRoles = new Set(['dos', 'admin', 'school_director', 'school_admin']);
+const managerRoles = new Set(['dos', 'school_admin', 'school_director']);
 const allocationTabByPage = {
   'exam-allocation-dashboard': 'dashboard',
   'exam-allocation-rooms': 'rooms',
@@ -15,6 +17,8 @@ const allocationTabByPage = {
   'exam-allocation-seating': 'seating',
   'exam-allocation-reports': 'reports',
   'exam-allocation-activity': 'activity',
+  'exam-allocation-invigilators': 'invigilators',
+  'exam-allocation-room-attendance': 'attendance',
 };
 
 const activityDetailLabels = {
@@ -22,6 +26,9 @@ const activityDetailLabels = {
   capacity: 'Capacity',
   clonedFromSessionId: 'Copied from session',
   examName: 'Examination',
+  invigilatorCount: 'Invigilators notified',
+  presentCount: 'Present',
+  absentCount: 'Absent',
   previousStatus: 'Previous status',
   reason: 'Reason',
   rowNumber: 'Row',
@@ -60,6 +67,8 @@ function activityLabel(action) {
     settings_updated: 'Allocation settings saved',
     allocation_generated: 'Seating allocation generated',
     allocation_published: 'Seating allocation published',
+    timetable_published: 'Exam timetable published',
+    room_attendance_saved: 'Room attendance saved',
     allocation_reset: 'Seating allocation reset',
     seat_adjusted: 'Student seat adjusted',
     session_completed: 'Examination session completed',
@@ -118,6 +127,53 @@ function Modal({ title, onClose, children, wide = false }) {
   </div>;
 }
 
+function SignaturePad({ onChange }) {
+  const canvasRef = useRef(null);
+  const drawing = useRef(false);
+  const pointFromEvent = (event) => {
+    const canvas = canvasRef.current;
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: (event.clientX - rect.left) * (canvas.width / rect.width),
+      y: (event.clientY - rect.top) * (canvas.height / rect.height),
+    };
+  };
+  const startDrawing = (event) => {
+    const canvas = canvasRef.current;
+    const context = canvas.getContext('2d');
+    const point = pointFromEvent(event);
+    drawing.current = true;
+    canvas.setPointerCapture(event.pointerId);
+    context.beginPath();
+    context.moveTo(point.x, point.y);
+    context.lineWidth = 3;
+    context.lineCap = 'round';
+    context.strokeStyle = '#0f172a';
+  };
+  const continueDrawing = (event) => {
+    if (!drawing.current) return;
+    const context = canvasRef.current.getContext('2d');
+    const point = pointFromEvent(event);
+    context.lineTo(point.x, point.y);
+    context.stroke();
+  };
+  const stopDrawing = () => {
+    if (!drawing.current) return;
+    drawing.current = false;
+    onChange(canvasRef.current.toDataURL('image/png'));
+  };
+  const clear = () => {
+    const canvas = canvasRef.current;
+    canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+    onChange('');
+  };
+  return <section className="rounded-2xl border border-slate-200 bg-white p-4">
+    <div className="mb-2 flex items-center justify-between gap-3"><div><h3 className="font-bold text-slate-900">Invigilator signature</h3><p className="text-xs text-slate-500">Sign inside the box after checking the room roster.</p></div><button type="button" className="text-xs font-bold text-slate-600 underline" onClick={clear}>Clear signature</button></div>
+    <canvas ref={canvasRef} width="640" height="180" aria-label="Draw your invigilator signature" className="h-32 w-full touch-none rounded-xl border border-dashed border-slate-300 bg-slate-50"
+      onPointerDown={startDrawing} onPointerMove={continueDrawing} onPointerUp={stopDrawing} onPointerCancel={stopDrawing} />
+  </section>;
+}
+
 export default function ExamAllocationPage({ user, activePage, onNavigate }) {
   const [dashboard, setDashboard] = useState(null);
   const [studentSchedule, setStudentSchedule] = useState(null);
@@ -128,6 +184,14 @@ export default function ExamAllocationPage({ user, activePage, onNavigate }) {
   const [error, setError] = useState('');
   const [roomModal, setRoomModal] = useState(null);
   const [sessionModal, setSessionModal] = useState(null);
+  const [createExamChoiceOpen, setCreateExamChoiceOpen] = useState(false);
+  const [timetableSubjects, setTimetableSubjects] = useState([]);
+  const [timetableCoverage, setTimetableCoverage] = useState(null);
+  const [attendanceData, setAttendanceData] = useState(null);
+  const [attendanceRoomId, setAttendanceRoomId] = useState('');
+  const [attendanceMarks, setAttendanceMarks] = useState({});
+  const [signatureData, setSignatureData] = useState('');
+  const [notice, setNotice] = useState('');
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [selectedRecord, setSelectedRecord] = useState(null);
   const [printingSlip, setPrintingSlip] = useState(false);
@@ -137,6 +201,7 @@ export default function ExamAllocationPage({ user, activePage, onNavigate }) {
   const [roomFilter, setRoomFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [preview, setPreview] = useState(null);
+  const [publishIssues, setPublishIssues] = useState(null);
   const [blockedSeatOverrides, setBlockedSeatOverrides] = useState({});
   const [reportType, setReportType] = useState('allocations');
   const [reportData, setReportData] = useState(null);
@@ -153,11 +218,19 @@ export default function ExamAllocationPage({ user, activePage, onNavigate }) {
   const sessions = dashboard?.sessions || [];
   const subjects = dashboard?.subjects || [];
   const staff = dashboard?.staff || [];
+  const selectableTimetableSubjects = timetableSubjects.filter((subject) => subject.availableForAllClasses);
+  const timetableClassKey = sessionModal?.classIds?.join(',') || '';
 
   const selectSession = (value) => {
     setSelectedSessionId(String(value));
     setPreview(null);
+    setPublishIssues(null);
     setReportData(null);
+    setTimetableCoverage(null);
+    setAttendanceData(null);
+    setAttendanceRoomId('');
+    setAttendanceMarks({});
+    setSignatureData('');
     setRoomFilter('all');
     setStatusFilter('all');
   };
@@ -207,6 +280,49 @@ export default function ExamAllocationPage({ user, activePage, onNavigate }) {
     return () => { active = false; };
   }, [dashboardRequest, user?.role]);
 
+  useEffect(() => {
+    let active = true;
+    if (!timetableClassKey) return () => { active = false; };
+    api.get('/exam-allocation/timetable-subjects', {
+      params: { classIds: timetableClassKey },
+    }).then(({ data }) => {
+      if (active) setTimetableSubjects(data.subjects || []);
+    }).catch((requestError) => {
+      if (active) {
+        setTimetableSubjects([]);
+        setError(requestError.response?.data?.error || requestError.message || 'Could not load subjects from the selected classes’ timetables.');
+      }
+    });
+    return () => { active = false; };
+  }, [timetableClassKey]);
+
+  useEffect(() => {
+    let active = true;
+    if (activeTab !== 'attendance' || !sessionId) return () => { active = false; };
+    api.get(`/exam-allocation/sessions/${sessionId}/attendance`)
+      .then(({ data }) => {
+        if (!active) return;
+        setAttendanceData(data);
+        const firstRoom = data.rooms?.[0];
+        setAttendanceRoomId(String(firstRoom?.id || ''));
+        setSignatureData(firstRoom?.signatures?.find((signature) => Number(signature.invigilatorId) === Number(user?.id || user?.sub))?.signatureData || '');
+        setAttendanceMarks((current) => {
+          const next = { ...current };
+          for (const room of data.rooms || []) {
+            for (const student of room.students || []) {
+              const key = `${room.id}:${student.studentId}`;
+              if (!next[key] && student.status) next[key] = student.status;
+            }
+          }
+          return next;
+        });
+      })
+      .catch((requestError) => {
+        if (active) setError(requestError.response?.data?.error || requestError.message || 'Could not load room attendance.');
+      });
+    return () => { active = false; };
+  }, [activeTab, sessionId, user?.id, user?.sub]);
+
   const runAction = async (action) => {
     setSaving(true);
     setError('');
@@ -230,8 +346,20 @@ export default function ExamAllocationPage({ user, activePage, onNavigate }) {
     window.print();
   };
 
-  const openSessionModal = (session = null) => {
-    const current = session || currentSession?.session;
+  const openSessionModal = (session = null, defaults = {}) => {
+    const current = session;
+    const classIds = current
+      ? (current.classIds || (current.id === currentSession?.session?.id ? currentSession?.classes?.map((item) => item.id) : []) || []).map(String)
+      : (defaults.classId ? [String(defaults.classId)] : []);
+    const currentInvigilators = current?.id === currentSession?.session?.id
+      ? currentSession?.invigilators || []
+      : current?.invigilators || [];
+    const storedSubjectIds = current?.subjectIds
+      ? (Array.isArray(current.subjectIds) ? current.subjectIds : JSON.parse(current.subjectIds))
+      : [];
+    const subjectIds = storedSubjectIds.length
+      ? storedSubjectIds.map(String)
+      : (current?.subjectId ? [String(current.subjectId)] : []);
     setSessionModal(current ? {
       id: current.id,
       examName: current.examName || '',
@@ -240,18 +368,33 @@ export default function ExamAllocationPage({ user, activePage, onNavigate }) {
       examDate: dateValue(current.examDate),
       startTime: timeValue(current.startTime),
       endTime: timeValue(current.endTime),
-      subjectId: current.subjectId ? String(current.subjectId) : '',
-      invigilators: (currentSession?.invigilators || []).map((item) => ({
+      examShift: current.examShift || (String(current.startTime || '') < '12:00' ? 'morning' : 'afternoon'),
+      subjectIds,
+      subjectLabel: current.subjectLabel || '',
+      subjectMode: subjectIds.length > 1 ? 'combined' : 'only',
+      classSelectionMode: classIds.length === 1 ? 'single' : 'multiple',
+      invigilators: currentInvigilators.map((item) => ({
         teacherId: String(item.teacherId),
         roomId: item.roomId ? String(item.roomId) : '',
       })),
-      classIds: (current.classIds || currentSession?.classes?.map((item) => item.id) || []).map(String),
-      roomIds: (current.roomIds || currentSession?.rooms?.map((item) => item.id) || []).map(String),
+      classIds,
+      roomIds: (current.roomIds || (current.id === currentSession?.session?.id ? currentSession?.rooms?.map((item) => item.id) : []) || []).map(String),
     } : {
-      examName: '', academicYear: '', term: '', examDate: '', startTime: '', endTime: '',
-      subjectId: '', invigilators: [],
-      classIds: [], roomIds: rooms.filter((room) => room.isActive).map((room) => String(room.id)),
+      examName: defaults.examName || currentSession?.session?.examName || '',
+      academicYear: defaults.academicYear || currentSession?.session?.academicYear || '',
+      term: defaults.term || currentSession?.session?.term || '',
+      examDate: '', startTime: '08:00', endTime: '12:00',
+      examShift: 'morning', subjectIds: defaults.subjectId ? [String(defaults.subjectId)] : [],
+      subjectLabel: '', subjectMode: 'only', invigilators: [],
+      classSelectionMode: defaults.classSelectionMode || 'multiple',
+      classIds,
+      roomIds: rooms.filter((room) => room.isActive).map((room) => String(room.id)),
     });
+  };
+
+  const startExamCreation = (classSelectionMode) => {
+    setCreateExamChoiceOpen(false);
+    openSessionModal(null, { classSelectionMode });
   };
 
   const saveRoom = (event) => {
@@ -303,6 +446,14 @@ export default function ExamAllocationPage({ user, activePage, onNavigate }) {
 
   const saveSession = (event) => {
     event.preventDefault();
+    const addNext = event.nativeEvent.submitter?.value === 'add-next' && !sessionModal.id;
+    if (!sessionModal.subjectIds.length) return setError('Choose a subject from the selected classes’ timetables.');
+    if (sessionModal.subjectMode === 'combined' && sessionModal.subjectIds.length < 2) {
+      return setError('Choose at least two timetable subjects to combine.');
+    }
+    if (sessionModal.subjectMode === 'combined' && !sessionModal.subjectLabel.trim()) {
+      return setError('Enter the name that students and parents should see for the combined subjects.');
+    }
     runAction(async () => {
       const route = sessionModal.id
         ? `/exam-allocation/sessions/${sessionModal.id}`
@@ -314,7 +465,10 @@ export default function ExamAllocationPage({ user, activePage, onNavigate }) {
         examDate: sessionModal.examDate,
         startTime: sessionModal.startTime,
         endTime: sessionModal.endTime,
-        subjectId: sessionModal.subjectId ? Number(sessionModal.subjectId) : null,
+        subjectIds: sessionModal.subjectIds.map(Number),
+        subjectLabel: sessionModal.subjectLabel,
+        subjectMode: sessionModal.subjectMode,
+        examShift: sessionModal.examShift,
         invigilators: sessionModal.invigilators,
         classIds: sessionModal.classIds.map(Number),
         roomIds: sessionModal.roomIds.map(Number),
@@ -324,7 +478,86 @@ export default function ExamAllocationPage({ user, activePage, onNavigate }) {
         const { data } = await api.post(route, payload);
         selectSession(data.id);
       }
-      setSessionModal(null);
+      setSessionModal(addNext ? {
+        ...sessionModal,
+        id: undefined,
+        examDate: '',
+        subjectIds: [],
+        subjectLabel: '',
+        subjectMode: 'only',
+        invigilators: [],
+      } : null);
+    });
+  };
+
+  const checkTimetableCoverage = async () => {
+    if (!currentSession?.session) return setError('Create or select an examination before checking timetable coverage.');
+    try {
+      const { data } = await api.get('/exam-allocation/timetable-check', {
+        params: {
+          examName: currentSession.session.examName,
+          academicYear: currentSession.session.academicYear,
+          term: currentSession.session.term,
+        },
+      });
+      setTimetableCoverage(data);
+      setError('');
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || requestError.message || 'Could not check timetable coverage.');
+    }
+  };
+
+  const excludeTimetableSubject = async (item) => {
+    if (!currentSession?.session) return;
+    try {
+      await api.post('/exam-allocation/timetable-exclusions', {
+        examName: currentSession.session.examName,
+        academicYear: currentSession.session.academicYear,
+        term: currentSession.session.term,
+        classId: item.classId,
+        subjectId: item.subjectId,
+      });
+      await checkTimetableCoverage();
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || requestError.message || 'Could not mark this subject as not examined.');
+    }
+  };
+
+  const publishTimetable = (id) => {
+    selectSession(id);
+    runAction(async () => {
+      try {
+        const { data } = await api.post(`/exam-allocation/sessions/${id}/timetable/publish`);
+        setNotice(data.emailFailedCount
+          ? `Timetable published. ${data.emailFailedCount} invigilator email(s) could not be delivered; in-app notifications were saved.`
+          : 'Timetable published and invigilators notified.');
+      } catch (requestError) {
+        const missingSubjects = requestError.response?.data?.missingSubjects;
+        if (missingSubjects) setTimetableCoverage({ complete: false, missingSubjects });
+        throw requestError;
+      }
+    });
+  };
+
+  const saveRoomAttendance = (event) => {
+    event.preventDefault();
+    const room = attendanceData?.rooms?.find((item) => String(item.id) === String(attendanceRoomId));
+    if (!room) return setError('Choose an assigned examination room.');
+    const students = room.students.map((student) => ({
+      studentId: Number(student.studentId),
+      status: attendanceMarks[`${room.id}:${student.studentId}`] || student.status || '',
+    }));
+    if (students.some((student) => !['present', 'absent'].includes(student.status))) {
+      return setError('Mark every student present or absent before submitting attendance.');
+    }
+    if (!signatureData) return setError('Draw your signature before submitting room attendance.');
+    runAction(async () => {
+      await api.put(`/exam-allocation/sessions/${sessionId}/attendance`, {
+        roomId: Number(room.id),
+        students,
+        signatureData,
+      });
+      setNotice('Room attendance and invigilator signature saved.');
     });
   };
 
@@ -351,7 +584,20 @@ export default function ExamAllocationPage({ user, activePage, onNavigate }) {
 
   const publishAllocation = () => {
     if (!sessionId || !window.confirm('Publish this seating plan? Published allocations cannot be edited.')) return;
-    runAction(() => api.post(`/exam-allocation/sessions/${sessionId}/publish`));
+    setSaving(true);
+    setError('');
+    setPublishIssues(null);
+    api.post(`/exam-allocation/sessions/${sessionId}/publish`)
+      .then(() => loadDashboard())
+      .catch((requestError) => {
+        const details = requestError.response?.data;
+        if (details && (Number(details.unallocatedCount) > 0 || Number(details.conflictCount) > 0)) {
+          setPublishIssues(details);
+        } else {
+          setError(details?.error || requestError.message || 'The seating plan could not be published.');
+        }
+      })
+      .finally(() => setSaving(false));
   };
 
   const resetAllocation = () => {
@@ -501,7 +747,13 @@ export default function ExamAllocationPage({ user, activePage, onNavigate }) {
   const updateSessionForm = (field, value) => setSessionModal((current) => ({ ...current, [field]: value }));
   const toggleSessionSelection = (field, id) => setSessionModal((current) => {
     const values = current[field];
-    return { ...current, [field]: values.includes(String(id)) ? values.filter((value) => value !== String(id)) : [...values, String(id)] };
+    if (field === 'classIds' && current.classSelectionMode === 'single') {
+      return { ...current, classIds: [String(id)], subjectIds: [] };
+    }
+    const nextValues = values.includes(String(id))
+      ? values.filter((value) => value !== String(id))
+      : [...values, String(id)];
+    return { ...current, [field]: nextValues, ...(field === 'classIds' ? { subjectIds: [] } : {}) };
   });
 
   if (['student', 'parent'].includes(user?.role)) {
@@ -514,12 +766,13 @@ export default function ExamAllocationPage({ user, activePage, onNavigate }) {
       {error && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div>}
       {studentSchedule === null ? <div className="h-32 animate-pulse rounded-2xl bg-white" /> : studentSchedule.length
         ? <div data-exam-print className="grid gap-4 sm:grid-cols-2">{studentSchedule.map((item) => <article key={`${item.studentId || 'student'}-${item.sessionId}`} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm print:break-inside-avoid">
-          <div className="flex items-start justify-between gap-3"><div><h2 className="text-lg font-black text-slate-900">{item.examName}</h2><p className="mt-1 text-sm text-slate-500">{item.academicYear} · {item.term}</p>{isParent && <p className="mt-1 text-sm font-bold text-cyan-800">{item.studentName}</p>}</div><StatusPill status={item.sessionStatus} /></div>
+          <div className="flex items-start justify-between gap-3"><div><h2 className="text-lg font-black text-slate-900">{item.examName}</h2><p className="mt-1 text-sm text-slate-500">{item.subjectName} · {item.academicYear} · {item.term}</p>{isParent && <p className="mt-1 text-sm font-bold text-cyan-800">{item.studentName}</p>}</div><StatusPill status={item.timetablePublished ? 'published' : item.sessionStatus} /></div>
           <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-4 text-sm">
             <InfoLine icon={CalendarDays} label="Date" value={formatDate(item.examDate)} />
             <InfoLine icon={Clock3} label="Time" value={`${timeValue(item.startTime)} – ${timeValue(item.endTime)}`} />
-            <InfoLine icon={MapPin} label="Room" value={`${item.roomName}${item.location ? ` · ${item.location}` : ''}`} />
-            {!isParent && <InfoLine icon={Armchair} label="Seat" value={item.seatLabel || `Row ${item.rowNumber}, seat ${item.seatNumber}`} />}
+            <InfoLine icon={Clock3} label="Shift" value={item.examShift === 'morning' ? 'Morning' : 'Afternoon'} />
+            <InfoLine icon={MapPin} label="Room" value={item.roomName ? `${item.roomName}${item.location ? ` · ${item.location}` : ''}` : 'To be assigned'} />
+            {!isParent && <InfoLine icon={Armchair} label="Seat" value={item.seatLabel || (item.rowNumber ? `Row ${item.rowNumber}, seat ${item.seatNumber}` : 'To be assigned')} />}
             <InfoLine label="Class" value={item.className || '—'} />
           </div>
           <button type="button" className="exam-hide-print mt-4 inline-flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50" onClick={() => window.print()}><Printer size={15} /> Print schedule</button>
@@ -544,7 +797,7 @@ export default function ExamAllocationPage({ user, activePage, onNavigate }) {
         </div>
         <div className="flex flex-wrap gap-2">
           {canManage && <button type="button" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-sm font-bold text-white shadow-sm backdrop-blur transition hover:bg-white/20" onClick={() => navigateToTab('settings')}><Settings2 size={16} /> Allocation settings</button>}
-          {canManage && <button type="button" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-extrabold text-[#0a526a] shadow-lg shadow-slate-950/10 transition hover:-translate-y-0.5 hover:bg-cyan-50" onClick={() => openSessionModal()}><Plus size={17} /> New examination</button>}
+          {canManage && <button type="button" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-extrabold text-[#0a526a] shadow-lg shadow-slate-950/10 transition hover:-translate-y-0.5 hover:bg-cyan-50" onClick={() => setCreateExamChoiceOpen(true)}><Plus size={17} /> New examination</button>}
         </div>
       </div>
     </div>
@@ -553,6 +806,7 @@ export default function ExamAllocationPage({ user, activePage, onNavigate }) {
       <CircleAlert size={18} className="mt-0.5 shrink-0" /><span className="flex-1">{error}</span>
       <button type="button" aria-label="Dismiss error" onClick={() => setError('')}><X size={16} /></button>
     </div>}
+    {notice && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">{notice}</div>}
 
     <div className="min-w-0">
         {loading && !dashboard ? <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -577,7 +831,7 @@ export default function ExamAllocationPage({ user, activePage, onNavigate }) {
             {currentSession?.session ? <>
               <div className="mt-5 grid gap-4 rounded-xl bg-slate-50 p-4 sm:grid-cols-3">
                 <InfoLine icon={CalendarDays} label="Date" value={formatDate(currentSession.session.examDate)} />
-                <InfoLine icon={Clock3} label="Time" value={`${timeValue(currentSession.session.startTime)} – ${timeValue(currentSession.session.endTime)}`} />
+                <InfoLine icon={Clock3} label="Time" value={`${currentSession.session.examShift === 'morning' ? 'Morning' : 'Afternoon'} · ${timeValue(currentSession.session.startTime)} – ${timeValue(currentSession.session.endTime)}`} />
                 <InfoLine icon={Users} label="Classes" value={currentSession.classes.map((item) => item.name).join(', ') || 'None selected'} />
               </div>
               <div className="mt-4 flex flex-wrap gap-2">
@@ -585,7 +839,7 @@ export default function ExamAllocationPage({ user, activePage, onNavigate }) {
                 <button type="button" className={buttonSecondary} onClick={() => navigateToTab('seating')}><ArrowRight size={16} /> Review seating plan</button>
                 {canManage && <button type="button" className={buttonSecondary} onClick={() => { navigateToTab('sessions'); openSessionModal(currentSession.session); }}><Pencil size={15} /> Edit session</button>}
               </div>
-            </> : <EmptyState title="No examination sessions yet" action={canManage ? <button type="button" onClick={() => openSessionModal()} className={buttonPrimary}><Plus size={16} /> Create examination</button> : null} />}
+            </> : <EmptyState title="No examination sessions yet" action={canManage ? <button type="button" onClick={() => setCreateExamChoiceOpen(true)} className={buttonPrimary}><Plus size={16} /> Create examination</button> : null} />}
           </div>
         </div>
         <RoomOverview rooms={rooms.filter((room) => room.isActive)} />
@@ -656,24 +910,115 @@ export default function ExamAllocationPage({ user, activePage, onNavigate }) {
 
       {activeTab === 'sessions' && <section className="space-y-5">
         <div className="flex flex-wrap items-end justify-between gap-3"><h2 className="text-xl font-black text-slate-900">Examination sessions</h2>
-          {canManage && <button type="button" className={buttonPrimary} onClick={() => openSessionModal()}><Plus size={16} /> New examination</button>}
+          {canManage && <button type="button" className={buttonPrimary} onClick={() => setCreateExamChoiceOpen(true)}><Plus size={16} /> New examination</button>}
         </div>
+        {canManage && currentSession?.session && <section className="rounded-2xl border border-cyan-200 bg-cyan-50/60 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div><h3 className="font-black text-cyan-950">School timetable coverage</h3><p className="mt-1 text-sm text-cyan-900/80">{currentSession.session.examName} · {currentSession.session.academicYear} · {currentSession.session.term}</p></div>
+            <button type="button" className={buttonSecondary} onClick={checkTimetableCoverage}><RefreshCw size={15} /> Check subjects</button>
+          </div>
+          {timetableCoverage && <div className="mt-4">
+            {timetableCoverage.complete
+              ? <p className="rounded-lg bg-emerald-100 px-3 py-2 text-sm font-bold text-emerald-800">Every subject in the school timetable is scheduled or explicitly marked as not examined.</p>
+              : <><p className="rounded-lg bg-amber-100 px-3 py-2 text-sm font-bold text-amber-900">These timetable subjects do not yet have an exam date. Add them to the schedule or mark them as not examined.</p>
+                <ul className="mt-3 space-y-2">{timetableCoverage.missingSubjects.map((item) => <li key={`${item.classId}-${item.subjectId}`} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-white p-3 text-sm">
+                  <span><strong>{item.className}</strong> · {item.subjectName}</span>
+                  <span className="flex gap-2">
+                    <button type="button" className={buttonSecondary} onClick={() => openSessionModal(null, {
+                      examName: currentSession.session.examName,
+                      academicYear: currentSession.session.academicYear,
+                      term: currentSession.session.term,
+                      classId: item.classId,
+                      subjectId: item.subjectId,
+                      classSelectionMode: 'single',
+                    })}><Plus size={14} /> Add exam date</button>
+                    <button type="button" className="rounded-lg px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50" onClick={() => excludeTimetableSubject(item)}>Not examined</button>
+                  </span>
+                </li>)}</ul>
+              </>}
+          </div>}
+        </section>}
         <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><div className="overflow-x-auto">
-          <table className="w-full min-w-[780px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-5 py-4">Examination</th><th className="px-5 py-4">Date & time</th><th className="px-5 py-4">Classes</th><th className="px-5 py-4">Rooms</th><th className="px-5 py-4">Allocated</th><th className="px-5 py-4">Status</th>{canManage && <th className="px-5 py-4">Actions</th>}</tr></thead>
+          <table className="w-full min-w-[900px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-5 py-4">Examination</th><th className="px-5 py-4">Date & shift</th><th className="px-5 py-4">Classes</th><th className="px-5 py-4">Rooms</th><th className="px-5 py-4">Allocated</th><th className="px-5 py-4">Status</th>{canManage && <th className="px-5 py-4">Actions</th>}</tr></thead>
             <tbody className="divide-y divide-slate-100">{sessions.map((session) => <tr key={session.id} className={`cursor-pointer hover:bg-cyan-50/50 ${String(session.id) === String(sessionId) ? 'bg-cyan-50/40' : ''}`} onClick={() => selectSession(session.id)}>
-              <td className="px-5 py-4"><p className="font-bold text-slate-900">{session.examName}</p><p className="mt-0.5 text-xs text-slate-500">{session.academicYear} · {session.term}</p></td>
-              <td className="px-5 py-4 text-slate-600">{formatDate(session.examDate)}<p className="mt-0.5 text-xs">{timeValue(session.startTime)}–{timeValue(session.endTime)}</p></td>
+              <td className="px-5 py-4"><p className="font-bold text-slate-900">{session.examName}</p><p className="mt-0.5 text-xs text-slate-600">{session.subjectLabel || subjects.find((subject) => Number(subject.id) === Number(session.subjectId))?.name || 'Examination'}</p><p className="mt-0.5 text-xs text-slate-500">{session.academicYear} · {session.term}</p></td>
+              <td className="px-5 py-4 text-slate-600">{formatDate(session.examDate)}<p className="mt-0.5 text-xs font-bold capitalize">{session.examShift} · {timeValue(session.startTime)}–{timeValue(session.endTime)}</p></td>
               <td className="px-5 py-4 text-slate-700">{count(session.classCount)}</td><td className="px-5 py-4 text-slate-700">{count(session.roomCount)}</td>
               <td className="px-5 py-4 font-bold text-slate-800">{count(session.allocatedCount)}</td><td className="px-5 py-4"><StatusPill status={session.status} /></td>
               {canManage && <td className="px-5 py-4"><div className="flex gap-2">
                 <button type="button" className="inline-grid h-9 w-9 place-items-center rounded-lg border border-slate-200 text-cyan-800 hover:bg-cyan-50" title="View session" aria-label={`View ${session.examName}`} onClick={(event) => { event.stopPropagation(); selectSession(session.id); navigateToTab('dashboard'); }}><Eye size={15} /></button>
                 <button type="button" className="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-xs font-bold text-cyan-800 hover:bg-cyan-100" onClick={(event) => { event.stopPropagation(); selectSession(session.id); openSessionModal(session); }}><Pencil size={14} /> Edit</button>
+                {!session.timetablePublished && <button type="button" className="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100" onClick={(event) => { event.stopPropagation(); publishTimetable(session.id); }}><Upload size={14} /> Publish timetable</button>}
               </div></td>}
             </tr>)}
-            {!sessions.length && <tr><td colSpan={canManage ? 7 : 6}><EmptyState title="No examination sessions" action={canManage ? <button className={buttonPrimary} type="button" onClick={() => openSessionModal()}><Plus size={16} /> Create session</button> : null} /></td></tr>}
+            {!sessions.length && <tr><td colSpan={canManage ? 7 : 6}><EmptyState title="No examination sessions" action={canManage ? <button className={buttonPrimary} type="button" onClick={() => setCreateExamChoiceOpen(true)}><Plus size={16} /> Create session</button> : null} /></td></tr>}
             </tbody>
           </table>
         </div></div>
+      </section>}
+
+      {activeTab === 'invigilators' && <section className="space-y-5">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div><h2 className="text-xl font-black text-slate-900">Invigilators</h2><p className="mt-1 text-sm text-slate-500">Choose active staff from this school and assign each person to one room per examination.</p></div>
+          <SessionSelector sessions={sessions} sessionId={sessionId} onChange={selectSession} />
+        </div>
+        {currentSession?.session ? <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div><h3 className="text-lg font-black text-slate-900">{currentSession.session.examName}</h3><p className="text-sm text-slate-500">{currentSession.session.subjectLabel || 'Examination'} · {formatDate(currentSession.session.examDate)} · {currentSession.session.examShift}</p></div>
+            {canManage && <button type="button" className={buttonSecondary} onClick={() => { navigateToTab('sessions'); openSessionModal(currentSession.session); }}><Pencil size={15} /> Manage assignments</button>}
+          </div>
+          {currentSession.invigilators?.length
+            ? <div className="mt-4 grid gap-3 sm:grid-cols-2">{currentSession.invigilators.map((item) => <article key={`${item.teacherId}-${item.roomId}`} className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <p className="font-bold text-slate-900">{item.fullName}</p><p className="mt-1 text-sm text-slate-600">{item.roomName || 'Room not assigned'}</p>
+            </article>)}</div>
+            : <EmptyState title="No invigilators assigned" action={canManage ? <button type="button" className={buttonPrimary} onClick={() => { navigateToTab('sessions'); openSessionModal(currentSession.session); }}><Plus size={15} /> Assign staff</button> : null} />}
+          {currentSession.session.timetablePublishedAt && <p className="mt-4 rounded-lg bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">Publishing the timetable sends each assigned invigilator an in-app notification and email.</p>}
+        </section> : <EmptyState title="Select an examination session" />}
+      </section>}
+
+      {activeTab === 'attendance' && <section className="space-y-5">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div><h2 className="text-xl font-black text-slate-900">Room attendance</h2><p className="mt-1 text-sm text-slate-500">Record attendance for the morning or afternoon examination and sign as its assigned invigilator.</p></div>
+          <SessionSelector sessions={sessions} sessionId={sessionId} onChange={selectSession} />
+        </div>
+        {attendanceData?.rooms?.length ? (() => {
+          const room = attendanceData.rooms.find((item) => String(item.id) === String(attendanceRoomId));
+          if (!room) return <EmptyState title="Select an assigned room" />;
+          const allMarked = room.students.every((student) => ['present', 'absent'].includes(attendanceMarks[`${room.id}:${student.studentId}`] || student.status));
+          const mySignature = room.signatures?.find((signature) => Number(signature.invigilatorId) === Number(user?.id || user?.sub));
+          return <form onSubmit={saveRoomAttendance} className="space-y-5">
+            {!['published', 'completed'].includes(attendanceData.session.status) && <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Publish this examination’s seating plan before taking attendance.</div>}
+            <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <Field label="Examination room" className="min-w-[220px] flex-1"><select className={inputClass} value={attendanceRoomId} onChange={(event) => {
+                const nextRoomId = event.target.value;
+                setAttendanceRoomId(nextRoomId);
+                const nextRoom = attendanceData.rooms.find((item) => String(item.id) === nextRoomId);
+                const mySignature = nextRoom?.signatures?.find((signature) => Number(signature.invigilatorId) === Number(user?.id || user?.sub));
+                setSignatureData(mySignature?.signatureData || '');
+              }}>{attendanceData.rooms.map((item) => <option key={item.id} value={item.id}>{item.roomName}</option>)}</select></Field>
+              <div className="rounded-xl bg-cyan-50 px-4 py-3 text-sm text-cyan-900"><strong>{attendanceData.session.examShift === 'morning' ? 'Morning' : 'Afternoon'}</strong> · {formatDate(attendanceData.session.examDate)} · {timeValue(attendanceData.session.startTime)}–{timeValue(attendanceData.session.endTime)}</div>
+            </div>
+            {room.assignedToMe ? <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div className="flex items-center justify-between border-b border-slate-100 p-4"><h3 className="font-black text-slate-900">{room.roomName} attendance</h3><span className="text-xs font-bold text-slate-500">{room.students.length} students</span></div>
+              <div className="divide-y divide-slate-100">{room.students.map((student) => {
+                const key = `${room.id}:${student.studentId}`;
+                const status = attendanceMarks[key] || student.status || '';
+                return <div key={student.studentId} className={`flex flex-wrap items-center justify-between gap-3 p-4 ${status === 'absent' ? 'bg-rose-50' : ''}`}>
+                  <div><p className="font-bold text-slate-900">{student.fullName}</p><p className="mt-0.5 text-xs text-slate-500">{student.className || '—'} · {student.admissionNumber} · {student.seatLabel}</p></div>
+                  <div className="flex gap-2">
+                    <button type="button" aria-pressed={status === 'present'} className={`rounded-lg px-3 py-2 text-xs font-bold ${status === 'present' ? 'bg-emerald-600 text-white' : 'border border-slate-200 text-slate-600'}`} onClick={() => setAttendanceMarks((current) => ({ ...current, [key]: 'present' }))}>Present</button>
+                    <button type="button" aria-pressed={status === 'absent'} className={`rounded-lg px-3 py-2 text-xs font-bold ${status === 'absent' ? 'bg-rose-600 text-white' : 'border border-slate-200 text-slate-600'}`} onClick={() => setAttendanceMarks((current) => ({ ...current, [key]: 'absent' }))}>Absent</button>
+                  </div>
+                </div>;
+              })}</div>
+            </div> : <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">You are not assigned to {room.roomName}. Only its selected invigilator can submit attendance and signature.</div>}
+            {room.assignedToMe && <>
+              {mySignature && <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3"><p className="text-xs font-bold text-emerald-800">Saved signature</p><img src={mySignature.signatureData} alt="Your saved invigilator signature" className="mt-2 h-16 max-w-full object-contain" /></div>}
+              <SignaturePad onChange={setSignatureData} />
+              <button type="submit" className={buttonPrimary} disabled={saving || !['published', 'completed'].includes(attendanceData.session.status) || !allMarked || !signatureData}><Check size={16} /> Save attendance & signature</button>
+            </>}
+          </form>;
+        })() : <EmptyState title={attendanceData ? 'No examination rooms assigned to you' : 'Select an examination'} />}
       </section>}
 
       {activeTab === 'settings' && <section className="mx-auto max-w-4xl space-y-5">
@@ -734,7 +1079,7 @@ export default function ExamAllocationPage({ user, activePage, onNavigate }) {
             <h3 className="flex-1 font-extrabold text-amber-950">Allocation controls</h3>
             {canManage && <button type="button" className={buttonPrimary} onClick={generateAllocation} disabled={saving}><WandSparkles size={16} /> Generate preview</button>}
           </div>
-        </> : <EmptyState title="Select an examination session" action={canManage ? <button type="button" className={buttonPrimary} onClick={() => openSessionModal()}><Plus size={16} /> Create examination</button> : null} />}
+        </> : <EmptyState title="Select an examination session" action={canManage ? <button type="button" className={buttonPrimary} onClick={() => setCreateExamChoiceOpen(true)}><Plus size={16} /> Create examination</button> : null} />}
       </section>}
 
       {activeTab === 'reports' && <section className="space-y-5">
@@ -772,14 +1117,24 @@ export default function ExamAllocationPage({ user, activePage, onNavigate }) {
           </div>
         </div>
         <SessionSelector sessions={sessions} sessionId={sessionId} onChange={selectSession} />
+        {publishIssues && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">
+          <p className="font-black">{publishIssues.error}</p>
+          <p className="mt-1">Unallocated: {publishIssues.unallocatedCount} · Conflicts: {publishIssues.conflictCount}</p>
+          {publishIssues.conflicts?.length > 0 && <ul className="mt-2 list-inside list-disc">{publishIssues.conflicts.map((conflict) => <li key={`${conflict.studentId}-${conflict.examName}`}>{conflict.fullName} · conflicts with {conflict.examName}</li>)}</ul>}
+          {publishIssues.unallocatedStudents?.length > 0 && <ul className="mt-2 list-inside list-disc">{publishIssues.unallocatedStudents.map((student) => <li key={student.id}>{student.fullName} · no seat assigned</li>)}</ul>}
+        </div>}
         {preview && <section className="space-y-4 rounded-2xl border border-cyan-200 bg-cyan-50/60 p-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div><h3 className="text-lg font-black text-cyan-950">Unsaved seating preview</h3><p className="mt-1 text-sm text-cyan-900/80">{preview.preview.totalStudents} students · {preview.preview.usableCapacity} usable of {preview.preview.totalCapacity} seats · Seed {preview.preview.randomizationSeed || 'not randomized'}</p></div>
+            <div><h3 className="text-lg font-black text-cyan-950">Unsaved seating preview</h3><p className="mt-1 text-sm text-cyan-900/80">{preview.preview.allocatedStudents} allocated / {preview.preview.totalStudents} students · {preview.preview.unallocatedStudents} unallocated · {preview.preview.conflictStudents} conflicts · {preview.preview.usableCapacity} usable of {preview.preview.totalCapacity} seats · Seed {preview.preview.randomizationSeed || 'not randomized'}</p></div>
             <div className="flex gap-2"><button type="button" className={buttonSecondary} onClick={() => setPreview(null)}>Discard preview</button><button type="button" className={buttonPrimary} onClick={savePreview} disabled={saving}><Check size={16} /> Save draft allocation</button></div>
           </div>
           {preview.conflicts?.length > 0 && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">
             <p className="font-black">Examination conflicts</p>
             <div className="mt-3 grid gap-2 sm:grid-cols-2">{preview.conflicts.map((conflict) => <div key={conflict.studentId} className="rounded-lg bg-white px-3 py-2"><strong>{conflict.fullName}</strong><span className="block text-xs text-rose-700">{conflict.examName}</span></div>)}</div>
+          </div>}
+          {preview.unallocatedStudents?.length > 0 && <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+            <p className="font-black">Students without a seat because room capacity is insufficient</p>
+            <ul className="mt-2 list-inside list-disc">{preview.unallocatedStudents.map((student) => <li key={student.id}>{student.fullName} · {student.className}</li>)}</ul>
           </div>}
           {preview.preview.separationLimitations?.length > 0 && <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><strong>Separation limitations:</strong> {preview.preview.separationLimitations.join(' ')}</div>}
           <div className="grid gap-3 md:grid-cols-2">{preview.rooms.map((room) => <article key={room.id} className="rounded-xl border border-cyan-100 bg-white p-4">
@@ -834,6 +1189,22 @@ export default function ExamAllocationPage({ user, activePage, onNavigate }) {
     </>}
       </div>
 
+    {createExamChoiceOpen && <Modal title="Create an exam timetable" onClose={() => setCreateExamChoiceOpen(false)} wide>
+      <p className="mb-5 text-sm text-slate-600">Choose a class scope. Exams can only include classes from your own school.</p>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <button type="button" onClick={() => startExamCreation('single')} className="group rounded-2xl border border-slate-200 bg-white p-5 text-left transition hover:border-cyan-400 hover:bg-cyan-50/50 hover:shadow-md">
+          <span className="grid h-12 w-12 place-items-center rounded-xl bg-cyan-100 text-cyan-800"><GraduationCap size={23} /></span>
+          <span className="mt-4 block text-lg font-black text-slate-900">One class</span>
+          <span className="mt-1 block text-sm leading-6 text-slate-600">Create an exam session for one class in this school.</span>
+        </button>
+        <button type="button" onClick={() => startExamCreation('multiple')} className="group rounded-2xl border border-slate-200 bg-white p-5 text-left transition hover:border-cyan-400 hover:bg-cyan-50/50 hover:shadow-md">
+          <span className="grid h-12 w-12 place-items-center rounded-xl bg-cyan-100 text-cyan-800"><Users size={23} /></span>
+          <span className="mt-4 block text-lg font-black text-slate-900">Several classes in this school</span>
+          <span className="mt-1 block text-sm leading-6 text-slate-600">Schedule a shared exam for classes that have the selected timetable subject.</span>
+        </button>
+      </div>
+    </Modal>}
+
     {roomModal && <Modal title={roomModal.id ? 'Edit examination room' : 'Add examination room'} onClose={() => setRoomModal(null)}>
       <form className="grid gap-4 sm:grid-cols-2" onSubmit={saveRoom}>
         <Field label="Room name"><input className={inputClass} name="roomName" required maxLength={120} defaultValue={roomModal.roomName || ''} /></Field>
@@ -853,27 +1224,70 @@ export default function ExamAllocationPage({ user, activePage, onNavigate }) {
           <Field label="Examination name"><input className={inputClass} required maxLength={160} value={sessionModal.examName} onChange={(event) => updateSessionForm('examName', event.target.value)} /></Field>
           <Field label="Academic year"><input className={inputClass} required maxLength={30} value={sessionModal.academicYear} onChange={(event) => updateSessionForm('academicYear', event.target.value)} /></Field>
           <Field label="Term / semester"><input className={inputClass} required maxLength={60} value={sessionModal.term} onChange={(event) => updateSessionForm('term', event.target.value)} /></Field>
-          <Field label="Subject (optional)"><select className={inputClass} value={sessionModal.subjectId} onChange={(event) => updateSessionForm('subjectId', event.target.value)}><option value="">Whole examination / not subject-specific</option>{subjects.map((subject) => <option key={subject.id} value={subject.id}>{subject.name}</option>)}</select></Field>
+          <Field label="Subject format"><select className={inputClass} value={sessionModal.subjectMode} onChange={(event) => {
+            const subjectMode = event.target.value;
+            setSessionModal((current) => ({
+              ...current,
+              subjectMode,
+              subjectIds: subjectMode === 'only' ? current.subjectIds.slice(0, 1) : [],
+              subjectLabel: subjectMode === 'only' ? '' : current.subjectLabel,
+            }));
+          }}><option value="only">Only subject</option><option value="combined">Combined subjects</option></select></Field>
+          <Field label="Examination shift"><select className={inputClass} required value={sessionModal.examShift} onChange={(event) => {
+            const shift = event.target.value;
+            setSessionModal((current) => ({
+              ...current,
+              examShift: shift,
+              startTime: shift === 'morning' ? '08:00' : '13:00',
+              endTime: shift === 'morning' ? '12:00' : '17:00',
+            }));
+          }}><option value="morning">Morning</option><option value="afternoon">Afternoon</option></select></Field>
           <Field label="Examination date"><input className={inputClass} type="date" required value={sessionModal.examDate} onChange={(event) => updateSessionForm('examDate', event.target.value)} /></Field>
           <Field label="Start time"><input className={inputClass} type="time" required value={sessionModal.startTime} onChange={(event) => updateSessionForm('startTime', event.target.value)} /></Field>
           <Field label="End time"><input className={inputClass} type="time" required value={sessionModal.endTime} onChange={(event) => updateSessionForm('endTime', event.target.value)} /></Field>
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
-          <SelectionList title="Participating classes" items={classes} selected={sessionModal.classIds} onToggle={(id) => toggleSessionSelection('classIds', id)} renderItem={(item) => item.name} />
+          <div className="space-y-2">
+            <div className="flex items-center justify-between"><p className="text-sm font-bold text-slate-700">{sessionModal.classSelectionMode === 'single' ? 'Choose one class' : 'Participating classes'}</p>
+              {sessionModal.classSelectionMode === 'multiple' && <button type="button" className="text-xs font-bold text-cyan-800 underline" onClick={() => setSessionModal((current) => ({ ...current, classIds: current.classIds.length === classes.length ? [] : classes.map((item) => String(item.id)), subjectIds: [] }))}>{sessionModal.classIds.length === classes.length ? 'Clear all' : 'Select all classes'}</button>}
+            </div>
+            <SelectionList title={sessionModal.classSelectionMode === 'single' ? 'Select a class' : 'Select classes'} items={classes} selected={sessionModal.classIds} onToggle={(id) => toggleSessionSelection('classIds', id)} renderItem={(item) => item.name} multiple={sessionModal.classSelectionMode !== 'single'} />
+          </div>
           <SelectionList title="Examination rooms" items={rooms.filter((room) => room.isActive)} selected={sessionModal.roomIds} onToggle={(id) => toggleSessionSelection('roomIds', id)} renderItem={(item) => `${item.roomName} · ${item.capacity} seats`} />
+        </div>
+        <div className="space-y-3 rounded-xl border border-slate-200 p-4">
+          <p className="text-sm font-bold text-slate-800">Choose from the selected classes’ timetable</p>
+          {!sessionModal.classIds.length
+            ? <p className="text-sm text-amber-800">Select at least one class to load its timetable subjects.</p>
+            : !selectableTimetableSubjects.length
+              ? <p className="text-sm text-amber-800">{timetableSubjects.length ? 'These classes do not share a common subject; schedule them separately.' : 'No timetable subjects are available for the selected classes yet.'}</p>
+              : sessionModal.subjectMode === 'only'
+                ? <Field label="Subject"><select className={inputClass} required value={sessionModal.subjectIds[0] || ''} onChange={(event) => updateSessionForm('subjectIds', event.target.value ? [event.target.value] : [])}>
+                  <option value="">Select a timetable subject</option>{selectableTimetableSubjects.map((subject) => <option key={subject.subjectId} value={subject.subjectId}>{subject.subjectName}</option>)}
+                </select></Field>
+                : <div className="space-y-3">
+                  <SelectionList title="Subjects to combine" items={selectableTimetableSubjects} selected={sessionModal.subjectIds} onToggle={(id) => {
+                    const selected = sessionModal.subjectIds.includes(String(id))
+                      ? sessionModal.subjectIds.filter((value) => value !== String(id))
+                      : [...sessionModal.subjectIds, String(id)];
+                    updateSessionForm('subjectIds', selected);
+                  }} renderItem={(subject) => subject.subjectName} />
+                  <Field label="Name shown to students and parents"><input className={inputClass} required maxLength={180} placeholder="e.g. Mathematics and Science" value={sessionModal.subjectLabel} onChange={(event) => updateSessionForm('subjectLabel', event.target.value)} /></Field>
+                </div>}
         </div>
         <fieldset className="rounded-xl border border-slate-200 p-4">
           <legend className="px-1 text-sm font-bold text-slate-700">Invigilators</legend>
+          <p className="mb-3 text-xs text-slate-500">The system distributes selected staff across the examination rooms. It prevents duplicate use in overlapping exams.</p>
           <div className="grid gap-2">
-            {(sessionModal.invigilators || []).map((invigilator, index) => <div key={`${invigilator.teacherId || 'new'}-${index}`} className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
-              <select className={inputClass} value={invigilator.teacherId} onChange={(event) => setSessionModal((current) => ({ ...current, invigilators: current.invigilators.map((item, itemIndex) => itemIndex === index ? { ...item, teacherId: event.target.value } : item) }))}><option value="">Select staff</option>{staff.map((member) => <option key={member.id} value={member.id}>{member.fullName} · {member.role}</option>)}</select>
-              <select className={inputClass} value={invigilator.roomId} onChange={(event) => setSessionModal((current) => ({ ...current, invigilators: current.invigilators.map((item, itemIndex) => itemIndex === index ? { ...item, roomId: event.target.value } : item) }))}><option value="">Select room</option>{rooms.filter((room) => room.isActive && sessionModal.roomIds.includes(String(room.id))).map((room) => <option key={room.id} value={room.id}>{room.roomName}</option>)}</select>
+            {(sessionModal.invigilators || []).map((invigilator, index) => <div key={`${invigilator.teacherId || 'new'}-${index}`} className="grid gap-2 sm:grid-cols-[1fr_auto]">
+              <select className={inputClass} value={invigilator.teacherId} onChange={(event) => setSessionModal((current) => ({ ...current, invigilators: current.invigilators.map((item, itemIndex) => itemIndex === index ? { ...item, teacherId: event.target.value } : item) }))}><option value="">Select staff</option>{staff.filter((member) => !sessionModal.invigilators.some((item, itemIndex) => itemIndex !== index && String(item.teacherId) === String(member.id))).map((member) => <option key={member.id} value={member.id}>{member.fullName} · {roleDisplayName(member.role)}</option>)}</select>
+              <span className="self-center text-xs text-slate-500">{rooms.find((room) => String(room.id) === String(invigilator.roomId))?.roomName || 'Auto-assigned on save'}</span>
               <button type="button" className={buttonSecondary} onClick={() => setSessionModal((current) => ({ ...current, invigilators: current.invigilators.filter((_, itemIndex) => itemIndex !== index) }))}><Trash2 size={16} /> Remove</button>
             </div>)}
-            <button type="button" className={`${buttonSecondary} w-fit`} onClick={() => setSessionModal((current) => ({ ...current, invigilators: [...(current.invigilators || []), { teacherId: '', roomId: '' }] }))}><Plus size={16} /> Add invigilator</button>
+            <button type="button" className={`${buttonSecondary} w-fit`} onClick={() => setSessionModal((current) => ({ ...current, invigilators: [...(current.invigilators || []).map((item) => ({ ...item, roomId: '' })), { teacherId: '', roomId: '' }] }))}><Plus size={16} /> Add invigilator</button>
           </div>
         </fieldset>
-        <div className="flex justify-end gap-2"><button type="button" className={buttonSecondary} onClick={() => setSessionModal(null)}>Cancel</button><button type="submit" className={buttonPrimary} disabled={saving}><Check size={16} /> Save session</button></div>
+        <div className="flex flex-wrap justify-end gap-2"><button type="button" className={buttonSecondary} onClick={() => setSessionModal(null)}>Cancel</button>{!sessionModal.id && <button type="submit" name="saveAction" value="add-next" className={buttonSecondary} disabled={saving}><Plus size={16} /> Save & add next</button>}<button type="submit" name="saveAction" value="save" className={buttonPrimary} disabled={saving}><Check size={16} /> Save session</button></div>
       </form>
     </Modal>}
 
@@ -915,19 +1329,8 @@ export default function ExamAllocationPage({ user, activePage, onNavigate }) {
 }
 
 function StatCard({ icon: Icon, label, value, color }) {
-  const colors = {
-    blue: { card: 'border-blue-600 bg-gradient-to-br from-[#1685ed] to-[#0864cf] text-white shadow-blue-700/15', icon: 'bg-blue-50 text-blue-700' },
-    green: { card: 'border-emerald-500 bg-gradient-to-br from-[#17bd78] to-[#07985d] text-white shadow-emerald-700/15', icon: 'bg-emerald-50 text-emerald-700' },
-    yellow: { card: 'border-amber-400 bg-gradient-to-br from-[#ffc83d] to-[#f0aa00] text-amber-950 shadow-amber-700/10', icon: 'bg-amber-50 text-amber-700' },
-  };
-  const style = colors[color] || colors.blue;
-  return <article className={`inoni-card inoni-stat-card inoni-card--${color} group relative isolate min-h-[132px] overflow-hidden rounded-2xl border p-4 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-lg ${style.card}`}>
-    <div className="relative flex items-center justify-between gap-3">
-      <span className="inoni-stat-card-label">{label}</span>
-      <span className={`inoni-stat-card-icon grid h-10 w-10 shrink-0 place-items-center rounded-xl ${style.icon}`}><Icon size={20} strokeWidth={2.1} /></span>
-    </div>
-    <strong className="inoni-stat-card-value relative mt-5 block truncate font-display font-extrabold tracking-tight">{value ?? '—'}</strong>
-  </article>;
+  const tone = color === 'green' ? 'emerald' : color === 'yellow' ? 'amber' : 'blue';
+  return <OverviewMetricCard label={label} value={value ?? '—'} icon={Icon} tone={tone} />;
 }
 
 function InfoLine({ icon: Icon, label, value }) {
@@ -967,9 +1370,12 @@ function EmptyState({ title, action }) {
   return <div className="grid justify-items-center px-6 py-12 text-center"><div className="grid h-12 w-12 place-items-center rounded-2xl bg-cyan-50 text-cyan-800"><FileText size={21} /></div><h3 className="mt-4 font-black text-slate-900">{title}</h3>{action && <div className="mt-5">{action}</div>}</div>;
 }
 
-function SelectionList({ title, items, selected, onToggle, renderItem }) {
+function SelectionList({ title, items, selected, onToggle, renderItem, multiple = true }) {
   return <fieldset className="rounded-xl border border-slate-200 p-3"><legend className="px-1 text-sm font-bold text-slate-700">{title} <span className="text-slate-400">({selected.length})</span></legend>
-    <div className="max-h-48 space-y-1 overflow-y-auto">{items.map((item) => <label key={item.id} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 text-sm text-slate-700 hover:bg-slate-50"><input type="checkbox" checked={selected.includes(String(item.id))} onChange={() => onToggle(item.id)} className="h-4 w-4 accent-cyan-700" /><span>{renderItem(item)}</span></label>)}
+    <div className="max-h-48 space-y-1 overflow-y-auto">{items.map((item) => {
+      const id = item.id ?? item.subjectId;
+      return <label key={id} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 text-sm text-slate-700 hover:bg-slate-50"><input type={multiple ? 'checkbox' : 'radio'} name={multiple ? undefined : 'exam-class-selection'} checked={selected.includes(String(id))} onChange={() => onToggle(id)} className="h-4 w-4 accent-cyan-700" /><span>{renderItem(item)}</span></label>;
+    })}
     </div>
   </fieldset>;
 }

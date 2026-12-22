@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, BookOpen, Check, ChevronLeft, ChevronRight, Clipboard, Download, Eye, FilePlus2, FileText, FolderOpen, HardDrive, LayoutDashboard, Link2, LoaderCircle, LockKeyhole, Plus, Printer, Save, Search, Share2, ShieldCheck, Tag, Trash2, Upload, Wallet, X } from 'lucide-react';
 import RichTextEditor from '../components/RichTextEditor';
+import OverviewMetricCard from '../components/OverviewMetricCard';
 import api, { API_ORIGIN } from '../lib/api';
 
 const navigation = [
@@ -8,7 +9,7 @@ const navigation = [
   ['documents', 'My documents', FolderOpen],
   ['write', 'Write a note', FilePlus2],
   ['shared', 'Shared links', Link2],
-  ['admin', 'Usage & income', Activity],
+  ['school_admin', 'Usage & income', Activity],
 ];
 const buttonClass = 'inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-50';
 const formatBytes = (value) => {
@@ -57,16 +58,7 @@ const exportableHtml = (html) => {
 };
 
 function MetricCard({ title, value, caption, icon: Icon, tone = 'cyan' }) {
-  const tones = {
-    cyan: 'bg-cyan-50 text-cyan-700 ring-cyan-100',
-    violet: 'bg-violet-50 text-violet-700 ring-violet-100',
-    emerald: 'bg-emerald-50 text-emerald-700 ring-emerald-100',
-    amber: 'bg-amber-50 text-amber-700 ring-amber-100',
-  };
-  return <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-    <div className="flex items-start justify-between"><div><p className="text-xs font-bold uppercase tracking-wide text-slate-500">{title}</p><p className="mt-2 text-3xl font-black text-slate-900">{value}</p></div><span className={`rounded-xl p-3 ring-1 ${tones[tone]}`}><Icon size={20} /></span></div>
-    <p className="mt-3 text-xs text-slate-500">{caption}</p>
-  </article>;
+  return <OverviewMetricCard label={title} value={value} detail={caption} icon={Icon} tone={tone} />;
 }
 
 function PrivateFilesPortal({
@@ -651,7 +643,7 @@ export default function PrivateFilesWorkspace({ user, superAdmin = false }) {
 
   const writeEditor = section === 'write';
 
-  if ((!superAdmin || section === 'documents' || section === 'shared') && section !== 'admin' && !writeEditor) {
+  if ((!superAdmin || section === 'documents' || section === 'shared') && section !== 'school_admin' && !writeEditor) {
     return <PrivateFilesPortal
       user={user}
       documents={documents}
@@ -705,7 +697,7 @@ export default function PrivateFilesWorkspace({ user, superAdmin = false }) {
         <p className="mt-2 text-[11px] leading-relaxed">Your documents are private to your account.</p>
       </div>
       <nav className="grid gap-1">
-        {navigation.filter(([id]) => id !== 'admin' || superAdmin).map(([id, label, Icon]) => <button key={id} type="button" onClick={() => setSection(id)} className={`inoni-sidebar-item flex items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold ${section === id ? 'is-active' : ''}`}>
+        {navigation.filter(([id]) => id !== 'school_admin' || superAdmin).map(([id, label, Icon]) => <button key={id} type="button" onClick={() => setSection(id)} className={`inoni-sidebar-item flex items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold ${section === id ? 'is-active' : ''}`}>
           <Icon size={17} />{label}
         </button>)}
       </nav>
@@ -720,8 +712,8 @@ export default function PrivateFilesWorkspace({ user, superAdmin = false }) {
 
     <main className="min-w-0 space-y-5">
       <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div><p className="text-xs font-bold uppercase tracking-[0.16em] text-cyan-700">Document workspace</p><h1 className="mt-1 text-2xl font-black text-slate-900">{section === 'admin' ? 'Private Files overview' : writeEditor ? (editorId ? 'Edit note' : 'Write a note') : section === 'shared' ? 'Shared links' : section === 'documents' ? 'My documents' : 'Private Files dashboard'}</h1><p className="mt-1 text-sm text-slate-500">Welcome{user?.name ? `, ${user.name}` : ''}. Create, organize, and securely share your files.</p></div>
-        {section !== 'admin' && <div className="flex flex-wrap gap-2">
+        <div><p className="text-xs font-bold uppercase tracking-[0.16em] text-cyan-700">Document workspace</p><h1 className="mt-1 text-2xl font-black text-slate-900">{section === 'school_admin' ? 'Private Files overview' : writeEditor ? (editorId ? 'Edit note' : 'Write a note') : section === 'shared' ? 'Shared links' : section === 'documents' ? 'My documents' : 'Private Files dashboard'}</h1><p className="mt-1 text-sm text-slate-500">Welcome{user?.name ? `, ${user.name}` : ''}. Create, organize, and securely share your files.</p></div>
+        {section !== 'school_admin' && <div className="flex flex-wrap gap-2">
           <label className={`${buttonClass} cursor-pointer bg-cyan-700 text-white hover:bg-cyan-800`}><Upload size={16} />Upload file<input type="file" accept=".pdf,.doc,.docx,.rtf,.txt,.png,.jpg,.jpeg,.webp" className="hidden" onChange={uploadFile} /></label>
           <button type="button" onClick={startNewNote} className={`${buttonClass} border border-slate-200 bg-white text-slate-700 hover:bg-slate-50`}><Plus size={16} />New note</button>
         </div>}
@@ -731,7 +723,7 @@ export default function PrivateFilesWorkspace({ user, superAdmin = false }) {
       {paymentMessage && <div role="status" className="flex items-center gap-2 rounded-xl border border-cyan-200 bg-cyan-50 px-4 py-3 text-sm text-cyan-900"><Check size={16} />{paymentMessage}{pendingPaymentId && <LoaderCircle size={16} className="ml-auto animate-spin" />}</div>}
 
       {loading ? <div className="grid min-h-64 place-items-center rounded-2xl border border-slate-200 bg-white"><LoaderCircle className="animate-spin text-cyan-700" /></div>
-        : section === 'admin' && superAdmin ? <section className="space-y-5">
+        : section === 'school_admin' && superAdmin ? <section className="space-y-5">
           <div className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-4">
             <MetricCard title="Income" value={`${Number(adminOverview?.summary?.income || 0).toLocaleString()} RWF`} caption="Confirmed private-file upgrades only" icon={Wallet} tone="emerald" />
             <MetricCard title="Workspace users" value={adminOverview?.summary?.activeUsers ?? 0} caption="Accounts initialized" icon={HardDrive} />

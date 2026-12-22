@@ -47,7 +47,7 @@ const emptyApplication = () => ({
 
 export default function RecruitmentPage({ user, onBack, onLogin, onOpenRelatedSystem }) {
   const isStaff = Boolean(user);
-  const canManageRecruitment = ['admin', 'doc'].includes(user?.role);
+  const canManageRecruitment = ['school_admin', 'school_director', 'doc'].includes(user?.role);
   const [positions, setPositions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');

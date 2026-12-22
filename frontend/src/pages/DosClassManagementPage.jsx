@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, ClipboardList, Edit3, Eye, Save, Trash2, UserPlus, X } from 'lucide-react';
+import OverviewMetricCard from '../components/OverviewMetricCard';
 import api from '../lib/api';
 
 const emptySubject = () => ({ name: '', code: '' });
@@ -107,4 +108,4 @@ export default function DosClassManagementPage({ t, onBack }) {
     </div>;
 }
 
-function Metric({ icon: Icon, label, value }) { return <div className="rounded-xl border border-slate-200 bg-white p-4"><div className="flex items-center gap-2 text-xs text-slate-500">{Icon && <Icon size={15} className="text-cyan-700" />}{label}</div><b className="mt-2 block text-2xl font-bold text-slate-800">{value}</b></div>; }
+function Metric({ icon: Icon, label, value }) { return <OverviewMetricCard label={label} value={value} icon={Icon} tone="blue" />; }

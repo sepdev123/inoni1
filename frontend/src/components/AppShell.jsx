@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Armchair, Bell, BookOpen, BriefcaseBusiness, Bus, CalendarDays, ChevronDown, ChevronRight, ChevronsLeft, CircleDollarSign, Clock3, CreditCard, ExternalLink, FileText, GraduationCap, HardDrive, LayoutDashboard, Library, LogOut, Map, Menu, Newspaper, Package, Search, Settings, ShieldCheck, Sparkles, Stethoscope, Utensils, UserCircle, Users, WalletCards, X } from 'lucide-react';
+import { Armchair, Bell, BookOpen, BriefcaseBusiness, Bus, CalendarDays, ChevronDown, ChevronRight, ChevronsLeft, CircleDollarSign, Clock3, CreditCard, ExternalLink, FileText, GraduationCap, HardDrive, LayoutDashboard, Library, LogOut, Map, Menu, Newspaper, Package, Search, Settings, ShieldCheck, Sparkles, Store, Stethoscope, Utensils, UserCircle, Users, WalletCards, X } from 'lucide-react';
 import LanguageSwitcher from './LanguageSwitcher';
 import api, { API_ORIGIN } from '../lib/api';
 import { budgetNavigation, budgetNavigationPages } from '../config/budgetNavigation';
+import roleDisplayName from '../lib/roleDisplayName';
 
 const itemMap = [
   ['add-department', 'addDepartment', BriefcaseBusiness], ['our-programs', 'ourPrograms', BookOpen], ['my-courses', 'myCourses', BookOpen], ['ai-engine', 'aiEngine', Sparkles], ['teacher-plans', 'teacherPlans', BookOpen], ['teacher-plan-review', 'teacherPlanReview', ShieldCheck],
@@ -25,12 +26,12 @@ const ATTENDANCE_CHILDREN = [
   ['attendance-report-month', 'Attendance report by month'],
 ];
 const AI_ENGINE_BUILD_ROLES = ['teacher', 'dos'];
-const AI_ENGINE_PREDICTIVE_ROLES = ['admin', 'school_director', 'school_admin', 'dos'];
+const AI_ENGINE_PREDICTIVE_ROLES = ['school_admin', 'school_director', 'dos'];
 
-const BUDGET_ROLES = ['admin', 'school_director', 'school_admin', 'accountant'];
+const BUDGET_ROLES = ['school_admin', 'school_director', 'accountant'];
 
 const roleItems = {
-  admin: ['overview', 'add-department', 'students', 'parents', 'admissions', 'recruitment', 'academics', 'exam-allocation', 'academic-years', 'ai-engine', 'discipline', 'permission', 'security-guard', 'teacher_attendance', 'attendance', 'salary', 'finance', 'payment', 'student-pocket-money', 'school-settlement-account', 'storage-monitoring', 'library', 'transport', 'study-trip', 'feeding', 'expenses', 'inventory', 'news', 'notices', 'documents', 'timetable', 'teachers', 'reports', 'teacher-plan-review', 'settings'],
+  school_admin: ['overview', 'add-department', 'students', 'parents', 'admissions', 'recruitment', 'academics', 'exam-allocation', 'academic-years', 'ai-engine', 'discipline', 'permission', 'security-guard', 'teacher_attendance', 'attendance', 'salary', 'finance', 'payment', 'student-pocket-money', 'school-settlement-account', 'storage-monitoring', 'library', 'transport', 'study-trip', 'feeding', 'expenses', 'inventory', 'news', 'notices', 'documents', 'timetable', 'teachers', 'reports', 'teacher-plan-review', 'settings'],
   dos: ['overview', 'class-subject', 'students', 'parents', 'admissions', 'academics', 'exam-allocation', 'academic-years', 'ai-engine', 'discipline', 'permission', 'security-guard', 'teacher_attendance', 'attendance', 'salary', 'library', 'transport', 'study-trip', 'feeding', 'news', 'notices', 'documents', 'timetable', 'teachers', 'reports', 'teacher-plans', 'settings'],
   doc: ['overview', 'students', 'admissions', 'recruitment', 'academics', 'ai-engine', 'discipline', 'permission', 'security-guard', 'teacher_attendance', 'attendance', 'salary', 'news', 'notices', 'documents', 'timetable', 'teachers', 'reports', 'settings'],
   doctor: ['overview', 'students', 'permission', 'students-health', 'salary'],
@@ -41,8 +42,9 @@ const roleItems = {
   student: ['overview', 'ai-engine', 'academics', 'my-courses', 'exam-allocation', 'discipline', 'permission', 'attendance', 'finance', 'student-pocket-money', 'library', 'transport', 'notices', 'reports', 'homework', 'settings'],
   security_guard: ['overview', 'security-guard', 'ai-engine', 'notices', 'documents', 'permission', 'salary', 'settings'],
 };
+roleItems.school_director = [...roleItems.school_admin];
 for (const role of BUDGET_ROLES) {
-  roleItems[role] = [...(roleItems[role] || roleItems.admin), 'budget-master'];
+  roleItems[role] = [...(roleItems[role] || roleItems.school_admin), 'budget-master'];
 }
 
 export default function AppShell({ t, language, onLanguageChange, user, activePage, onNavigate, onLogout, children }) {
@@ -60,6 +62,7 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
   const [pocketMoneyExpanded, setPocketMoneyExpanded] = useState(activePage?.startsWith('pocket-money'));
   const [teacherPlansExpanded, setTeacherPlansExpanded] = useState(activePage?.startsWith('teacher-plan-'));
   const [classSubjectExpanded, setClassSubjectExpanded] = useState(activePage?.startsWith('class-subject-'));
+  const [departmentExpanded, setDepartmentExpanded] = useState(activePage === 'add-department' || activePage?.startsWith('add-department-'));
   const [salaryExpanded, setSalaryExpanded] = useState(activePage?.startsWith('salary-'));
   const [attendanceExpanded, setAttendanceExpanded] = useState(activePage === 'attendance' || activePage?.startsWith('attendance-'));
   const [aiEngineExpandedOverride, setAiEngineExpandedOverride] = useState(null);
@@ -67,16 +70,16 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
   const [paymentReminder, setPaymentReminder] = useState(null);
   const dismissedPaymentReminders = useRef(new Set());
   const sidebarNavRef = useRef(null);
-  const available = roleItems[user?.role] || roleItems.admin;
+  const available = roleItems[user?.role] || roleItems.school_admin;
   const isStudent = user?.role === 'student';
-  const roleAcademicYears = ['admin', 'dos'].includes(user?.role);
+  const roleAcademicYears = ['school_admin', 'school_director', 'dos'].includes(user?.role);
   const academicYearItem = ['academic-years', 'academicYears', CalendarDays];
   const navItems = [...itemMap.filter(([id]) => available.includes(id)
     && (id !== 'budget-master' || BUDGET_ROLES.includes(user?.role))
-    && (id !== 'school-settlement-account' || ['admin', 'school_director', 'school_admin', 'accountant'].includes(user?.role))
+    && (id !== 'school-settlement-account' || ['school_admin', 'school_director', 'accountant'].includes(user?.role))
     && !(available.includes('finance') && ['transport', 'feeding', 'expenses'].includes(id))), ...(roleAcademicYears && !available.includes('academic-years') ? [academicYearItem] : [])];
   const overviewIndex = navItems.findIndex(([id]) => id === 'overview');
-  if (['admin', 'dos', 'teacher'].includes(user?.role) && overviewIndex > 0) navItems.unshift(...navItems.splice(overviewIndex, 1));
+  if (['school_admin', 'school_director', 'dos', 'teacher'].includes(user?.role) && overviewIndex > 0) navItems.unshift(...navItems.splice(overviewIndex, 1));
   const labelById = Object.fromEntries(
     [...itemMap, ['academic-years', 'academicYears']].map(([id, key]) => [
       id,
@@ -116,7 +119,7 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
     'pocket-money-settings': 'Parent Settings',
     'storage-monitoring': 'Storage Monitoring',
     'school-settlement-account': 'Settlement Account & Reports',
-    ...(['admin', 'school_director', 'school_admin', 'dos', 'doc'].includes(user?.role) ? { documents: 'Publications' } : {}),
+    ...(['school_admin', 'school_director', 'dos', 'doc'].includes(user?.role) ? { documents: 'Publications' } : {}),
     recruitment: 'Recruitment',
     'budget-master': 'Budget',
     'teacher-plans': user?.role === 'dos' ? 'Teacher plan dashboard' : 'Teacher plan',
@@ -128,8 +131,8 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
 
   const profileItems = [
     ['Profile', user?.role === 'student' ? 'profile' : 'settings', UserCircle],
-    ...(['admin', 'school_director', 'school_admin'].includes(user?.role) ? [['Storage Monitoring', 'storage-monitoring', HardDrive]] : []),
-    ...(['admin', 'school_director', 'school_admin', 'dos', 'doc'].includes(user?.role) ? [['Publications', 'documents', Newspaper]] : []),
+    ...(['school_admin', 'school_director'].includes(user?.role) ? [['Storage Monitoring', 'storage-monitoring', HardDrive]] : []),
+    ...(['school_admin', 'school_director', 'dos', 'doc'].includes(user?.role) ? [['Publications', 'documents', Newspaper]] : []),
     ...(user?.role === 'student' ? [['Grades', 'reports', GraduationCap]] : []),
     ...(user?.role === 'student' ? [['Reports', 'reports', FileText]] : []),
     ['Calendar', 'academic-years', CalendarDays],
@@ -152,6 +155,7 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
   const libraryIsActive = activePage === 'library' || activePage?.startsWith('library-');
   const teacherPlansIsActive = activePage?.startsWith('teacher-plan-');
   const classSubjectIsActive = activePage?.startsWith('class-subject-');
+  const departmentIsActive = activePage === 'add-department' || activePage?.startsWith('add-department-');
   const attendanceIsActive = activePage === 'attendance' || activePage?.startsWith('attendance-');
   const aiEngineIsActive = activePage === 'ai-engine' || activePage?.startsWith('ai-engine-');
   const aiEngineExpanded = aiEngineExpandedOverride ?? aiEngineIsActive;
@@ -160,7 +164,7 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
     ...(AI_ENGINE_BUILD_ROLES.includes(user?.role) ? [['ai-engine-build-assessment', 'Build assessment']] : []),
     ...(AI_ENGINE_PREDICTIVE_ROLES.includes(user?.role) ? [['ai-engine-predictive', 'Predictive support']] : []),
   ];
-  const attendanceChildren = ['admin', 'school_admin', 'school_director', 'dos', 'teacher'].includes(user?.role)
+  const attendanceChildren = ['school_admin', 'school_director', 'dos', 'teacher'].includes(user?.role)
     ? ATTENDANCE_CHILDREN
     : ATTENDANCE_CHILDREN.filter(([id]) => id !== 'attendance-take');
   const classSubjectChildren = [
@@ -169,7 +173,12 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
     ['class-subject-subjects', 'Subjects'],
     ['class-subject-teachers', 'Add teacher on class'],
   ];
-  const salaryChildren = ['admin', 'school_admin', 'school_director'].includes(user?.role)
+  const departmentChildren = [
+    ['add-department-overview', 'Overview'],
+    ['add-department-register', 'Add department'],
+    ['add-department-directory', 'Department records'],
+  ];
+  const salaryChildren = ['school_admin', 'school_director'].includes(user?.role)
     ? [['salary-dashboard', 'Payroll Overview'], ['salary-structure', 'Salary Structure'], ['salary-generate', 'Generate Payroll'], ['salary-savings', 'Savings & Deductions'], ['salary-taxes', 'Taxes & Deductions'], ['salary-approval', 'Approve Payroll'], ['salary-payments', 'Salary Payments'], ['salary-payslips', 'Payslips'], ['salary-reports', 'Payroll Reports'], ['salary-reclamations', 'Reclamations']]
     : user?.role === 'accountant'
       ? [['salary-dashboard', 'Payroll Overview'], ['salary-generate', 'Generate Payroll'], ['salary-payments', 'Salary Payments'], ['salary-payslips', 'Payslips'], ['salary-reports', 'Payroll Reports'], ['salary-reclamations', 'Reclamations']]
@@ -185,11 +194,13 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
     ['exam-allocation-seating', 'Seating plan'],
     ['exam-allocation-reports', 'Reports'],
     ['exam-allocation-activity', 'Recent activity'],
+    ['exam-allocation-invigilators', 'Invigilators'],
+    ['exam-allocation-room-attendance', 'Room attendance'],
   ];
   const pocketMoneyIsActive = activePage?.startsWith('pocket-money');
   const pocketMoneyChildren = [
     ['pocket-money-dashboard', 'Dashboard'],
-    ...(['admin', 'super_admin', 'school_director', 'school_admin', 'accountant'].includes(user?.role) ? [['pocket-money-withdraw', 'Student Withdraw']] : []),
+    ...(['school_admin', 'super_admin', 'school_director', 'accountant'].includes(user?.role) ? [['pocket-money-withdraw', 'Student Withdraw']] : []),
     ['pocket-money-reports', 'Reports'],
     ...(user?.role === 'parent' ? [['pocket-money-settings', 'Parent Settings']] : []),
   ];
@@ -215,23 +226,23 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
       ['teacher-plan-reports', 'Reports'],
       ['teacher-plan-appeals', 'Reclamation'],
     ];
-  const visiblePaymentChildren = ['admin', 'accountant'].includes(user?.role)
+  const visiblePaymentChildren = ['school_admin', 'school_director', 'accountant'].includes(user?.role)
     ? paymentChildren
     : user?.role === 'parent'
       ? [['parent-payment', 'Make a Payment'], ['payment-history', 'Payment History']]
       : [];
-  const libraryChildren = ['admin', 'super_admin', 'school_director', 'school_admin', 'dos', 'librarian'].includes(user?.role)
+  const libraryChildren = ['school_admin', 'super_admin', 'school_director', 'dos', 'librarian'].includes(user?.role)
     ? [['library', 'Dashboard'], ['library-books', 'Book catalog'], ['library-categories', 'Categories'], ['library-authors', 'Authors'], ['library-publishers', 'Publishers'], ['library-copies', 'Copies & inventory'], ['library-members', 'Members'], ['library-loans', 'Loans'], ['library-returns', 'Returns'], ['library-reservations', 'Reservations'], ['library-overdue', 'Overdue loans'], ['library-lost-damaged', 'Lost / damaged'], ['library-fines', 'Fines & payments'], ['library-digital', 'Digital library'], ['library-reports', 'Reports'], ['library-settings', 'Settings']]
     : user?.role === 'accountant'
       ? [['library', 'Dashboard'], ['library-fines', 'Fines & payments'], ['library-reports', 'Reports']]
       : [['library', 'Dashboard'], ['library-books', 'Book catalog'], ['library-loans', 'My loans'], ['library-reservations', 'Reservations'], ['library-digital', 'Digital library']];
   const financeChildren = [
     ['finance-dashboard', 'Finance Dashboard'],
-    ...(['admin', 'school_director', 'school_admin', 'accountant'].includes(user?.role) ? [['money-tracking', 'Money Tracking']] : []),
+    ...(['school_admin', 'school_director', 'accountant'].includes(user?.role) ? [['money-tracking', 'Money Tracking']] : []),
     ['school-fees', 'School Fees'],
     ...(available.includes('feeding') ? [['school-feeding', 'School Feeding']] : []),
     ...(available.includes('transport') ? [['school-transport', 'Transport']] : []),
-    ...(['admin', 'super_admin', 'school_director', 'school_admin', 'accountant'].includes(user?.role) ? [['school-uniform', 'School Uniform'], ['school-materials', 'School Materials']] : ['parent', 'student'].includes(user?.role) ? [['school-uniform', 'School Uniform'], ['school-materials', 'School Materials']] : []),
+    ...(['school_admin', 'super_admin', 'school_director', 'accountant'].includes(user?.role) ? [['school-uniform', 'School Uniform'], ['school-materials', 'School Materials']] : ['parent', 'student'].includes(user?.role) ? [['school-uniform', 'School Uniform'], ['school-materials', 'School Materials']] : []),
   ];
   const feedingChildren = [
     ['feeding-parent', "My Children's Meals"],
@@ -250,7 +261,10 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
     ? feedingChildren.filter(([id]) => ['feeding-parent', 'feeding-parent-finance', 'feeding-parent-plans'].includes(id))
     : user?.role === 'teacher'
       ? feedingChildren.filter(([id]) => id === 'feeding-daily')
-      : feedingChildren.filter(([id]) => id !== 'feeding-parent' && id !== 'feeding-parent-plans');
+      : [
+        ...feedingChildren.filter(([id]) => !['feeding-parent', 'feeding-parent-finance', 'feeding-parent-plans'].includes(id)),
+        ...(user?.role === 'dos' ? [['feeding-finance', 'Finance Dashboard']] : []),
+      ];
 
   useEffect(() => {
     const closeProfile = (event) => {
@@ -360,7 +374,7 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
           {!sidebarCollapsed && (
             <div className="min-w-0 flex-1">
               <b className="block truncate text-sm font-extrabold">{currentSchool?.schoolName || 'INONI Education System'}</b>
-              <span className="mt-1 block truncate text-[11px] capitalize">{user?.role?.replaceAll('_', ' ') || 'School workspace'}</span>
+              <span className="mt-1 block truncate text-[11px] capitalize">{roleDisplayName(user?.role) || 'School workspace'}</span>
             </div>
           )}
           <button className="ml-auto text-white/80 hover:text-white lg:hidden" onClick={() => setMobileOpen(false)} aria-label="Close navigation"><X size={18} /></button>
@@ -480,6 +494,19 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
               </div>
               {!sidebarCollapsed && salaryExpanded && <div className="ml-4 space-y-1 border-l border-cyan-200 pl-2">
                 {salaryChildren.map(([childId, label]) => <button key={childId} type="button" onClick={() => { onNavigate(childId); setMobileOpen(false); }} className={`w-full rounded-lg px-3 py-2 text-left text-[11px] font-semibold transition ${activePage === childId ? 'bg-cyan-100 text-cyan-900' : 'text-slate-500 hover:bg-white/70 hover:text-slate-800'}`}>{label}</button>)}
+              </div>}
+            </div>
+          ) : id === 'add-department' ? (
+            <div key={id} className="space-y-1">
+              <div className="flex items-center gap-1">
+                <button type="button" title={labelById[id]} onClick={() => { setDepartmentExpanded(true); onNavigate('add-department-overview'); setMobileOpen(false); }} className={`student-sidebar-link flex min-w-0 flex-1 items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${sidebarCollapsed ? 'justify-center px-2' : ''} ${departmentIsActive ? 'student-sidebar-active bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'student-sidebar-idle text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
+                  <Icon size={17} className={departmentIsActive ? 'text-white' : 'text-slate-500'} />
+                  {!sidebarCollapsed && <span>{labelById[id]}</span>}
+                </button>
+                {!sidebarCollapsed && <button type="button" aria-label={departmentExpanded ? 'Collapse Department navigation' : 'Expand Department navigation'} onClick={() => setDepartmentExpanded((expanded) => !expanded)} className="rounded-lg p-2 text-slate-500 hover:bg-white/70"><ChevronDown size={14} className={`transition-transform ${departmentExpanded ? 'rotate-180' : ''}`} /></button>}
+              </div>
+              {!sidebarCollapsed && departmentExpanded && <div className="ml-4 space-y-1 border-l border-cyan-200 pl-2">
+                {departmentChildren.map(([childId, label]) => <button key={childId} type="button" onClick={() => { onNavigate(childId); setMobileOpen(false); }} className={`w-full rounded-lg px-3 py-2 text-left text-[11px] font-semibold transition ${activePage === childId ? 'bg-cyan-100 text-cyan-900' : 'text-slate-500 hover:bg-white/70 hover:text-slate-800'}`}>{label}</button>)}
               </div>}
             </div>
           ) : id === 'class-subject' ? (
@@ -668,6 +695,16 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
                 <input className="w-40 bg-transparent text-xs outline-none placeholder:text-slate-400" placeholder={t.search} />
               </div>
               <LanguageSwitcher language={language} onChange={onLanguageChange} label={t.language} />
+              <a
+                href="https://gurashop.ilphotex.co.rw/"
+                target="_blank"
+                rel="noreferrer"
+                title="Open Gurashop"
+                aria-label="Open Gurashop"
+                className="grid h-9 w-9 place-items-center rounded-xl bg-blue-50 text-blue-600 transition hover:bg-blue-100 hover:text-blue-700"
+              >
+                <Store size={19} strokeWidth={2.2} />
+              </a>
               <button className="relative rounded-xl p-2 text-slate-500 hover:bg-slate-100" aria-label={t.notices}><Bell size={18} /><i className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-rose-400" /></button>
 
               <div className="relative" data-profile-menu>
@@ -702,11 +739,11 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
           </div>
         </header>
 
-        {!['admin', 'school_admin', 'school_director'].includes(user?.role) && <div className="border-b border-slate-200/80 bg-slate-50/90 px-5 py-2 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500 sm:px-8">
+        {!['school_admin', 'school_director'].includes(user?.role) && <div className="border-b border-slate-200/80 bg-slate-50/90 px-5 py-2 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500 sm:px-8">
           <span className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-slate-600">{currentUrl}</span>
         </div>}
 
-        <div className={`flex flex-1 flex-col ${['admin', 'school_admin', 'school_director'].includes(user?.role) ? 'inoni-admin-page-content' : user?.role === 'dos' ? 'inoni-dos-page-content' : user?.role === 'teacher' ? 'inoni-teacher-page-content' : user?.role === 'doc' ? 'inoni-doc-page-content' : user?.role === 'accountant' ? 'inoni-accountant-page-content' : user?.role === 'doctor' ? 'inoni-doctor-page-content' : user?.role === 'parent' ? 'inoni-parent-page-content' : user?.role === 'student' ? 'inoni-student-page-content' : user?.role === 'security_guard' ? 'inoni-security-guard-page-content' : user?.role === 'librarian' ? 'inoni-librarian-page-content' : ''}`}>{children}</div>
+        <div className={`flex flex-1 flex-col ${['school_admin', 'school_director'].includes(user?.role) ? 'inoni-admin-page-content' : user?.role === 'dos' ? 'inoni-dos-page-content' : user?.role === 'teacher' ? 'inoni-teacher-page-content' : user?.role === 'doc' ? 'inoni-doc-page-content' : user?.role === 'accountant' ? 'inoni-accountant-page-content' : user?.role === 'doctor' ? 'inoni-doctor-page-content' : user?.role === 'parent' ? 'inoni-parent-page-content' : user?.role === 'student' ? 'inoni-student-page-content' : user?.role === 'security_guard' ? 'inoni-security-guard-page-content' : user?.role === 'librarian' ? 'inoni-librarian-page-content' : ''}`}>{children}</div>
 
         <footer className="mt-auto border-t border-white/15 bg-[#0d4f98] px-5 py-5 text-center text-[11px] text-blue-100 sm:px-8">
           <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 sm:flex-row">

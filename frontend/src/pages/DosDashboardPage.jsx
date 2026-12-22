@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Activity, Award, BookOpen, CalendarCheck2, CalendarDays, ClipboardCheck, FileText, GraduationCap, MessageSquare, School, ShieldCheck, UserCheck, Users } from 'lucide-react';
+import { Activity, Armchair, Award, BookOpen, CalendarCheck2, CalendarDays, ClipboardCheck, FileText, GraduationCap, MessageSquare, School, ShieldCheck, UserCheck, Users } from 'lucide-react';
 import ActionCard from '../components/ActionCard';
 import ChartPair from '../components/ChartPair';
 import DosAcademicResultsDashboard from '../components/DosAcademicResultsDashboard';
+import OverviewMetricCard from '../components/OverviewMetricCard';
 import api from '../lib/api';
 
 const emptyDashboard = {
@@ -34,6 +35,7 @@ const sources = [
 const workspaceActions = [
   ['Academic years', CalendarDays, 'Manage school years, terms and promotions.', 'academic-years', 'cyan'],
   ['Classes and subjects', School, 'Manage classes, subjects and teacher assignments.', 'class-management', 'emerald'],
+  ['Exam Allocation', Armchair, 'Create exams, assign rooms and manage seating plans.', 'exam-allocation-sessions', 'violet'],
   ['Review admissions', UserCheck, 'Review student and teacher applications.', 'admissions', 'amber'],
   ['Register records', Users, 'Register students and new teachers.', 'registration', 'cyan'],
   ['Timetable', CalendarDays, 'View and manage class schedules.', 'timetable', 'emerald'],
@@ -99,14 +101,14 @@ export default function DosDashboardPage({ t, onNavigate }) {
   }, []);
 
   const cards = [
-    { title: 'Teachers', value: dashboard.teachers.length || dashboard.summary.teachers || 0, icon: GraduationCap, tone: 'blue' },
-    { title: 'Students', value: dashboard.summary.students || 0, icon: Users, tone: 'green' },
-    { title: 'Classes', value: dashboard.classes.length || dashboard.summary.classes || 0, icon: School, tone: 'blue' },
-    { title: 'Subjects', value: dashboard.subjects.length, icon: BookOpen, tone: 'green' },
-    { title: 'Admission applications pending', value: dashboard.applications.filter((item) => item.status === 'pending').length, icon: ClipboardCheck, tone: 'yellow' },
-    { title: 'Permission requests pending', value: dashboard.permissions.filter((item) => item.status === 'pending').length, icon: ShieldCheck, tone: 'yellow' },
-    { title: 'Tests', value: dashboard.tests.length, icon: FileText, tone: 'blue' },
-    { title: 'Tests pending publication', value: dashboard.tests.filter((item) => !item.isPublished).length, icon: CalendarCheck2, tone: 'yellow' },
+    { title: 'Teachers', value: dashboard.teachers.length || dashboard.summary.teachers || 0, detail: 'Teacher records', icon: GraduationCap, tone: 'blue' },
+    { title: 'Students', value: dashboard.summary.students || 0, detail: 'Enrolled students', icon: Users, tone: 'orange' },
+    { title: 'Classes', value: dashboard.classes.length || dashboard.summary.classes || 0, detail: 'Active classes', icon: School, tone: 'purple' },
+    { title: 'Subjects', value: dashboard.subjects.length, detail: 'School subjects', icon: BookOpen, tone: 'blue' },
+    { title: 'Admission applications pending', value: dashboard.applications.filter((item) => item.status === 'pending').length, detail: 'Waiting for review', icon: ClipboardCheck, tone: 'orange' },
+    { title: 'Permission requests pending', value: dashboard.permissions.filter((item) => item.status === 'pending').length, detail: 'Waiting for a decision', icon: ShieldCheck, tone: 'purple' },
+    { title: 'Tests', value: dashboard.tests.length, detail: 'Teacher assessments', icon: FileText, tone: 'blue' },
+    { title: 'Tests pending publication', value: dashboard.tests.filter((item) => !item.isPublished).length, detail: 'Drafts to review', icon: CalendarCheck2, tone: 'orange' },
   ];
 
   const planData = useMemo(() => getPlanChartData(dashboard.plans), [dashboard.plans]);
@@ -134,13 +136,13 @@ export default function DosDashboardPage({ t, onNavigate }) {
     </header>
 
     <nav aria-label="DOS overview sections" className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm">
-      {[['dashboard', 'Overview'], ['workspace', 'Quick access']].map(([id, label]) => <button key={id} type="button" onClick={() => setActiveView(id)} aria-current={activeView === id ? 'page' : undefined} className={`rounded-lg px-4 py-2 text-xs font-bold transition ${activeView === id ? 'bg-blue-700 text-white shadow-sm' : 'text-slate-600 hover:bg-blue-50 hover:text-blue-800'}`}>{label}</button>)}
+      {[['dashboard', 'Overview'], ['workspace', 'Quick access'], ['academic-performance', 'Academic performance']].map(([id, label]) => <button key={id} type="button" onClick={() => setActiveView(id)} aria-current={activeView === id ? 'page' : undefined} className={`rounded-lg px-4 py-2 text-xs font-bold transition ${activeView === id ? 'bg-blue-700 text-white shadow-sm' : 'text-slate-600 hover:bg-blue-50 hover:text-blue-800'}`}>{label}</button>)}
     </nav>
 
     {errors.length > 0 && <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"><p className="font-bold">Some dashboard information could not be loaded.</p><ul className="mt-2 list-inside list-disc space-y-1 text-xs">{errors.map((error) => <li key={error}>{error}</li>)}</ul></div>}
     {loading && <p role="status" className="text-sm text-slate-500">{t.loading}</p>}
 
-    {activeView === 'workspace' ? <section className="space-y-5">
+    {activeView === 'academic-performance' ? <DosAcademicResultsDashboard /> : activeView === 'workspace' ? <section className="space-y-5">
       <div className="rounded-2xl border border-blue-100 bg-gradient-to-r from-blue-50 via-white to-emerald-50 p-5">
         <h2 className="font-display text-lg font-bold text-slate-800">Director of studies workspace</h2>
         <p className="mt-1 text-sm text-slate-500">Quick access to the academic and school management tools previously available in Overview.</p>
@@ -152,13 +154,8 @@ export default function DosDashboardPage({ t, onNavigate }) {
       </div>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{workspaceActions.map(([title, Icon, description, target, tone]) => <ActionCard key={title} icon={Icon} title={title} description={description} tone={tone} onClick={() => onNavigate(target)} />)}</div>
     </section> : <>
-      <DosAcademicResultsDashboard />
-      <section aria-label="School totals" className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-8">
-        {cards.map(({ title, value, icon: Icon, tone }) => <article key={title} className={`rounded-2xl border p-3.5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${cardTone[tone]}`}>
-          <div className="flex items-center justify-between gap-2"><span className="text-[11px] font-bold leading-4">{title}</span><span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${cardIconTone[tone]}`}><Icon size={18} /></span></div>
-          <strong className="mt-2 block font-display text-2xl font-extrabold">{loading ? '—' : Number(value || 0).toLocaleString()}</strong>
-          <div className="mt-1 flex items-center justify-between gap-2"><span className="text-[9px] font-semibold opacity-75">Live system records</span><span className="flex h-5 items-end gap-0.5 opacity-35" aria-hidden="true"><i className="h-2 w-1 rounded-t bg-current" /><i className="h-3 w-1 rounded-t bg-current" /><i className="h-4 w-1 rounded-t bg-current" /></span></div>
-        </article>)}
+      <section aria-label="School totals" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {cards.map(({ title, value, detail, icon: Icon, tone }) => <OverviewMetricCard key={title} label={title} value={loading ? '—' : Number(value || 0).toLocaleString()} detail={detail} icon={Icon} tone={tone} />)}
       </section>
 
       <section className="grid gap-3">
@@ -210,16 +207,6 @@ export default function DosDashboardPage({ t, onNavigate }) {
   </div>;
 }
 
-const cardTone = {
-  blue: 'border-blue-600 bg-gradient-to-br from-[#1685ed] to-[#0864cf] text-white shadow-blue-700/15',
-  green: 'border-emerald-500 bg-gradient-to-br from-[#17bd78] to-[#07985d] text-white shadow-emerald-700/15',
-  yellow: 'border-amber-400 bg-gradient-to-br from-[#ffc83d] to-[#f0aa00] text-amber-950 shadow-amber-700/10',
-};
-const cardIconTone = {
-  blue: 'bg-white/95 text-blue-700 shadow-sm',
-  green: 'bg-white/95 text-emerald-700 shadow-sm',
-  yellow: 'bg-white/95 text-amber-700 shadow-sm',
-};
 
 function Panel({ title, description, icon: Icon, children }) {
   return <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm sm:p-4">
@@ -236,8 +223,7 @@ function SectionHeading({ title, description }) {
 }
 
 function WorkspaceStat({ icon: Icon, label, value, tone }) {
-  const styles = { blue: 'border-blue-100 bg-blue-50 text-blue-800', green: 'border-emerald-100 bg-emerald-50 text-emerald-800', yellow: 'border-amber-100 bg-amber-50 text-amber-800' };
-  return <article className={`flex items-center gap-3 rounded-xl border px-4 py-3 ${styles[tone]}`}><span className="grid h-9 w-9 place-items-center rounded-lg bg-white/80"><Icon size={18} /></span><div><p className="text-[10px] font-semibold opacity-75">{label}</p><strong className="text-lg leading-5">{Number(value || 0).toLocaleString()}</strong></div></article>;
+  return <OverviewMetricCard label={label} value={Number(value || 0).toLocaleString()} icon={Icon} tone={tone === 'green' ? 'emerald' : tone === 'yellow' ? 'amber' : tone} />;
 }
 
 function PeriodTabs({ value, onChange }) {

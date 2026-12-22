@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Download, ListOrdered, LoaderCircle, RefreshCw, School, TrendingUp, Trophy, Users } from 'lucide-react';
 import ChartPair from './ChartPair';
+import OverviewMetricCard from './OverviewMetricCard';
 import api from '../lib/api';
 
 const periods = [
@@ -219,18 +220,7 @@ export default function DosAcademicResultsDashboard() {
 }
 
 function MetricCard({ title, value, detail, icon: Icon, selected, onClick, tone }) {
-    const tones = {
-        blue: 'border-blue-200 bg-blue-50 text-blue-950',
-        green: 'border-emerald-200 bg-emerald-50 text-emerald-950',
-        violet: 'border-violet-200 bg-violet-50 text-violet-950',
-        amber: 'border-amber-200 bg-amber-50 text-amber-950',
-    };
-    return <button type="button" onClick={onClick} aria-pressed={selected}
-        className={`rounded-2xl border p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${tones[tone]} ${selected ? 'ring-2 ring-blue-600 ring-offset-1' : ''}`}>
-        <span className="flex items-center justify-between gap-2 text-xs font-bold">{title}<Icon size={18} /></span>
-        <strong className="mt-2 block truncate font-display text-2xl font-extrabold">{value}</strong>
-        <span className="mt-1 block text-[10px] opacity-70">{detail}</span>
-    </button>;
+    return <OverviewMetricCard label={title} value={value} detail={detail} icon={Icon} tone={tone} onClick={onClick} ariaLabel={title} />;
 }
 
 function Panel({ title, description, children }) {

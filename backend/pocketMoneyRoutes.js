@@ -1,6 +1,6 @@
 const express = require('express');
 
-const STAFF_ROLES = ['admin', 'super_admin', 'school_director', 'school_admin', 'accountant'];
+const STAFF_ROLES = ['school_admin', 'super_admin', 'school_director', 'accountant'];
 const PARENT_ROLES = ['parent'];
 const STUDENT_ROLES = ['student'];
 
@@ -24,8 +24,8 @@ function createPocketMoneyRouter({ pool, requireAuth, authorize, runWithSchoolCo
 
   function schoolFor(req) {
     const role = req.user?.role;
+    if (role === 'super_admin') return null;
     const rawSchoolId = req.user?.schoolId ?? req.user?.school_id;
-    if (role === 'super_admin' && (rawSchoolId == null || rawSchoolId === '')) return null;
     const schoolId = Number(rawSchoolId);
     return Number.isSafeInteger(schoolId) && schoolId > 0 ? schoolId : undefined;
   }
@@ -42,7 +42,7 @@ function createPocketMoneyRouter({ pool, requireAuth, authorize, runWithSchoolCo
 
   function staffOnly(req, res) {
     if (!STAFF_ROLES.includes(req.user?.role)) {
-      res.status(403).json({ error: 'Only school administrators and accountants can manage student pocket money.' });
+      res.status(403).json({ error: 'Only Headteachers and accountants can manage student pocket money.' });
       return false;
     }
     return true;
@@ -127,6 +127,7 @@ function createPocketMoneyRouter({ pool, requireAuth, authorize, runWithSchoolCo
         studentConditions.push('student.user_id = ?');
         params.push(Number(req.user.sub));
       }
+      const studentFilter = studentConditions.length ? ` AND ${studentConditions.join(' AND ')}` : '';
 
       const [students] = await pool.query(`
         SELECT student.id, student.school_id AS schoolId, school.school_name AS schoolName,
@@ -156,7 +157,7 @@ function createPocketMoneyRouter({ pool, requireAuth, authorize, runWithSchoolCo
         ) wallet ON wallet.school_id = student.school_id AND wallet.student_id = student.id
         LEFT JOIN student_pocket_money_settings setting
           ON setting.school_id = student.school_id AND setting.student_id = student.id
-        WHERE student.status = 'active' AND ${studentConditions.join(' AND ')}
+        WHERE student.status = 'active'${studentFilter}
         ORDER BY school.school_name, student.class_name, student.full_name
         LIMIT 2000`,
       params);
@@ -365,7 +366,7 @@ function createPocketMoneyRouter({ pool, requireAuth, authorize, runWithSchoolCo
         LIMIT 2`,
       [schoolId, schoolId, admissionNumber]);
       if (!students.length) return res.status(404).json({ error: 'No active student was found with that admission number in your school.' });
-      if (students.length > 1) return res.status(409).json({ error: 'The admission number is ambiguous. Contact the school administrator.' });
+      if (students.length > 1) return res.status(409).json({ error: 'The admission number is ambiguous. Contact the Headteacher.' });
       return res.json({ student: students[0] });
     });
   });
@@ -503,7 +504,7 @@ function createPocketMoneyRouter({ pool, requireAuth, authorize, runWithSchoolCo
         notificationTargets = await linkedParents(connection, schoolId, student.id);
         if (needsApproval && notificationTargets.length === 0) {
           await connection.rollback();
-          return res.status(409).json({ error: 'This withdrawal exceeds the monthly limit, but no active parent account is linked to approve it. Contact the school administrator.' });
+          return res.status(409).json({ error: 'This withdrawal exceeds the monthly limit, but no active parent account is linked to approve it. Contact the Headteacher.' });
         }
         const status = needsApproval ? 'pending_parent_approval' : 'completed';
         const [, createdRows] = await connection.query(`

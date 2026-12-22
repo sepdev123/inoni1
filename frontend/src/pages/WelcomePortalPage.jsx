@@ -1,4 +1,4 @@
-import { ArrowRight, ArrowUp, BadgeDollarSign, Bed, BookMarked, BookOpen, BookOpenCheck, BrainCircuit, Briefcase, Boxes, BusFront, Calculator, CalendarDays, ChartNoAxesCombined, ChartPie, ChevronDown, ChevronRight, ClipboardCheck, CreditCard, Fingerprint, GraduationCap, Globe2, Headset, HeartHandshake, HeartPulse, LaptopMinimal, Library, LibraryBig, LogIn, Mail, MapPin, MessageCircle, MonitorPlay, Nfc, Phone, Radio, ReceiptText, School, Search, Settings, ShieldAlert, ShieldCheck, Smartphone, Sparkles, Stethoscope, Users, UsersRound, Utensils, Video, WalletCards, Wifi, X } from 'lucide-react';
+import { ArrowRight, ArrowUp, BadgeDollarSign, Bed, BookMarked, BookOpen, BookOpenCheck, BrainCircuit, Briefcase, Boxes, BusFront, Calculator, CalendarDays, ChartNoAxesCombined, ChartPie, ChevronDown, ChevronRight, ClipboardCheck, CreditCard, Fingerprint, GraduationCap, Globe2, HeartHandshake, HeartPulse, LaptopMinimal, Library, LibraryBig, LogIn, Mail, MapPin, MessageCircle, MonitorPlay, Nfc, Phone, Radio, ReceiptText, School, Search, Settings, ShieldAlert, ShieldCheck, Smartphone, Sparkles, Stethoscope, Users, UsersRound, Utensils, Video, WalletCards, Wifi, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import BrandLogo from '../components/BrandLogo';
 import api from '../lib/api';
@@ -266,7 +266,7 @@ export default function WelcomePortalPage({ onOpenSchool, onAddSchool, onLogin, 
               {
                 icon: MessageCircle,
                 title: 'Parents Comms',
-                text: 'Parents can communicate and be communicated with by school admins and teachers while commenting on their children’s performance.',
+                text: 'Parents can communicate and be communicated with by Headteachers and teachers while commenting on their children’s performance.',
                 featured: false,
               },
               {
@@ -284,7 +284,7 @@ export default function WelcomePortalPage({ onOpenSchool, onAddSchool, onLogin, 
               {
                 icon: ShieldCheck,
                 title: 'Permission Tracking',
-                text: 'Parents and school admins/teachers can access permission data and view the overall status for each student whenever needed.',
+                text: 'Parents, Headteachers, and teachers can access permission data and view the overall status for each student whenever needed.',
                 featured: false,
               },
               {
@@ -557,17 +557,13 @@ export default function WelcomePortalPage({ onOpenSchool, onAddSchool, onLogin, 
             <div className="flex min-w-0 items-start gap-3">
               <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-[#083d78] text-[#b9ffeb]"><MapPin size={20} aria-hidden="true" /></span>
               <div className="min-w-0 text-base leading-6 text-[#e1f1ff] lg:text-lg">
-                <p>KG219 ST, Remera, Kigali, Rwanda</p>
-                <p className="mt-1">PG821+110, Nyagatare, Rwanda</p>
+                <p>Remera, Kigali, Rwanda</p>
+                <p className="mt-1">Nyagatare, Rwanda</p>
               </div>
             </div>
             <a href="tel:+250795975339" className="flex min-w-0 items-start gap-3 text-base leading-6 text-[#e1f1ff] transition hover:text-white lg:text-lg">
               <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-[#083d78] text-[#b9ffeb]"><Phone size={20} aria-hidden="true" /></span>
               <span className="pt-2">+250 795 975 339</span>
-            </a>
-            <a href="tel:4407" className="flex min-w-0 items-start gap-3 text-base leading-6 text-[#e1f1ff] transition hover:text-white lg:text-lg">
-              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-[#083d78] text-[#b9ffeb]"><Headset size={20} aria-hidden="true" /></span>
-              <span className="pt-2">Call Center: 4407</span>
             </a>
             <div className="flex min-w-0 items-start gap-3">
               <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-[#083d78] text-[#b9ffeb]"><Mail size={20} aria-hidden="true" /></span>

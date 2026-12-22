@@ -7,8 +7,9 @@ const PDFDocument = require('pdfkit');
 const QRCode = require('qrcode');
 const sharp = require('sharp');
 
-const MANAGER_ROLES = ['admin', 'school_admin', 'school_director', 'accountant'];
-const ADMIN_APPROVER_ROLES = ['admin', 'school_admin'];
+const MANAGER_ROLES = ['school_admin', 'school_director', 'accountant'];
+const BUDGET_ADMIN_ROLES = ['school_admin', 'school_director'];
+const ADMIN_APPROVER_ROLES = ['school_admin'];
 const BUDGET_UPLOAD_DIRECTORY = path.join(__dirname, 'uploads', 'budget-management');
 const DOCUMENT_TYPES = {
   'application/pdf': '.pdf',
@@ -712,7 +713,7 @@ function createBudgetRouter({
         return res.status(409).json({ error: 'Only pending expenses can be cancelled. Approved or paid expenses require a correction workflow.' });
       }
       if (Number(expense.createdBy) !== Number(req.user.sub)
-        && !['admin', 'school_admin'].includes(req.user.role)) {
+        && !BUDGET_ADMIN_ROLES.includes(req.user.role)) {
         await connection.rollback();
         return res.status(403).json({ error: 'Only the requester or a school administrator can cancel this expense.' });
       }
@@ -968,7 +969,7 @@ function createBudgetRouter({
     });
   });
 
-  router.post('/financial-years', authorize('admin', 'school_admin'), async (req, res) => {
+  router.post('/financial-years', authorize('school_admin'), async (req, res) => {
     const schoolId = schoolIdFor(req, res);
     if (!schoolId) return;
     const name = String(req.body?.name || '').trim();
@@ -1153,7 +1154,7 @@ function createBudgetRouter({
     }
   });
 
-  router.patch('/financial-years/:id', authorize('admin', 'school_admin'), async (req, res) => {
+  router.patch('/financial-years/:id', authorize('school_admin'), async (req, res) => {
     const schoolId = schoolIdFor(req, res);
     if (!schoolId) return;
     const financialYearId = positiveInteger(req.params.id);
@@ -1228,7 +1229,7 @@ function createBudgetRouter({
     }
   });
 
-  router.put('/settings', authorize('admin', 'school_admin'), async (req, res) => {
+  router.put('/settings', authorize('school_admin'), async (req, res) => {
     const schoolId = schoolIdFor(req, res);
     if (!schoolId) return;
     const threshold = Number(req.body?.contingencyThreshold);
@@ -1254,7 +1255,7 @@ function createBudgetRouter({
     res.json({ message: 'Budget contingency threshold updated.', contingencyThreshold: threshold });
   });
 
-  router.post('/categories', authorize('admin', 'school_admin'), async (req, res) => {
+  router.post('/categories', authorize('school_admin'), async (req, res) => {
     const schoolId = schoolIdFor(req, res);
     if (!schoolId) return;
     const name = String(req.body?.name || '').trim();
@@ -1866,7 +1867,7 @@ function createBudgetRouter({
         return res.status(409).json({ error: 'Only draft or rejected budgets can be edited directly. Active budgets require an approved revision.' });
       }
       if (Number(previous.created_by) !== Number(req.user.sub)
-        && !['admin', 'school_admin'].includes(req.user.role)) {
+        && !BUDGET_ADMIN_ROLES.includes(req.user.role)) {
         await connection.rollback();
         return res.status(403).json({ error: 'Only the creator or a school finance administrator can edit this draft.' });
       }
@@ -2446,7 +2447,7 @@ function createBudgetRouter({
           recordType: 'budget',
           recordId: budgetId, recordReference: budget.reference,
           eventType: 'budget_approval_required',
-          message: `Budget ${budget.reference} requires ${nextStatus === 'pending_administrator' ? 'admin' : APPROVAL_ROLE_BY_STATUS[nextStatus]} approval.`,
+          message: `Budget ${budget.reference} requires ${nextStatus === 'pending_administrator' ? 'school_admin' : APPROVAL_ROLE_BY_STATUS[nextStatus]} approval.`,
         });
       }
       await connection.commit();
@@ -2836,10 +2837,10 @@ function createBudgetRouter({
       await notifyRoles(connection, {
         schoolId, roles: ['school_admin'], recordType: 'expense', recordId: inserted.insertId,
         recordReference: expenseReference, eventType: 'expense_approval_required',
-        message: `Expense ${expenseReference} requires school administrator approval.`,
+        message: `Expense ${expenseReference} requires Headteacher approval.`,
       });
       await connection.commit();
-      res.status(201).json({ id: inserted.insertId, reference: expenseReference, message: 'Expense submitted for school administrator approval.' });
+      res.status(201).json({ id: inserted.insertId, reference: expenseReference, message: 'Expense submitted for Headteacher approval.' });
     } catch (error) {
       await connection.rollback();
       throw error;
@@ -2849,7 +2850,7 @@ function createBudgetRouter({
   });
 
   router.post('/expenses/:id/approval', authorize(...MANAGER_ROLES), async (req, res) => {
-    if (!ADMIN_APPROVER_ROLES.includes(req.user.role)) return res.status(403).json({ error: 'Only an authorized school administrator may approve budget expenses.' });
+    if (!BUDGET_ADMIN_ROLES.includes(req.user.role)) return res.status(403).json({ error: 'Only an authorized school administrator may approve budget expenses.' });
     const schoolId = schoolIdFor(req, res);
     if (!schoolId) return;
     const expenseId = positiveInteger(req.params.id);
@@ -2944,7 +2945,7 @@ function createBudgetRouter({
         schoolId, userId: expense.created_by, recordType: 'expense', recordId: expenseId,
         recordReference: expense.expense_reference,
         eventType: decision === 'approved' ? 'expense_approved' : 'expense_rejected',
-        message: `Expense ${expense.expense_reference} was ${decision} by the school administrator${comments ? `: ${comments}` : '.'}`,
+        message: `Expense ${expense.expense_reference} was ${decision} by the Headteacher${comments ? `: ${comments}` : '.'}`,
       });
       await connection.commit();
       res.json({ message: `Expense ${decision}.`, status });
@@ -3018,7 +3019,7 @@ function createBudgetRouter({
     }
   });
 
-  router.post('/payments/:id/reversal', authorize('admin', 'school_admin', 'accountant'), async (req, res) => {
+  router.post('/payments/:id/reversal', authorize('school_admin', 'accountant'), async (req, res) => {
     const schoolId = schoolIdFor(req, res);
     if (!schoolId) return;
     const paymentId = positiveInteger(req.params.id);
@@ -3168,7 +3169,7 @@ function createBudgetRouter({
     const [pendingApprovers] = pendingRole === 'school_admin'
       ? await pool.query(`
         SELECT full_name AS approverName, role
-        FROM users WHERE school_id = ? AND role IN ('admin', 'school_admin') AND is_active = TRUE
+        FROM users WHERE school_id = ? AND role = 'school_admin' AND is_active = TRUE
         ORDER BY full_name, id`,
       [schoolId])
       : pendingRole

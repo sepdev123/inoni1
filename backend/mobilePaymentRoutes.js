@@ -320,7 +320,7 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
     const callbackUrl = process.env.AFRICASTALKING_CALLBACK_URL;
     const callbackSecret = process.env.AFRICASTALKING_CALLBACK_SECRET;
     if (!apiKey || !productName || !callbackUrl || !callbackSecret) {
-      return res.status(503).json({ error: 'Mobile payments are not configured. Contact the school administrator.' });
+      return res.status(503).json({ error: 'Mobile payments are not configured. Contact the Headteacher.' });
     }
     let parsedCallbackUrl;
     try {
@@ -777,8 +777,8 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
     res.json({ transaction: transactions[0] });
   });
 
-  router.post('/storage/checkout', requireAuth, authorize('admin'), async (req, res) => {
-    if (!['admin', 'school_admin', 'school_director'].includes(req.user.role)
+  router.post('/storage/checkout', requireAuth, authorize('school_admin'), async (req, res) => {
+    if (!['school_admin', 'school_director'].includes(req.user.role)
       || req.user.storageAccess !== true
       || Number(req.user.storageSchoolId) !== Number(req.user.schoolId ?? req.user.school_id)) {
       return res.status(401).json({ error: 'Verify the storage access OTP before making a payment.' });
@@ -813,8 +813,8 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
     });
   });
 
-  router.get('/storage/transactions/:id', requireAuth, authorize('admin'), async (req, res) => {
-    if (!['admin', 'school_admin', 'school_director'].includes(req.user.role)
+  router.get('/storage/transactions/:id', requireAuth, authorize('school_admin'), async (req, res) => {
+    if (!['school_admin', 'school_director'].includes(req.user.role)
       || req.user.storageAccess !== true
       || Number(req.user.storageSchoolId) !== Number(req.user.schoolId ?? req.user.school_id)) {
       return res.status(401).json({ error: 'Verify the storage access OTP before viewing payment status.' });

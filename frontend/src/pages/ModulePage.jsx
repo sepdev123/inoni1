@@ -71,7 +71,7 @@ export default function ModulePage({ page, user, t, onBack }) {
       setSaving(false);
     }
   };
-  const canAdd = ['admin', 'dos'].includes(user?.role) && ['academics', 'notices', 'documents', 'news'].includes(page);
+  const canAdd = ['school_admin', 'school_director', 'dos'].includes(user?.role) && ['academics', 'notices', 'documents', 'news'].includes(page);
   if (page === 'students') return <StudentListModule rows={rows} loading={loading} error={error} t={t} onBack={onBack} />;
   if (page === 'admissions') return <AdmissionsReviewModule rows={rows} loading={loading} error={error} t={t} onBack={onBack} />;
   const isNewsOrDocuments = page === 'news' || page === 'documents';

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, ArrowLeft, CheckCircle2, GraduationCap, Mail, Phone, Search, ShieldCheck, Trash2, UserRoundPen, Users, X } from 'lucide-react';
+import { AlertCircle, ArrowLeft, CheckCircle2, GraduationCap, Mail, Phone, Search, ShieldCheck, Trash2, UserPlus, UserRoundPen, Users, X } from 'lucide-react';
+import OverviewMetricCard from '../components/OverviewMetricCard';
 import api from '../lib/api';
 
 export default function ParentManagementPage({ user, onBack }) {
@@ -12,6 +13,12 @@ export default function ParentManagementPage({ user, onBack }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkAdmission, setLinkAdmission] = useState('');
+  const [linkStudent, setLinkStudent] = useState(null);
+  const [linkSlots, setLinkSlots] = useState([]);
+  const [linkForm, setLinkForm] = useState({ parentRole: '', fullName: '', email: '', phone: '', password: '', isPrimary: false });
+  const [linkLoading, setLinkLoading] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -91,6 +98,50 @@ export default function ParentManagementPage({ user, onBack }) {
     }
   };
 
+  const loadLinkPrefill = async () => {
+    if (!linkAdmission.trim()) return setError('Enter a student admission number.');
+    setLinkLoading(true);
+    setError('');
+    try {
+      const { data } = await api.post('/parents/prefill', { admissionNumber: linkAdmission.trim() });
+      setLinkStudent(data.student);
+      setLinkSlots(data.slots || []);
+    } catch (requestError) {
+      setLinkStudent(null);
+      setLinkSlots([]);
+      setError(requestError.response?.data?.error || 'Unable to load student parent details.');
+    } finally {
+      setLinkLoading(false);
+    }
+  };
+
+  const chooseLinkSlot = (slot) => {
+    setLinkForm((current) => ({ ...current, parentRole: slot.role, fullName: slot.name || '', email: slot.email || '', phone: slot.phone || '', isPrimary: Boolean(slot.primary) }));
+  };
+
+  const submitLink = async (event) => {
+    event.preventDefault();
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      await api.post('/parents/link', {
+        admissionNumber: linkAdmission.trim(),
+        ...linkForm,
+      });
+      setNotice('Parent account linked successfully.');
+      setLinkOpen(false);
+      setLinkStudent(null);
+      setLinkSlots([]);
+      setLinkForm({ parentRole: '', fullName: '', email: '', phone: '', password: '', isPrimary: false });
+      await load();
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || 'Unable to link parent account.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return <div className="parent-management-page space-y-6">
     <button onClick={onBack} className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-cyan-800 transition hover:text-cyan-950"><ArrowLeft size={17} />Back</button>
     <header className="parent-management-hero inoni-page-heading relative overflow-hidden rounded-3xl p-6 text-white shadow-xl sm:p-8">
@@ -101,6 +152,7 @@ export default function ParentManagementPage({ user, onBack }) {
           <h1 className="inoni-page-heading-title font-display">Parents and linked students</h1>
           <p className="inoni-page-heading-description max-w-2xl">{readOnly ? 'Review parent contacts, linked students and fee payments.' : 'Manage parent accounts, review linked students and keep contact details current.'}</p>
         </div>
+        {!readOnly && <button type="button" onClick={() => setLinkOpen(true)} className="inline-flex items-center gap-2 rounded-xl bg-teal-300 px-4 py-3 text-sm font-bold text-[#17333d]"><UserPlus size={18} />Link parent</button>}
         {readOnly && <span className="inline-flex w-fit items-center gap-2 rounded-full border border-white/15 bg-white/10 px-4 py-2 text-sm font-bold text-teal-100"><ShieldCheck size={17} />Read-only access</span>}
       </div>
     </header>
@@ -109,6 +161,29 @@ export default function ParentManagementPage({ user, onBack }) {
       {error ? <AlertCircle size={19} className="mt-0.5 shrink-0" /> : <CheckCircle2 size={19} className="mt-0.5 shrink-0" />}
       <span className="flex-1">{error || notice}</span>
       <button type="button" aria-label="Dismiss message" onClick={() => { setError(''); setNotice(''); }} className="rounded-lg p-1 hover:bg-black/5"><X size={17} /></button>
+    </div>}
+
+    {linkOpen && <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/50 p-4">
+      <form onSubmit={submitLink} className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl">
+        <div className="flex items-start justify-between gap-4">
+          <div><p className="text-xs font-bold uppercase tracking-widest text-cyan-700">Staff fallback</p><h2 className="mt-1 font-display text-xl font-bold text-slate-900">Link parent to student</h2></div>
+          <button type="button" onClick={() => setLinkOpen(false)} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><X size={20} /></button>
+        </div>
+        <div className="mt-5 grid gap-3 sm:grid-cols-[1fr_auto]">
+          <input value={linkAdmission} onChange={(event) => setLinkAdmission(event.target.value)} placeholder="Student admission number" className="rounded-xl border border-slate-200 px-4 py-3 text-sm" />
+          <button type="button" onClick={loadLinkPrefill} disabled={linkLoading} className="rounded-xl bg-cyan-700 px-4 py-3 text-sm font-bold text-white disabled:opacity-50">{linkLoading ? 'Loading...' : 'Load details'}</button>
+        </div>
+        {linkStudent && <p className="mt-3 rounded-xl bg-cyan-50 px-4 py-3 text-sm text-cyan-900">Student: <b>{linkStudent.fullName}</b> ({linkStudent.admissionNumber})</p>}
+        {linkSlots.length > 0 && <div className="mt-4 grid gap-2 sm:grid-cols-3">{linkSlots.map((slot) => <button type="button" key={slot.role} disabled={slot.linked} onClick={() => chooseLinkSlot(slot)} className={`rounded-xl border p-3 text-left text-sm ${linkForm.parentRole === slot.role ? 'border-cyan-600 bg-cyan-50' : 'border-slate-200'} disabled:opacity-50`}><b className="capitalize">{slot.role}</b>{slot.primary ? ' · Primary' : ''}<span className="block text-xs text-slate-500">{slot.linked ? 'Already linked' : slot.name || 'No application name'}</span></button>)}</div>}
+        <div className="mt-5 grid gap-3 sm:grid-cols-2">
+          <label className="grid gap-1 text-xs font-bold text-slate-600">Full name<input value={linkForm.fullName} onChange={(event) => setLinkForm((current) => ({ ...current, fullName: event.target.value }))} required className="rounded-xl border border-slate-200 px-3 py-3 text-sm font-normal" /></label>
+          <label className="grid gap-1 text-xs font-bold text-slate-600">Email<input type="email" value={linkForm.email} onChange={(event) => setLinkForm((current) => ({ ...current, email: event.target.value }))} className="rounded-xl border border-slate-200 px-3 py-3 text-sm font-normal" /></label>
+          <label className="grid gap-1 text-xs font-bold text-slate-600">Phone<input value={linkForm.phone} onChange={(event) => setLinkForm((current) => ({ ...current, phone: event.target.value }))} className="rounded-xl border border-slate-200 px-3 py-3 text-sm font-normal" /></label>
+          <label className="grid gap-1 text-xs font-bold text-slate-600">Password (new account)<input type="password" value={linkForm.password} onChange={(event) => setLinkForm((current) => ({ ...current, password: event.target.value }))} className="rounded-xl border border-slate-200 px-3 py-3 text-sm font-normal" /></label>
+          <label className="sm:col-span-2 flex items-center gap-2 text-sm font-semibold text-slate-700"><input type="checkbox" checked={linkForm.isPrimary} onChange={(event) => setLinkForm((current) => ({ ...current, isPrimary: event.target.checked }))} />Primary parent/main contact (optional)</label>
+        </div>
+        <div className="mt-5 flex justify-end gap-3"><button type="button" onClick={() => setLinkOpen(false)} className="rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold text-slate-600">Cancel</button><button disabled={saving || !linkForm.parentRole} className="rounded-xl bg-cyan-700 px-4 py-3 text-sm font-bold text-white disabled:opacity-50">{saving ? 'Linking...' : 'Create/link parent'}</button></div>
+      </form>
     </div>}
 
     <section aria-label="Parent account summary" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -180,10 +255,8 @@ export default function ParentManagementPage({ user, onBack }) {
 }
 
 function Metric({ icon: Icon, label, value, detail, tone }) {
-  return <article className={`parent-metric-card parent-metric-card--${tone}`}>
-    <div className="parent-metric-card__content"><span className="parent-metric-card__icon"><Icon size={23} strokeWidth={2.2} /></span><span><span className="block text-sm font-bold text-slate-600">{label}</span><span className="mt-1 block font-display text-3xl font-bold leading-none text-slate-900 sm:text-4xl">{value}</span></span></div>
-    <p className="mt-5 border-t border-slate-100 pt-4 text-sm text-slate-500">{detail}</p>
-  </article>;
+  const toneName = tone === 'purple' ? 'violet' : tone === 'green' ? 'emerald' : tone === 'orange' ? 'amber' : 'blue';
+  return <OverviewMetricCard label={label} value={value} detail={detail} icon={Icon} tone={toneName} />;
 }
 
 function EditField({ label, onChange, ...props }) {

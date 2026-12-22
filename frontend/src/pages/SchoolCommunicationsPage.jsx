@@ -5,8 +5,8 @@ import api from '../lib/api';
 const initial = { title: '', messageType: 'announcement', audienceRole: 'parent', audienceScope: 'all', className: '', selectedUserId: '', startsAt: '', endsAt: '', body: '' };
 
 export default function SchoolCommunicationsPage({ user, onBack }) {
-  const manager = ['admin', 'dos', 'doc'].includes(user?.role);
-  const canClose = ['admin', 'dos'].includes(user?.role);
+  const manager = ['school_admin', 'dos', 'doc'].includes(user?.role);
+  const canClose = ['school_admin', 'dos'].includes(user?.role);
   const [form, setForm] = useState(initial);
   const [file, setFile] = useState(null);
   const [classes, setClasses] = useState([]);

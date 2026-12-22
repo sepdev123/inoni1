@@ -35,7 +35,7 @@ function createGradingRouter({ pool, requireAuth, authorize, getReportQueue = ()
         res.json({ years });
     });
 
-    router.get('/results-dashboard', authorize('dos', 'admin'), async (req, res) => {
+    router.get('/results-dashboard', authorize('dos', 'school_admin'), async (req, res) => {
         const schoolId = await resolveSchoolId(pool, req, res);
         if (!schoolId) return;
         const academicYearId = positiveInteger(req.query.academicYearId);
@@ -168,7 +168,7 @@ function createGradingRouter({ pool, requireAuth, authorize, getReportQueue = ()
         });
     });
 
-    router.get('/settings', authorize('teacher', 'dos', 'admin'), async (req, res) => {
+    router.get('/settings', authorize('teacher', 'dos', 'school_admin', 'school_director'), async (req, res) => {
         const schoolId = await resolveSchoolId(pool, req, res);
         if (!schoolId) return;
         const [[school]] = await pool.query(`SELECT pass_mark_threshold AS passMarkThreshold
@@ -176,7 +176,7 @@ function createGradingRouter({ pool, requireAuth, authorize, getReportQueue = ()
         res.json({ passMarkThreshold: Number(school.passMarkThreshold) });
     });
 
-    router.get('/classes', authorize('teacher', 'dos', 'admin'), async (req, res) => {
+    router.get('/classes', authorize('teacher', 'dos', 'school_admin', 'school_director'), async (req, res) => {
         const schoolId = await resolveSchoolId(pool, req, res);
         if (!schoolId) return;
         const teacherFilter = req.user.role === 'teacher' ? 'AND ta.teacher_id = ?' : '';
@@ -189,7 +189,7 @@ function createGradingRouter({ pool, requireAuth, authorize, getReportQueue = ()
         res.json({ classes });
     });
 
-    router.get('/years/:yearId/classes/:classId/subjects', authorize('teacher', 'dos', 'admin'), async (req, res) => {
+    router.get('/years/:yearId/classes/:classId/subjects', authorize('teacher', 'dos', 'school_admin', 'school_director'), async (req, res) => {
         const schoolId = await resolveSchoolId(pool, req, res);
         if (!schoolId) return;
         const yearId = positiveInteger(req.params.yearId);
@@ -209,7 +209,7 @@ function createGradingRouter({ pool, requireAuth, authorize, getReportQueue = ()
         res.json({ subjects });
     });
 
-    router.put('/subjects/:subjectId/coefficient', authorize('dos', 'admin'), async (req, res) => {
+    router.put('/subjects/:subjectId/coefficient', authorize('dos', 'school_admin', 'school_director'), async (req, res) => {
         const schoolId = await resolveSchoolId(pool, req, res);
         if (!schoolId) return;
         const subjectId = positiveInteger(req.params.subjectId);
@@ -230,7 +230,7 @@ function createGradingRouter({ pool, requireAuth, authorize, getReportQueue = ()
         res.json({ subjectId, coefficient, message: 'Subject coefficient saved.' });
     });
 
-    router.get('/gradebook', authorize('teacher', 'dos', 'admin'), async (req, res) => {
+    router.get('/gradebook', authorize('teacher', 'dos', 'school_admin', 'school_director'), async (req, res) => {
         const schoolId = await resolveSchoolId(pool, req, res);
         if (!schoolId) return;
         const classId = positiveInteger(req.query.classId);
@@ -273,7 +273,7 @@ function createGradingRouter({ pool, requireAuth, authorize, getReportQueue = ()
         });
     });
 
-    router.get('/term-results', authorize('dos', 'admin'), async (req, res) => {
+    router.get('/term-results', authorize('dos', 'school_admin', 'school_director'), async (req, res) => {
         const schoolId = await resolveSchoolId(pool, req, res);
         if (!schoolId) return;
         const classId = positiveInteger(req.query.classId);
@@ -290,7 +290,7 @@ function createGradingRouter({ pool, requireAuth, authorize, getReportQueue = ()
         res.json({ results });
     });
 
-    router.post('/assessments', authorize('teacher', 'dos', 'admin'), async (req, res) => {
+    router.post('/assessments', authorize('teacher', 'dos', 'school_admin', 'school_director'), async (req, res) => {
         const schoolId = await resolveSchoolId(pool, req, res);
         if (!schoolId) return;
         const classId = positiveInteger(req.body?.classId);
@@ -331,7 +331,7 @@ function createGradingRouter({ pool, requireAuth, authorize, getReportQueue = ()
         res.status(201).json({ id: created.insertId, message: 'Assessment created.' });
     });
 
-    router.post('/marks', authorize('teacher', 'dos', 'admin'), async (req, res) => {
+    router.post('/marks', authorize('teacher', 'dos', 'school_admin', 'school_director'), async (req, res) => {
         const schoolId = await resolveSchoolId(pool, req, res);
         if (!schoolId) return;
         const result = await saveMark(pool, req.user, schoolId, req.body);
@@ -339,7 +339,7 @@ function createGradingRouter({ pool, requireAuth, authorize, getReportQueue = ()
         res.json({ mark: result.mark, message: 'Mark saved.' });
     });
 
-    router.put('/settings', authorize('dos', 'admin'), async (req, res) => {
+    router.put('/settings', authorize('dos', 'school_admin', 'school_director'), async (req, res) => {
         const schoolId = await resolveSchoolId(pool, req, res);
         if (!schoolId) return;
         const threshold = Number(req.body?.passMarkThreshold);
@@ -350,7 +350,7 @@ function createGradingRouter({ pool, requireAuth, authorize, getReportQueue = ()
         res.json({ passMarkThreshold: threshold, message: 'Pass mark threshold updated.' });
     });
 
-    router.post('/approve-term', authorize('dos', 'admin'), async (req, res) => {
+    router.post('/approve-term', authorize('dos', 'school_admin', 'school_director'), async (req, res) => {
         const schoolId = await resolveSchoolId(pool, req, res);
         if (!schoolId) return;
         const classId = positiveInteger(req.body?.classId);
@@ -460,7 +460,7 @@ function createGradingRouter({ pool, requireAuth, authorize, getReportQueue = ()
         }
     });
 
-    router.post('/process-annual-results', authorize('dos', 'admin'), async (req, res) => {
+    router.post('/process-annual-results', authorize('dos', 'school_admin', 'school_director'), async (req, res) => {
         const schoolId = await resolveSchoolId(pool, req, res);
         if (!schoolId) return;
         const classId = positiveInteger(req.body?.classId);
@@ -537,7 +537,7 @@ function createGradingRouter({ pool, requireAuth, authorize, getReportQueue = ()
         }
     });
 
-    router.get('/annual-results', authorize('dos', 'admin'), async (req, res) => {
+    router.get('/annual-results', authorize('dos', 'school_admin', 'school_director'), async (req, res) => {
         const schoolId = await resolveSchoolId(pool, req, res);
         if (!schoolId) return;
         const classId = positiveInteger(req.query.classId);
@@ -629,7 +629,7 @@ function createGradingRouter({ pool, requireAuth, authorize, getReportQueue = ()
         });
     });
 
-    router.post('/reports/generate', authorize('dos', 'admin'), async (req, res) => {
+    router.post('/reports/generate', authorize('dos', 'school_admin', 'school_director'), async (req, res) => {
         const schoolId = await resolveSchoolId(pool, req, res);
         if (!schoolId) return;
         const classId = positiveInteger(req.body?.classId);
@@ -649,7 +649,7 @@ function createGradingRouter({ pool, requireAuth, authorize, getReportQueue = ()
         res.status(202).json({ message: 'Report cards queued for generation.', reportGeneration: queued });
     });
 
-    router.get('/reports/download.zip', authorize('dos', 'admin'), async (req, res) => {
+    router.get('/reports/download.zip', authorize('dos', 'school_admin', 'school_director'), async (req, res) => {
         const schoolId = await resolveSchoolId(pool, req, res);
         if (!schoolId) return;
         const classId = positiveInteger(req.query.classId);
@@ -759,7 +759,7 @@ async function hasClassSubjectAccess(pool, user, schoolId, classId, subjectId) {
 }
 
 async function canViewStudent(pool, user, schoolId, studentId) {
-    if (user.role === 'dos' || user.role === 'admin' || user.role === 'super_admin') {
+    if (user.role === 'dos' || user.role === 'school_admin' || user.role === 'school_director' || user.role === 'super_admin') {
         const [rows] = await pool.query('SELECT 1 FROM students WHERE id = ? AND school_id = ?', [studentId, schoolId]);
         return rows.length > 0;
     }
@@ -785,7 +785,7 @@ async function canViewStudent(pool, user, schoolId, studentId) {
 async function resolveSchoolId(pool, req, res) {
     const userSchoolId = positiveInteger(req.user.schoolId ?? req.user.school_id);
     const explicitSchoolId = positiveInteger(req.headers['x-school-id'] ?? req.query.schoolId);
-    const schoolId = userSchoolId || (['admin', 'super_admin'].includes(req.user.role) ? explicitSchoolId : null);
+    const schoolId = req.user.role === 'super_admin' ? explicitSchoolId : userSchoolId;
     if (!schoolId) {
         res.status(403).json({ error: 'Select a school before using academic grading.' });
         return null;

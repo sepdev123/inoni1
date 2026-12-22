@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import api from '../lib/api';
-import MetricCard from '../components/MetricCard';
+import OverviewMetricCard from '../components/OverviewMetricCard';
 import {
     Calendar, Plus, Loader2, CheckCircle, Clock, Lock, ChevronRight,
     Award, GraduationCap, Users, RefreshCcw, AlertTriangle, X,
@@ -59,7 +59,7 @@ const toApiYearForm = (form) => ({
 });
 
 const AcademicYear = ({ user, t = {} }) => {
-    const isAdminOrDirector = ['admin', 'dos', 'super_admin'].includes(user?.role);
+    const isAdminOrDirector = ['school_admin', 'school_director', 'dos', 'super_admin'].includes(user?.role);
     const canCloseYear = user?.role === 'super_admin';
     const [loading, setLoading] = useState(true);
     const [years, setYears] = useState([]);
@@ -1084,7 +1084,7 @@ const AcademicYear = ({ user, t = {} }) => {
 };
 
 /* ─── small components ───────────────────────────────────────── */
-const StatCard = ({ icon: Icon, label, value, color }) => <MetricCard icon={Icon} label={label} value={value} color={color} />;
+const StatCard = ({ icon: Icon, label, value, color }) => <OverviewMetricCard label={label} value={value} icon={Icon} tone={color?.includes('emerald') ? 'emerald' : color?.includes('amber') ? 'amber' : 'blue'} />;
 
 const SummaryPill = ({ label, value, color }) => (
     <div className={`rounded-xl p-3 font-bold text-center ${color}`}>

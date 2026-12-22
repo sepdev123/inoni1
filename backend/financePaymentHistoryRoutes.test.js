@@ -32,7 +32,7 @@ function createRouter(pool, options = {}) {
     requireAuth: (_req, _res, next) => next(),
     authorize: () => (_req, _res, next) => next(),
     getEffectiveSchoolId: (user) => user.schoolId ?? null,
-    isPlatformAdminRole: (role) => role === 'admin',
+    isPlatformAdminRole: (role) => role === 'super_admin',
     sendPermissionEmail: async () => true,
     publicAppUrl: 'https://school.example',
     schoolLogoDirectory: path.join(os.tmpdir(), 'fkams-test-uploads', 'schools'),

@@ -36,7 +36,7 @@ function createRouter(pool, helpers = {}) {
     requireAuth: (_req, _res, next) => next(),
     authorize: () => (_req, _res, next) => next(),
     getEffectiveSchoolId: (user) => user.schoolId,
-    isPlatformAdminRole: (role) => role === 'admin',
+    isPlatformAdminRole: (role) => role === 'super_admin',
     sendPermissionEmail: async () => true,
     sendWhatsAppNotification: async () => ({ sent: true }),
     publicAppUrl: 'https://school.example',

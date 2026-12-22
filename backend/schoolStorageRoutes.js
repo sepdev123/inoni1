@@ -2,7 +2,7 @@ const crypto = require('node:crypto');
 const jwt = require('jsonwebtoken');
 const express = require('express');
 
-const STORAGE_ROLES = new Set(['admin', 'school_admin', 'school_director']);
+const STORAGE_ROLES = new Set(['school_admin', 'school_director']);
 const OTP_MAX_ATTEMPTS = 5;
 const OTP_TTL_MINUTES = 5;
 

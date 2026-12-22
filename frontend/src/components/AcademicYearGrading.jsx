@@ -36,7 +36,7 @@ export default function AcademicYearGrading({ role }) {
     const socketRef = useRef(null);
     const timersRef = useRef(new Map());
     const roomRef = useRef('');
-    const dosRole = role === 'dos' || role === 'admin';
+    const dosRole = role === 'dos' || role === 'school_admin' || role === 'school_director';
     const chosenAssessment = useMemo(
         () => gradebook.assessments.find((assessment) => String(assessment.id) === String(assessmentId)),
         [assessmentId, gradebook.assessments],
@@ -422,8 +422,7 @@ export default function AcademicYearGrading({ role }) {
         <section className="rounded-3xl bg-gradient-to-br from-[#17333d] via-[#175365] to-[#168594] p-6 text-white shadow-xl">
             <div className="flex flex-wrap items-start justify-between gap-4">
                 <div><p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-200">Academic year grading</p>
-                    <h2 className="mt-2 font-display text-2xl font-bold sm:text-3xl">Term marks, approvals and annual results</h2>
-                    <p className="mt-2 text-sm text-slate-200">Assessment marks are saved live and synced from this device when the connection returns.</p></div>
+                    <h2 className="mt-2 font-display text-2xl font-bold sm:text-3xl">Term marks, approvals and annual results</h2></div>
                 <p className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-2 text-xs font-bold">
                     {connected ? <Wifi size={16} /> : <WifiOff size={16} />}
                     {connected ? 'Live connection' : 'Offline / reconnecting'}
@@ -464,7 +463,6 @@ export default function AcademicYearGrading({ role }) {
                         className="mt-1 block w-40 rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal" />
                 </label>
                 <button className="inline-flex items-center gap-2 rounded-lg bg-cyan-700 px-4 py-2 text-sm font-bold text-white"><Save size={15} /> Save threshold</button>
-                <span className="pb-2 text-xs text-slate-500">{selectedYear?.name || 'Select academic year'} · equally weighted terms</span>
             </form>
             <div className="flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-white p-4">
                 <button disabled={busy || gradebook.locked || !classId || !yearId}
@@ -486,7 +484,6 @@ export default function AcademicYearGrading({ role }) {
                     className="mt-1 block w-40 rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal" />
             </label>
             <button className="rounded-lg border border-cyan-200 px-4 py-2 text-sm font-bold text-cyan-800">Save coefficient</button>
-            <span className="pb-2 text-xs text-slate-500">Cannot be changed after a term using this subject is approved.</span>
         </form>}
 
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -537,15 +534,11 @@ export default function AcademicYearGrading({ role }) {
                     </tbody>
                 </table>
             </div>
-            <p className="border-t border-slate-100 px-4 py-3 text-xs text-slate-500">
-                Assessment weights for a subject must total 100% before DOS approval. Marks are saved after 1.5 seconds of inactivity or immediately when leaving a mark cell.
-            </p>
         </section>
 
         {dosRole && <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-4">
-                <div><h3 className="font-display text-lg font-bold text-slate-800">{TERMS.find((item) => item.value === term)?.label} results</h3>
-                    <p className="text-sm text-slate-500">Ranked by coefficient-weighted total after approval.</p></div>
+                <div><h3 className="font-display text-lg font-bold text-slate-800">{TERMS.find((item) => item.value === term)?.label} results</h3></div>
                 <div className="flex flex-wrap gap-2">
                     {gradebook.locked && <button onClick={() => generateReports(term)} disabled={busy}
                         className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-bold text-slate-700 disabled:opacity-50">Generate term PDFs</button>}
@@ -570,8 +563,7 @@ export default function AcademicYearGrading({ role }) {
 
         {dosRole && <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-4">
-                <div><h3 className="font-display text-lg font-bold text-slate-800">Annual results</h3>
-                    <p className="text-sm text-slate-500">Term averages carry equal weight; promotion uses the school threshold.</p></div>
+                <div><h3 className="font-display text-lg font-bold text-slate-800">Annual results</h3></div>
                 <div className="flex flex-wrap gap-2">
                     {term === 'TERM_3' && <button onClick={() => generateReports('ANNUAL')} disabled={busy || !annualResults.length}
                         className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-bold text-slate-700 disabled:opacity-50">Generate annual PDFs</button>}

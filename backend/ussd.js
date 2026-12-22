@@ -381,11 +381,11 @@ async function handlePermission({ segments, callerPhone, rw, label, pool, runWit
       await pool.query(`
         INSERT INTO notifications (recipient_id, channel, title, message, sent_at)
         SELECT id, 'in_app', 'Permission request submitted', ?, NOW()
-        FROM users WHERE role IN ('admin', 'dos') AND is_active = TRUE AND school_id = ?`,
+        FROM users WHERE role IN ('school_admin', 'dos') AND is_active = TRUE AND school_id = ?`,
       [message, student.schoolId]);
       if (typeof sendNotificationToUser === 'function') {
         const [admins] = await pool.query(
-          "SELECT id FROM users WHERE role IN ('admin', 'dos') AND is_active = TRUE AND school_id = ?",
+          "SELECT id FROM users WHERE role IN ('school_admin', 'dos') AND is_active = TRUE AND school_id = ?",
           [student.schoolId],
         );
         void Promise.allSettled(admins.map((admin) => sendNotificationToUser({

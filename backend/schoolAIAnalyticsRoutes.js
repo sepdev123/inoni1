@@ -1,9 +1,9 @@
 const express = require('express');
 
-const managementRoles = ['admin', 'school_director', 'school_admin', 'dos', 'doc'];
+const managementRoles = ['school_admin', 'school_director', 'dos', 'doc'];
 const attendanceRoles = [...managementRoles, 'teacher', 'parent'];
 const mathRoles = [...attendanceRoles, 'student'];
-const predictiveRoles = ['admin', 'school_director', 'school_admin', 'dos'];
+const predictiveRoles = ['school_admin', 'school_director', 'dos'];
 const learningRoles = [...mathRoles, 'accountant', 'librarian', 'security_guard'];
 const knowledgeReviewRoles = [...managementRoles, 'teacher'];
 const AI_ENGINE_URL = (process.env.AI_ENGINE_URL || 'http://localhost:8001').replace(/\/+$/, '');
@@ -669,7 +669,7 @@ function createSchoolAIAnalyticsRouter({ pool, requireAuth, authorize, teacherCa
         const [schoolLeads] = await connection.query(
           `SELECT id FROM users
            WHERE school_id = ? AND is_active = TRUE
-             AND role IN ('admin', 'school_director', 'school_admin', 'dos', 'doc')`,
+             AND role IN ('school_admin', 'school_director', 'dos', 'doc')`,
           [schoolId],
         );
         const [teacherRows] = await connection.query(

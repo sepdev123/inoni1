@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { BadgeCheck, Banknote, CalendarClock, CircleAlert, CreditCard, RefreshCw, ShieldCheck } from 'lucide-react';
+import OverviewMetricCard from '../components/OverviewMetricCard';
 import api from '../lib/api';
 
 const currency = (value) => `${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })} RWF`;
@@ -13,7 +14,7 @@ export default function SchoolSettlementAccountsPage({ user }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const canSubmit = ['admin', 'school_director', 'school_admin'].includes(user?.role);
+  const canSubmit = ['school_admin', 'school_director'].includes(user?.role);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -95,7 +96,7 @@ export default function SchoolSettlementAccountsPage({ user }) {
 }
 
 function Metric({ title, value, icon: Icon }) {
-  return <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><span className="grid h-10 w-10 place-items-center rounded-xl bg-cyan-50 text-cyan-800"><Icon size={18} /></span><p className="mt-4 text-[11px] font-semibold text-slate-500">{title}</p><p className="mt-1 text-lg font-black">{value}</p></article>;
+  return <OverviewMetricCard label={title} value={value} icon={Icon} tone="cyan" />;
 }
 
 function Status({ status }) {

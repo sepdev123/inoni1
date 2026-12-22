@@ -39,7 +39,7 @@ const blobDataUrl = (blob) => new Promise((resolve, reject) => {
   reader.readAsDataURL(blob);
 });
 const prettyDate = (value) => value ? new Date(value).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '—';
-const roleName = (role) => role === 'dos' ? 'Director of Studies (DOS)' : role === 'admin' ? 'Administrator' : 'Authorized school administrator';
+const roleName = (role) => role === 'dos' ? 'Director of Studies (DOS)' : role === 'school_admin' ? 'Headteacher' : 'Authorized school leader';
 
 function svgLines(value, x, y, maxLength, maxLines, className) {
   const words = String(value || '').split(/\s+/);

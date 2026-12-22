@@ -469,7 +469,7 @@ function createSchoolSettlementAccountRouter(pool, requireAuth) {
 
   router.post('/account', async (req, res) => {
     if (!['school_director', 'school_admin'].includes(req.user.role)) {
-      return res.status(403).json({ error: 'Only the school director or school admin can submit a payout account.' });
+      return res.status(403).json({ error: 'Only the school director or Headteacher can submit a payout account.' });
     }
     const providerName = String(req.body?.providerName || '').trim();
     const accountHolderName = String(req.body?.accountHolderName || '').trim();

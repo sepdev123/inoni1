@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, BarChart3, Boxes, FileText, Landmark, Plus, Printer, RefreshCw, TrendingDown, TrendingUp, Users, WalletCards } from 'lucide-react';
 import InventoryPage from '../InventoryPage';
+import OverviewMetricCard from '../../components/OverviewMetricCard';
 import api from '../../lib/api';
 import { notifyToast } from '../../lib/toastEvents';
 
-const MANAGER_ROLES = ['admin', 'super_admin', 'school_admin', 'school_director', 'dos', 'accountant'];
+const MANAGER_ROLES = ['school_admin', 'super_admin', 'school_director', 'dos', 'accountant'];
 const money = (value) => `${Number(value || 0).toLocaleString()} RWF`;
 
 function requestErrorMessage(requestError, fallback) {
@@ -32,13 +33,8 @@ function currentAcademicYear() {
 }
 
 function Metric({ title, value, icon, tone }) {
-  const tones = {
-    blue: 'bg-blue-50 text-blue-700',
-    emerald: 'bg-emerald-50 text-emerald-700',
-    rose: 'bg-rose-50 text-rose-700',
-    amber: 'bg-amber-50 text-amber-700',
-  };
-  return <article className="school-supply-metric relative overflow-hidden rounded-2xl border border-cyan-100 bg-white p-5 shadow-sm transition hover:shadow-md sm:p-6"><span className="absolute inset-x-0 top-0 h-1 bg-cyan-700" /><div className={`grid h-12 w-12 place-items-center rounded-xl ${tones[tone] || tones.blue}`}>{icon}</div><p className="mt-5 text-xs font-bold uppercase tracking-wide text-slate-500">{title}</p><p className="mt-2 break-words text-2xl font-black text-[#17333d]">{value}</p></article>;
+  const Icon = () => icon;
+  return <OverviewMetricCard label={title} value={value} icon={Icon} tone={tone} />;
 }
 
 function Table({ columns, rows, empty }) {

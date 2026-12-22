@@ -5,6 +5,7 @@ import {
   Coins, Edit3, FileText, Package, Plus, RefreshCw, Search, Trash2, Truck,
   Utensils, Users, WalletCards, Landmark, TrendingDown, TrendingUp, X,
 } from 'lucide-react';
+import OverviewMetricCard from '../../components/OverviewMetricCard';
 import api from '../../lib/api';
 
 const MEALS = ['Breakfast', 'Lunch', 'Dinner'];
@@ -72,23 +73,7 @@ function Input({ label, children, className = '' }) {
 }
 
 function MetricCard({ icon: Icon, label, value, note, tone = 'cyan' }) {
-  const tones = {
-    cyan: 'bg-cyan-50 text-cyan-700',
-    emerald: 'bg-emerald-50 text-emerald-700',
-    amber: 'bg-amber-50 text-amber-700',
-    rose: 'bg-rose-50 text-rose-700',
-    violet: 'bg-violet-50 text-violet-700',
-    blue: 'bg-blue-50 text-blue-700',
-  };
-  return <article className="feeding-metric relative overflow-hidden rounded-2xl border border-cyan-100 bg-white p-5 shadow-sm transition hover:shadow-md sm:p-6">
-    <span className="absolute inset-x-0 top-0 h-1 bg-cyan-700" />
-    <div className="flex items-center justify-between gap-3">
-      <span className={`grid h-12 w-12 place-items-center rounded-xl ${tones[tone]}`}><Icon size={21} /></span>
-      <span className="text-right text-xs font-semibold uppercase tracking-wide text-slate-500">{note}</span>
-    </div>
-    <p className="mt-5 break-words text-2xl font-black tracking-tight text-[#17333d] sm:text-3xl">{value}</p>
-    <p className="mt-1 text-sm font-semibold text-slate-600">{label}</p>
-  </article>;
+  return <OverviewMetricCard label={label} value={value} note={note} icon={Icon} tone={tone} />;
 }
 
 function FeedingFinanceChart({ expected, paid, overdue, label = 'Expected total' }) {
@@ -324,7 +309,7 @@ function WeeklyPlanForm({ weekStart, plans, onSubmit, onClose, busy }) {
 export default function FeedingManagementPage({ user, t, onBack, activePage, onNavigate }) {
   const isParent = user?.role === 'parent';
   const isTeacher = user?.role === 'teacher';
-  const canManageFinance = ['admin', 'school_admin', 'school_director', 'dos', 'accountant'].includes(user?.role);
+  const canManageFinance = ['school_admin', 'school_director', 'dos', 'accountant'].includes(user?.role);
   const initialSection = isParent
     ? ['feeding-parent', 'feeding-parent-finance', 'feeding-parent-plans'].includes(activePage) ? activePage : 'feeding-parent'
     : activePage === 'feeding' && isTeacher ? 'feeding-daily'
