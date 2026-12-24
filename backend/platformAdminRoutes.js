@@ -100,7 +100,7 @@ function validateAcademicYearPayload(body) {
   const name = String(body?.name || '').trim();
   const startDate = String(body?.startDate || '').trim();
   const endDate = String(body?.endDate || '').trim();
-  const terms = Array.isArray(body?.terms) ? body.terms.slice(0, 3) : [];
+  const terms = Array.isArray(body?.terms) ? body.terms : [];
   if (!name || name.length > 20) return { error: 'Academic year name is required and must be at most 20 characters.' };
   if (!isValidIsoDate(startDate) || !isValidIsoDate(endDate) || endDate <= startDate) {
     return { error: 'Enter valid academic year start and end dates.' };
@@ -194,10 +194,13 @@ const financeRowsCte = `
         ELSE COALESCE(linked_parents.names, 'Not recorded')
       END AS "payerName",
       mobile.phone_number AS "payerPhone",
-      CASE WHEN mobile.id IS NOT NULL THEN 'Africa''s Talking'
+      CASE WHEN mobile.id IS NOT NULL THEN
+        CASE WHEN mobile.provider_external_id IS NOT NULL THEN 'KitovuPay' ELSE 'Africa''s Talking' END
         ELSE COALESCE(recorder.full_name, append_event.actor_name, 'Not captured')
       END AS "recordedBy",
-      NULL::TEXT AS "cancelledBy", NULL::TEXT AS "providerStatus"
+      NULL::TEXT AS "cancelledBy", NULL::TEXT AS "providerStatus",
+      mobile.provider_external_id AS "providerExternalId",
+      mobile.provider_description AS "providerDescription"
     FROM ledger_entries ledger
     JOIN students student ON student.id = ledger.student_id
     LEFT JOIN schools school ON school.id = COALESCE(ledger.payment_school_id, student.school_id)
@@ -227,10 +230,13 @@ const financeRowsCte = `
       COALESCE(payment.completed_at, payment.initiated_at) AS "occurredAt",
       COALESCE(payer.full_name, 'Public Mobile Money payer') AS "payerName",
       payment.phone_number AS "payerPhone",
-      'Africa''s Talking'::TEXT AS "recordedBy",
+      CASE WHEN payment.provider_external_id IS NOT NULL THEN 'KitovuPay'
+        ELSE 'Africa''s Talking' END AS "recordedBy",
       CASE WHEN LOWER(COALESCE(payment.provider_status, '')) IN ('cancelled', 'canceled')
         THEN 'Provider callback (actor not supplied)' ELSE NULL END AS "cancelledBy",
-      payment.provider_status AS "providerStatus"
+      payment.provider_status AS "providerStatus",
+      payment.provider_external_id AS "providerExternalId",
+      payment.provider_description AS "providerDescription"
     FROM mobile_payment_transactions payment
     JOIN students student ON student.id = payment.student_id
     JOIN schools school ON school.id = payment.school_id
@@ -247,7 +253,9 @@ const financeRowsCte = `
       NULL::TEXT AS "payerPhone",
       COALESCE(append_event.actor_name, 'Not captured') AS "recordedBy",
       COALESCE(event.actor_name, 'Not captured') AS "cancelledBy",
-      NULL::TEXT AS "providerStatus"
+      NULL::TEXT AS "providerStatus",
+      NULL::TEXT AS "providerExternalId",
+      NULL::TEXT AS "providerDescription"
     FROM platform_finance_payment_events event
     LEFT JOIN schools school ON school.id = event.school_id
     LEFT JOIN students student ON student.id = event.student_id
@@ -1167,7 +1175,11 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, st
         await connection.rollback();
         return res.status(409).json({ error: 'That academic year already exists.' });
       }
-      if (year.setCurrent) await connection.query('UPDATE academic_years SET is_current = FALSE, status = CASE WHEN status = \'active\' THEN \'planning\' ELSE status END');
+      const [[currentYear]] = await connection.query('SELECT id FROM academic_years WHERE is_current = TRUE LIMIT 1');
+      if (currentYear) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'Close and archive the current academic year before creating its successor.' });
+      }
       const [created] = await connection.query(`INSERT INTO academic_years
         (name, start_date, end_date, status, is_current, created_by)
         VALUES (?, ?, ?, ?, ?, ?)`,
@@ -1201,14 +1213,20 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, st
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
-      const [[year]] = await connection.query('SELECT id, name FROM academic_years WHERE id = ? LIMIT 1', [yearId]);
+      const [[year]] = await connection.query('SELECT id, name, status FROM academic_years WHERE id = ? LIMIT 1', [yearId]);
       if (!year) {
         await connection.rollback();
         return res.status(404).json({ error: 'Academic year not found.' });
       }
-      await connection.query(`UPDATE academic_years
-        SET is_current = FALSE,
-            status = CASE WHEN status = 'active' THEN 'planning' ELSE status END`);
+      if (year.status === 'closed') {
+        await connection.rollback();
+        return res.status(409).json({ error: 'A closed academic year cannot be made current.' });
+      }
+      const [[currentYear]] = await connection.query('SELECT id FROM academic_years WHERE is_current = TRUE LIMIT 1');
+      if (currentYear && Number(currentYear.id) !== yearId) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'Close and archive the current academic year before switching years.' });
+      }
       await connection.query(`UPDATE academic_years
         SET is_current = TRUE, status = 'active'
         WHERE id = ?`, [yearId]);
@@ -1230,42 +1248,65 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, st
     if (!Number.isSafeInteger(yearId) || !Number.isSafeInteger(termId)) {
       return res.status(400).json({ error: 'Valid academic year and term ids are required.' });
     }
-    try {
-      const [result] = await pool.query(`UPDATE academic_year_terms
-        SET status = 'ended' WHERE id = ? AND academic_year_id = ? AND status <> 'ended'`, [termId, yearId]);
-      if (!result.affectedRows) return res.status(404).json({ error: 'Academic term not found or already ended.' });
-      await audit(req, 'academic_term_ended', 'academic_year_term', termId, null, { academicYearId: yearId });
-      return res.json({ message: 'Academic term ended system-wide.' });
-    } catch (error) {
-      console.error('POST /api/platform-admin/academic-years/:yearId/terms/:termId/end failed:', error);
-      return res.status(503).json({ error: 'Unable to end this academic term.' });
-    }
-  });
-
-  router.post('/academic-years/:id/terms/end-all', async (req, res) => {
-    const yearId = Number(req.params.id);
-    if (!Number.isSafeInteger(yearId) || yearId < 1) return res.status(400).json({ error: 'A valid academic year is required.' });
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
-      const [[year]] = await connection.query('SELECT id, name FROM academic_years WHERE id = ? LIMIT 1', [yearId]);
+      const [[year]] = await connection.query(
+        'SELECT id, status, is_current FROM academic_years WHERE id = ? LIMIT 1',
+        [yearId],
+      );
       if (!year) {
         await connection.rollback();
         return res.status(404).json({ error: 'Academic year not found.' });
       }
+      if (year.status !== 'active' || !year.is_current) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'Only terms in the current active system year can be ended.' });
+      }
+      const [[term]] = await connection.query(
+        'SELECT id, term_number, status FROM academic_year_terms WHERE id = ? AND academic_year_id = ? LIMIT 1',
+        [termId, yearId],
+      );
+      if (!term || term.status === 'ended') {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Academic term not found or already ended.' });
+      }
+      const [[termCount]] = await connection.query(
+        'SELECT COUNT(*) AS total FROM academic_year_terms WHERE academic_year_id = ?',
+        [yearId],
+      );
+      if (Number(termCount?.total || 0) !== 3) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'Configure all three academic terms before ending a term.' });
+      }
+      const [[nextTerm]] = await connection.query(
+        "SELECT MIN(term_number) AS term_number FROM academic_year_terms WHERE academic_year_id = ? AND status <> 'ended'",
+        [yearId],
+      );
+      if (Number(term.term_number) !== Number(nextTerm?.term_number)) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'End academic terms in order, starting with Term 1.' });
+      }
       const [result] = await connection.query(`UPDATE academic_year_terms
-        SET status = 'ended' WHERE academic_year_id = ? AND status <> 'ended'`, [yearId]);
-      await audit(req, 'academic_year_terms_ended', 'academic_year', yearId, null,
-        { name: year.name, termsEnded: result.affectedRows }, connection);
+        SET status = 'ended' WHERE id = ? AND academic_year_id = ? AND status <> 'ended'`, [termId, yearId]);
+      if (!result.affectedRows) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Academic term not found or already ended.' });
+      }
+      await audit(req, 'academic_term_ended', 'academic_year_term', termId, null, { academicYearId: yearId }, connection);
       await connection.commit();
-      return res.json({ message: `All terms for ${year.name} were ended system-wide.`, termsEnded: result.affectedRows });
+      return res.json({ message: 'Academic term ended system-wide.' });
     } catch (error) {
       await connection.rollback();
-      console.error('POST /api/platform-admin/academic-years/:id/terms/end-all failed:', error);
-      return res.status(503).json({ error: 'Unable to end academic terms.' });
+      console.error('POST /api/platform-admin/academic-years/:yearId/terms/:termId/end failed:', error);
+      return res.status(503).json({ error: 'Unable to end this academic term.' });
     } finally {
       connection.release();
     }
+  });
+
+  router.post('/academic-years/:id/terms/end-all', async (_req, res) => {
+    return res.status(409).json({ error: 'End system terms individually in order, starting with Term 1.' });
   });
 
   router.get('/dashboard', async (req, res) => {
@@ -2005,7 +2046,7 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, st
           SELECT id, "schoolId", "schoolName", "studentId", "studentName",
             "admissionNumber", category, amount, currency, status, channel,
             reference, "occurredAt", "payerName", "payerPhone", "recordedBy",
-            "cancelledBy", "providerStatus"
+            "cancelledBy", "providerStatus", "providerExternalId", "providerDescription"
           FROM finance_rows ${where}
           ORDER BY "occurredAt" DESC NULLS LAST, id DESC
           LIMIT ? OFFSET ?`, [...values, pageSize, offset]),
@@ -2024,6 +2065,34 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, st
     } catch (error) {
       console.error('GET /api/platform-admin/finance/payments failed:', error);
       return res.status(503).json({ error: 'Unable to load platform payment records.' });
+    }
+  });
+
+  router.patch('/finance/payments/:paymentId/cancel', async (req, res) => {
+    const paymentId = String(req.params.paymentId || '').replace(/^mobile:/, '');
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(paymentId)) {
+      return res.status(400).json({ error: 'Choose a valid mobile payment attempt.' });
+    }
+    const reason = String(req.body?.reason || '').trim().slice(0, 500);
+    try {
+      const [result, rows] = await pool.query(`UPDATE mobile_payment_transactions
+        SET status = 'failed',
+          provider_status = 'Cancelled',
+          provider_description = ?,
+          completed_at = CURRENT_TIMESTAMP,
+          updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?::UUID AND status IN ('pending', 'review_required')
+        RETURNING id, school_id AS "schoolId", status, provider_status AS "providerStatus"`,
+      [reason || 'Cancelled by Super Admin', paymentId]);
+      if (!result.affectedRows) {
+        return res.status(409).json({ error: 'Only pending or review-required mobile attempts can be cancelled.' });
+      }
+      await audit(req, 'super_admin_mobile_payment_cancelled', 'mobile_payment_attempt', paymentId,
+        rows[0].schoolId, { reason: reason || null });
+      return res.json({ payment: rows[0], message: 'Mobile payment attempt cancelled locally.' });
+    } catch (error) {
+      console.error(`PATCH /api/platform-admin/finance/payments/${req.params.paymentId}/cancel failed:`, error);
+      return res.status(503).json({ error: 'Unable to cancel the mobile payment attempt.' });
     }
   });
 

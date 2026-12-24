@@ -146,10 +146,6 @@ export default function AdmissionsReviewModule({ rows, loading, error, t, onBack
                         rows={numberedApplications}
                         emptyLabel={t.noData}
                         largeText
-                        headerGroups={[
-                            { label: 'Applicant details', colSpan: 4, className: 'bg-cyan-700' },
-                            { label: 'Review', colSpan: 2, className: 'bg-[#17333d]' },
-                        ]}
                     />}
             </section>
 

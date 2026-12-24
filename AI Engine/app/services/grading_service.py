@@ -79,17 +79,22 @@ class GradingService:
         normalized_reference = self._normalize_text(reference)
         if normalized_response and normalized_reference and normalized_response == normalized_reference:
             ratio = 1.0
+        elif rubric:
+            return self._open_result(
+                0,
+                points,
+                "teacher_review",
+                "A teacher should review this answer because semantic AI grading is unavailable.",
+                ["Compare the answer with the question and marking rubric."],
+                correction_provider="local_fallback",
+            )
         elif normalized_reference:
             reference_terms = set(normalized_reference.split())
             response_terms = set(normalized_response.split())
             overlap = reference_terms & response_terms
             ratio = len(overlap) / len(reference_terms) if reference_terms else 0
         else:
-            content_terms = set()
-            for criterion in rubric:
-                content_terms.update(str(criterion).lower().split())
-            response_terms = set(normalized_response.split())
-            ratio = len(content_terms & response_terms) / len(content_terms) if content_terms else 0
+            ratio = 0
         earned = points if ratio >= 0.85 else round(points * ratio) if ratio >= 0.35 else 0
         status = "correct" if earned == points else "partially_correct" if earned > 0 else "incorrect"
         feedback = (

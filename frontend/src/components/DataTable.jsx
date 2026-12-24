@@ -9,7 +9,7 @@ function isActionColumn(column) {
     || /^actions?$/i.test(String(column.label || '').trim());
 }
 
-export default function DataTable({ columns = [], rows = [], emptyLabel = 'No records to display.', largeText = false, headerGroups = [], showRowActions = true }) {
+export default function DataTable({ columns = [], rows = [], emptyLabel = 'No records to display.', largeText = false, headerGroups = [], showRowActions = true, getRowClassName }) {
   const [selectedRow, setSelectedRow] = useState(null);
   const pagination = useTablePagination(rows.length);
   const hasActionColumn = columns.some(isActionColumn);
@@ -38,7 +38,7 @@ export default function DataTable({ columns = [], rows = [], emptyLabel = 'No re
             <tr>{displayColumns.map((column) => <th className={`whitespace-nowrap px-4 py-3 text-[10px] font-bold uppercase tracking-wide text-white ${isActionColumn(column) ? 'text-center' : ''}`} key={column.key} scope="col">{column.label}</th>)}</tr>
           </thead>
           <tbody className="divide-y divide-slate-200">
-            {visibleRows.length ? visibleRows.map((row, index) => <tr className="transition-colors odd:bg-white even:bg-slate-50 hover:bg-blue-50/70" key={row.id ?? row.uuid ?? pagination.startIndex + index}>
+            {visibleRows.length ? visibleRows.map((row, index) => <tr className={`transition-colors odd:bg-white even:bg-slate-50 hover:bg-blue-50/70 ${getRowClassName?.(row) || ''}`} key={row.id ?? row.uuid ?? pagination.startIndex + index}>
               {displayColumns.map((column) => <td className={`whitespace-nowrap px-4 py-3 text-slate-700 ${isActionColumn(column) ? 'text-center' : ''}`} key={column.key}>
                 {column.key === '__record_actions'
                   ? renderRowActions(row)

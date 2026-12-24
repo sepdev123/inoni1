@@ -1,0 +1,218 @@
+[
+  {
+    "patterns": {
+      "en": ["\\bhow (?:can i|do i) study better\\b", "\\bstudy tips\\b", "\\bhow to study effectively\\b"],
+      "rw": ["\\b(nakwiga neza|kwiga neza|uburyo bwo kwiga)\\b"],
+      "fr": ["\\b(comment mieux étudier|conseils pour étudier)\\b"]
+    },
+    "answers": {
+      "en": "Try studying in short, focused sessions: choose one small goal, put distractions away, explain the idea in your own words, then test yourself without looking at your notes. Take a short break and revisit the topic later.",
+      "rw": "Gerageza kwiga mu bihe bigufi kandi byibanze: hitamo intego imwe nto, irinde ibikurangaza, sobanura igitekerezo mu magambo yawe, hanyuma wibaze utareba mu makaye. Fata akaruhuko gato, wongere usubire kuri iyo ngingo nyuma.",
+      "fr": "Étudiez par courtes séances concentrées : choisissez un petit objectif, éloignez les distractions, expliquez l'idée avec vos mots, puis testez-vous sans regarder vos notes. Faites une courte pause et revoyez le sujet plus tard."
+    }
+  },
+  {
+    "patterns": {
+      "en": ["\\bwhat is photosynthesis\\b", "\\bexplain photosynthesis\\b", "\\bhow do plants make food\\b"],
+      "rw": ["\\bphotosynthesis ni iki\\b", "\\buburyo ibimera bikoramo ibiryo\\b"],
+      "fr": ["\\bqu'est-ce que la photosynthèse\\b", "\\bexplique(?:r)? la photosynthèse\\b"]
+    },
+    "answers": {
+      "en": "Photosynthesis is how green plants use light energy to make sugars from water and carbon dioxide. The process releases oxygen. This is a simple general explanation; your class may use more detailed terms.",
+      "rw": "Photosynthesis (ikorwa ry'ibiribwa n'ibimera hakoreshejwe urumuri) ni uburyo ibimera bibisi bikoresha urumuri kugira ngo bihindure amazi na carbon dioxide mo isukari. Ubu buryo busohora oxygen. Iri ni ibisobanuro rusange byoroshye.",
+      "fr": "La photosynthèse est le processus par lequel les plantes vertes utilisent la lumière pour transformer l'eau et le dioxyde de carbone en sucres. Ce processus libère de l'oxygène. C'est une explication générale et simple."
+    }
+  },
+  {
+    "patterns": {
+      "en": ["\\bwhat is the solar system\\b", "\\bexplain the solar system\\b"],
+      "rw": ["\\bsolar system ni iki\\b", "\\bimibumbe izenguruka izuba\\b"],
+      "fr": ["\\bqu'est-ce que le système solaire\\b", "\\bexplique(?:r)? le système solaire\\b"]
+    },
+    "answers": {
+      "en": "The solar system is the Sun and the objects held by its gravity, including eight planets, their moons, dwarf planets, asteroids, and comets.",
+      "rw": "Solar system ni Izuba n'ibintu bikikije bifashwe n'imbaraga za rukuruzi zarwo. Harimo imibumbe umunani, ukwezi kwayo, imibumbe mito, asteroids na comets.",
+      "fr": "Le système solaire comprend le Soleil et les objets retenus par sa gravité, notamment huit planètes, leurs lunes, des planètes naines, des astéroïdes et des comètes."
+    }
+  },
+  {
+    "patterns": {
+      "en": ["\\bwhat is artificial intelligence\\b", "\\bwhat is ai\\b", "\\bexplain artificial intelligence\\b"],
+      "rw": ["\\bartificial intelligence ni iki\\b", "\\bubwenge buhangano ni iki\\b"],
+      "fr": ["\\bqu'est-ce que l'intelligence artificielle\\b", "\\bexplique(?:r)? l'intelligence artificielle\\b"]
+    },
+    "answers": {
+      "en": "Artificial intelligence (AI) is a broad name for computer systems designed to perform tasks that usually require human abilities, such as recognizing patterns or understanding language. Different AI systems have different limits and can make mistakes.",
+      "rw": "Artificial intelligence (AI) ni izina rusange ry'ikoranabuhanga rya mudasobwa rikora imirimo isaba ubushobozi nk'ubwo abantu bakoresha, urugero kumenya ibyitegererezo cyangwa gusobanukirwa ururimi. Sisitemu zitandukanye zifite ubushobozi n'imbibi zitandukanye, kandi zishobora kwibeshya.",
+      "fr": "L'intelligence artificielle (IA) désigne des systèmes informatiques conçus pour effectuer des tâches qui demandent souvent des capacités humaines, comme reconnaître des formes ou comprendre le langage. Ces systèmes ont des limites et peuvent se tromper."
+    }
+  },
+  {
+    "patterns": {
+      "en": ["\\bhow can i make friends\\b", "\\bhow do i make friends\\b", "\\bmake new friends\\b"],
+      "rw": ["\\b(nabona nte inshuti|nagira nte inshuti|gushaka inshuti)\\b"],
+      "fr": ["\\bcomment se faire des amis\\b", "\\bcomment trouver des amis\\b"]
+    },
+    "answers": {
+      "en": "Start with a friendly greeting, ask about something you both enjoy, and listen with interest. Give the other person time, and respect their boundaries. Good friendships grow gradually.",
+      "rw": "Tangira usuhuza neza, ubaze ku kintu mwembi mukunda, kandi utege amatwi witonze. Ha undi muntu umwanya kandi wubahe imbibi ze. Ubucuti bwiza bukura buhoro buhoro.",
+      "fr": "Commencez par saluer la personne, parlez d'un intérêt commun et écoutez-la avec attention. Laissez-lui du temps et respectez ses limites. Une bonne amitié se construit progressivement."
+    }
+  },
+  {
+    "patterns": {
+      "en": ["\\bhow can i plan my day\\b", "\\bhow do i organize my day\\b", "\\bdaily schedule tips\\b"],
+      "rw": ["\\b(nategura nte umunsi|gutegura gahunda y'umunsi|gahunda y'umunsi)\\b"],
+      "fr": ["\\bcomment organiser ma journée\\b", "\\bcomment planifier ma journée\\b"]
+    },
+    "answers": {
+      "en": "Write down the few things that matter most, estimate how long each may take, and leave some space for breaks or unexpected changes. Start with one manageable task and adjust the plan as needed.",
+      "rw": "Andika ibintu bike by'ingenzi ushaka gukora, ugereranye igihe buri kimwe cyafata, kandi usige umwanya w'akaruhuko cyangwa impinduka zitunguranye. Tangira ku gikorwa kimwe gishoboka, uhindure gahunda uko bikenewe.",
+      "fr": "Notez les quelques tâches les plus importantes, estimez leur durée et gardez du temps pour les pauses ou les imprévus. Commencez par une tâche réalisable et adaptez le programme si nécessaire."
+    }
+  },
+  {
+    "patterns": {
+      "en": ["\\bhow can i save money\\b", "\\bhow do i make a budget\\b", "\\bsaving money tips\\b"],
+      "rw": ["\\b(kuzigama amafaranga|ngena nte amafaranga|gahunda yo kuzigama)\\b"],
+      "fr": ["\\bcomment économiser de l'argent\\b", "\\bcomment faire un budget\\b"]
+    },
+    "answers": {
+      "en": "Keep a simple record of money coming in and going out. Set aside a small amount toward a clear goal when you can, and compare prices before buying. Needs and circumstances differ, so make a plan that fits yours.",
+      "rw": "Andika amafaranga winjiza n'ayo ukoresha. Iyo bishoboka, shyira ku ruhande make yo kugera ku ntego runaka, kandi ugereranye ibiciro mbere yo kugura. Ibyo abantu bakeneye biratandukanye, bityo gahunda uyihuze n'ubushobozi bwawe.",
+      "fr": "Notez simplement l'argent reçu et dépensé. Si possible, mettez une petite somme de côté pour un objectif précis et comparez les prix avant d'acheter. Les besoins varient : adaptez le budget à votre situation."
+    }
+  },
+  {
+    "patterns": {
+      "en": ["\\bhow should i wash my hands\\b", "\\bhandwashing tips\\b", "\\bhow to wash hands properly\\b"],
+      "rw": ["\\b(karaba intoki neza|gukaraba intoki|isuku y'intoki)\\b"],
+      "fr": ["\\bcomment bien se laver les mains\\b", "\\bconseils pour se laver les mains\\b"]
+    },
+    "answers": {
+      "en": "Wet your hands with clean running water, use soap, and rub all hand surfaces—including between fingers and under nails—for about 20 seconds. Rinse and dry with a clean towel or let them air-dry.",
+      "rw": "Nyereza intoki mu mazi meza atemba, ukoreshe isabune, uzihanagure hose—no hagati y'intoki no munsi y'inzara—mu gihe cy'amasegonda nka 20. Zogeshe amazi, uzumishe igitambaro gisukuye cyangwa uzireke zumuke.",
+      "fr": "Mouillez vos mains avec de l'eau propre, utilisez du savon et frottez toutes les surfaces, y compris entre les doigts et sous les ongles, pendant environ 20 secondes. Rincez puis séchez avec une serviette propre ou à l'air libre."
+    }
+  },
+  {
+    "patterns": {
+      "en": ["\\bhow can i stay safe online\\b", "\\bonline safety tips\\b", "\\bprotect my privacy online\\b"],
+      "rw": ["\\b(umutekano kuri internet|kwirinda kuri internet|amakuru y'ibanga kuri internet)\\b"],
+      "fr": ["\\bcomment rester en sécurité en ligne\\b", "\\bconseils de sécurité sur internet\\b"]
+    },
+    "answers": {
+      "en": "Use a strong, different password for each important account, and never share passwords, your home address, or private photos with strangers. Be cautious with unfamiliar links and messages; ask a trusted adult for help if something feels wrong.",
+      "rw": "Koresha ijambo ry'ibanga rikomeye kandi ritandukanye kuri buri konti y'ingenzi. Ntugahe abantu utazi ijambo ry'ibanga, aho utuye cyangwa amafoto y'ibanga. Jya witondera links n'ubutumwa utazi; niba hari ikikubangamiye, saba umuntu mukuru wizewe kugufasha.",
+      "fr": "Utilisez un mot de passe fort et différent pour chaque compte important. Ne partagez jamais vos mots de passe, votre adresse ou des photos privées avec des inconnus. Méfiez-vous des liens et messages inconnus et demandez de l'aide à un adulte de confiance en cas de doute."
+    }
+  },
+  {
+    "patterns": {
+      "en": ["\\bhow do i stay safe around electricity\\b", "\\belectrical safety at home\\b", "\\bsafe around power outlets\\b"],
+      "rw": ["\\b(umutekano w'amashanyarazi|kwirinda amashanyarazi|amashanyarazi mu rugo)\\b"],
+      "fr": ["\\bcomment rester prudent avec l'électricité\\b", "\\bsécurité électrique à la maison\\b"]
+    },
+    "answers": {
+      "en": "Keep electrical devices and outlets away from water. Never touch exposed wires or put objects into sockets. If a cable or appliance looks damaged, stay away and tell a responsible adult rather than trying to repair it yourself.",
+      "rw": "Irinde kwegera amashanyarazi n'ibikoresho byayo amazi. Ntukore ku nsinga zambaye ubusa kandi ntushyire ikintu mu mwenge w'amashanyarazi. Niba insinga cyangwa igikoresho cyangiritse, bikureho maze ubwire umuntu mukuru ubishinzwe; ntukigerageze kugisana wenyine.",
+      "fr": "Gardez les appareils et prises électriques loin de l'eau. Ne touchez jamais un fil dénudé et n'introduisez rien dans une prise. Si un câble ou un appareil semble endommagé, éloignez-vous et prévenez un adulte responsable au lieu d'essayer de le réparer."
+    }
+  },
+  {
+    "patterns": {
+      "en": ["\\bhow can i save water\\b", "\\bhow do i reduce waste\\b", "\\bhelp the environment at home\\b"],
+      "rw": ["\\b(kuzigama amazi|nizigame amazi|kugabanya imyanda|kurengera ibidukikije mu rugo)\\b"],
+      "fr": ["\\bcomment économiser l'eau\\b", "\\bcomment réduire les déchets\\b", "\\baider l'environnement à la maison\\b"]
+    },
+    "answers": {
+      "en": "Turn off the tap when you are not using the water, reuse suitable items where practical, and sort waste for recycling when local services accept it. Small habits can help, and local recycling rules may differ.",
+      "rw": "Funga robine igihe udakoresha amazi, ongera ukoreshe ibintu bibikwiriye aho bishoboka, kandi utandukanye imyanda ijyanwa mu gutunganywa iyo serivisi zo mu gace utuyemo zibikora. Amategeko yo gutunganya imyanda ashobora gutandukana.",
+      "fr": "Fermez le robinet lorsque vous n'utilisez pas l'eau, réutilisez certains objets lorsque c'est possible et triez les déchets si les services locaux les recyclent. Les consignes de recyclage peuvent varier selon l'endroit."
+    }
+  },
+  {
+    "patterns": {
+      "en": ["\\bhow can i apologize\\b", "\\bwhat should i do after an argument\\b", "\\bhow do i solve a disagreement\\b"],
+      "rw": ["\\b(nasaba nte imbabazi|nakora iki nyuma yo gutongana|gukemura amakimbirane)\\b"],
+      "fr": ["\\bcomment présenter mes excuses\\b", "\\bque faire après une dispute\\b", "\\bcomment résoudre un désaccord\\b"]
+    },
+    "answers": {
+      "en": "Wait until everyone is calm, listen to the other person's view, and explain your own without insults. If you caused harm, give a sincere apology and ask how to make things better. If anyone feels unsafe, get help from a trusted adult.",
+      "rw": "Tegereza ko buri wese atuza, utege amatwi uko undi abibona, nawe usobanure ibyawe utamutuka. Niba wamukoshereje, musabe imbabazi zivuye ku mutima kandi umubaze icyo wakora kugira ngo ibintu bisubire neza. Niba hari utari mu mutekano, saba umuntu mukuru wizewe gufasha.",
+      "fr": "Attendez que chacun soit calme, écoutez le point de vue de l'autre et exprimez le vôtre sans insultes. Si vous avez fait du mal, présentez des excuses sincères et demandez comment arranger les choses. Si quelqu'un ne se sent pas en sécurité, demandez l'aide d'un adulte de confiance."
+    }
+  },
+  {
+    "patterns": {
+      "en": ["\\bhow (?:can i|do i) cross (?:the )?road safely\\b", "\\broad crossing safety\\b"],
+      "rw": ["\\b(kwambuka umuhanda neza|kwambuka umuhanda mu mutekano)\\b"],
+      "fr": ["\\bcomment traverser la route en sécurité\\b", "\\bcomment traverser une rue prudemment\\b"]
+    },
+    "answers": {
+      "en": "Use a marked crossing when available. Stop at the edge, look both ways, listen, and wait until traffic has stopped and the way is clear. Keep your phone away while crossing; children should cross with a trusted adult.",
+      "rw": "Koresha ahabugenewe kwambukira igihe bihari. Hagarara ku nkombe, reba impande zombi, utege amatwi, utegereze ko imodoka zihagaze kandi inzira ikaba itekanye. Irinde kureba telefoni uri kwambuka; abana bajyane n'umuntu mukuru bizeye.",
+      "fr": "Utilisez un passage piéton lorsqu'il y en a un. Arrêtez-vous au bord, regardez des deux côtés, écoutez et attendez que la circulation soit arrêtée et que la voie soit libre. Éloignez votre téléphone en traversant; les enfants devraient être accompagnés d'un adulte de confiance."
+    }
+  },
+  {
+    "patterns": {
+      "en": ["\\bwhat should i do if i get lost\\b", "\\bwhat to do if i am lost\\b"],
+      "rw": ["\\bnkoze iki (nimbura|nabuze)\\b", "\\bnibura mu ruhame\\b"],
+      "fr": ["\\bque faire si je me perds\\b", "\\bque faire si je suis perdu\\b"]
+    },
+    "answers": {
+      "en": "Stay in a safe, visible public place. Contact your trusted adult or ask an employee in an official uniform for help. Do not leave with someone you do not know; if you are in immediate danger, call the local emergency service.",
+      "rw": "Guma ahantu hahurira abantu kandi hagaragara, hatekanye. Hamagara umuntu mukuru wizeye cyangwa usabe ubufasha umukozi wambaye imyenda imuranga ku kazi. Ntugende n'umuntu utazi; niba uri mu kaga ako kanya, hamagara ubutabazi bwo mu gace urimo.",
+      "fr": "Restez dans un lieu public, visible et sûr. Contactez un adulte de confiance ou demandez de l'aide à un employé en uniforme officiel. Ne partez pas avec quelqu'un que vous ne connaissez pas; en cas de danger immédiat, appelez les services d'urgence locaux."
+    }
+  },
+  {
+    "patterns": {
+      "en": ["\\bhow do i keep food safe\\b", "\\bfood hygiene at home\\b", "\\bhow to store food safely\\b"],
+      "rw": ["\\b(isuku y'ibiryo|kurinda ibiryo kwangirika|kubika ibiryo neza)\\b"],
+      "fr": ["\\bcomment garder les aliments sains\\b", "\\bhygiène alimentaire à la maison\\b", "\\bcomment conserver les aliments\\b"]
+    },
+    "answers": {
+      "en": "Wash your hands and use clean surfaces and utensils. Keep raw meat separate from ready-to-eat food, cook food thoroughly, and refrigerate perishable food promptly. Follow local food-safety guidance when available.",
+      "rw": "Karaba intoki kandi ukoreshe ameza n'ibikoresho bisukuye. Tandukanya inyama mbisi n'ibiryo biteguye kuribwa, uteke ibiryo bishye neza, kandi ushyire ibiribwa byangirika vuba ahakonje bidatinze. Kurikiza amabwiriza y'isuku y'ibiribwa yo mu gace urimo.",
+      "fr": "Lavez-vous les mains et utilisez des surfaces et ustensiles propres. Séparez la viande crue des aliments prêts à manger, faites bien cuire les aliments et réfrigérez rapidement ceux qui se conservent au froid. Suivez les consignes locales de sécurité alimentaire."
+    }
+  },
+  {
+    "patterns": {
+      "en": ["\\bhow should i pack my school bag\\b", "\\bwhat should i pack for school\\b", "\\bprepare my school bag\\b"],
+      "rw": ["\\b(gutegura igikapu cy'ishuri|gutegura ibikoresho by'ishuri|ibyo njyana ku ishuri)\\b"],
+      "fr": ["\\bcomment préparer mon sac d'école\\b", "\\bquoi mettre dans mon sac d'école\\b"]
+    },
+    "answers": {
+      "en": "Check your timetable or homework list, pack only the books and supplies needed for the next day, and make sure your water bottle is clean. Packing in the evening can make the morning less rushed; avoid carrying unnecessary weight.",
+      "rw": "Reba ingengabihe cyangwa urutonde rw'imikoro, ushyiremo ibitabo n'ibikoresho uzakenera ku munsi ukurikira, kandi urebe ko icupa ry'amazi risukuye. Gutegura nimugoroba bishobora gutuma mu gitondo utihuta; irinde kwikorera ibiremereye bitari ngombwa.",
+      "fr": "Consultez votre emploi du temps ou la liste des devoirs, prenez seulement les livres et fournitures nécessaires pour le lendemain et vérifiez que votre bouteille d'eau est propre. Préparer le sac le soir peut éviter la précipitation; ne portez pas de poids inutile."
+    }
+  },
+  {
+    "patterns": {
+      "en": ["\\bhow can i keep my room tidy\\b", "\\bhow do i organize my room\\b", "\\btips for cleaning my room\\b"],
+      "rw": ["\\b(gutunganya icyumba|gusukura icyumba|kugira icyumba gisukuye)\\b"],
+      "fr": ["\\bcomment garder ma chambre rangée\\b", "\\bcomment organiser ma chambre\\b", "\\bconseils pour ranger ma chambre\\b"]
+    },
+    "answers": {
+      "en": "Start with one small area. Put rubbish in the bin, return items to their usual places, and separate laundry from clean clothes. A short daily tidy-up can make larger clean-ups easier; ask for help with heavy or unsafe items.",
+      "rw": "Tangira ku gace gato. Shyira imyanda mu gatebo, subiza ibintu aho bisanzwe bibikwa, kandi utandukanye imyenda ikeneye kumesa n'isukuye. Gutunganya akanya gato buri munsi bishobora koroshya isuku nini; saba ubufasha ku bintu biremereye cyangwa biteje akaga.",
+      "fr": "Commencez par une petite zone. Mettez les déchets à la poubelle, remettez les objets à leur place et séparez le linge sale des vêtements propres. Quelques minutes de rangement chaque jour facilitent le grand nettoyage; demandez de l'aide pour les objets lourds ou dangereux."
+    }
+  },
+  {
+    "patterns": {
+      "en": ["\\bhow can i ask for help\\b", "\\bhow do i ask an adult for help\\b", "\\bi need help but don't know how to ask\\b"],
+      "rw": ["\\b(nasaba nte ubufasha|nabwira nte umuntu mukuru ko nkeneye ubufasha|ukeneye ubufasha)\\b"],
+      "fr": ["\\bcomment demander de l'aide\\b", "\\bcomment demander de l'aide à un adulte\\b"]
+    },
+    "answers": {
+      "en": "Choose someone you trust and tell them clearly what is happening and what kind of help you need. You can start with, “I need help with…” If the first person cannot help, try another trusted adult; if you are in immediate danger, contact local emergency services.",
+      "rw": "Hitamo umuntu wizeye, umubwire neza ibiri kuba n'ubufasha ukeneye. Ushobora gutangira uti: “Nkeneye ubufasha kuri…”. Niba uwa mbere atagufashije, gerageza undi muntu mukuru wizeye; niba uri mu kaga ako kanya, hamagara ubutabazi bwo mu gace urimo.",
+      "fr": "Choisissez une personne de confiance et expliquez clairement ce qui se passe et l'aide dont vous avez besoin. Vous pouvez commencer par : « J'ai besoin d'aide pour… ». Si cette personne ne peut pas vous aider, adressez-vous à un autre adulte de confiance; en cas de danger immédiat, contactez les services d'urgence locaux."
+    }
+  }
+]

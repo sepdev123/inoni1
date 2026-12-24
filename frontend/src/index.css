@@ -3379,16 +3379,19 @@ table {
     border-collapse: separate;
     border-spacing: 0;
     border-radius: 0.75rem;
-    font-size: 0.75rem;
+    font-size: 0.875rem;
 }
 
 table thead th {
     background-color: #1f527d !important;
     border-color: rgb(255 255 255 / 12%) !important;
     color: #fff !important;
-    font-size: 0.625rem;
+    height: 3.25rem;
+    padding: 0.75rem 1rem !important;
+    font-size: 0.8125rem !important;
     font-weight: 700;
-    letter-spacing: 0.045em;
+    line-height: 1.25;
+    letter-spacing: 0.035em;
     text-transform: uppercase;
 }
 
@@ -3402,7 +3405,153 @@ table tbody tr:hover {
 
 table tbody td {
     color: #475569;
-    font-size: 0.75rem;
+    height: 3.75rem;
+    padding: 0.875rem 1rem !important;
+    font-size: 0.875rem;
+    line-height: 1.35;
+}
+
+.inoni-table-pagination,
+.inoni-data-table + footer,
+footer.inoni-table-pagination {
+    min-height: 4.25rem;
+    font-size: 0.875rem;
+}
+
+.inoni-table-pagination select {
+    min-height: 2.5rem;
+    min-width: 7rem;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+.inoni-table-pagination button {
+    width: 2.5rem;
+    height: 2.5rem;
+}
+
+.inoni-admin-page-content .inoni-table-pagination,
+.inoni-dos-page-content .inoni-table-pagination,
+.inoni-teacher-page-content .inoni-table-pagination,
+.inoni-doc-page-content .inoni-table-pagination,
+.inoni-accountant-page-content .inoni-table-pagination,
+.inoni-doctor-page-content .inoni-table-pagination,
+.inoni-parent-page-content .inoni-table-pagination,
+.inoni-student-page-content .inoni-table-pagination,
+.inoni-security-guard-page-content .inoni-table-pagination,
+.inoni-librarian-page-content .inoni-table-pagination,
+.inoni-super-admin-page-content .inoni-table-pagination {
+    min-height: 4.25rem;
+    background: #fff;
+    color: #475569;
+    font-size: 0.875rem;
+}
+
+/* Shared table system: all screens use the same readable header and row scale. */
+table th,
+table td {
+    line-height: 1.35 !important;
+}
+
+table thead th {
+    height: 3.25rem !important;
+    padding: 0.75rem 1rem !important;
+    background-color: #1f527d !important;
+    border-color: rgb(255 255 255 / 12%) !important;
+    color: #fff !important;
+    font-size: 0.8125rem !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.035em !important;
+    text-transform: uppercase;
+}
+
+table tbody td {
+    height: 3.75rem !important;
+    padding: 0.875rem 1rem !important;
+    color: #475569 !important;
+    font-size: 0.875rem !important;
+    vertical-align: middle;
+}
+
+table tbody tr:nth-child(even) {
+    background-color: #f5f8fb !important;
+}
+
+table tbody tr:hover {
+    background-color: #eaf3fb !important;
+}
+
+table tbody td button,
+table tbody td a {
+    font-size: 0.875rem !important;
+}
+
+/* Apply the shared table scale inside every dashboard role wrapper. */
+.inoni-admin-page-content table,
+.inoni-dos-page-content table,
+.inoni-teacher-page-content table,
+.inoni-doc-page-content table,
+.inoni-accountant-page-content table,
+.inoni-doctor-page-content table,
+.inoni-parent-page-content table,
+.inoni-student-page-content table,
+.inoni-security-guard-page-content table,
+.inoni-librarian-page-content table,
+.inoni-super-admin-page-content table {
+    font-size: 0.875rem !important;
+}
+
+.inoni-admin-page-content table thead th,
+.inoni-dos-page-content table thead th,
+.inoni-teacher-page-content table thead th,
+.inoni-doc-page-content table thead th,
+.inoni-accountant-page-content table thead th,
+.inoni-doctor-page-content table thead th,
+.inoni-parent-page-content table thead th,
+.inoni-student-page-content table thead th,
+.inoni-security-guard-page-content table thead th,
+.inoni-librarian-page-content table thead th,
+.inoni-super-admin-page-content table thead th,
+table thead th {
+    height: 3.25rem !important;
+    padding: 0.75rem 1rem !important;
+    background: #1f527d !important;
+    color: #fff !important;
+    font-size: 0.8125rem !important;
+}
+
+.inoni-admin-page-content table tbody td,
+.inoni-dos-page-content table tbody td,
+.inoni-teacher-page-content table tbody td,
+.inoni-doc-page-content table tbody td,
+.inoni-accountant-page-content table tbody td,
+.inoni-doctor-page-content table tbody td,
+.inoni-parent-page-content table tbody td,
+.inoni-student-page-content table tbody td,
+.inoni-security-guard-page-content table tbody td,
+.inoni-librarian-page-content table tbody td,
+.inoni-super-admin-page-content table tbody td,
+table tbody td {
+    height: 3.75rem !important;
+    padding: 0.875rem 1rem !important;
+    color: #475569 !important;
+    font-size: 0.875rem !important;
+}
+
+.inoni-admin-page-content table tbody td *:not(svg),
+.inoni-dos-page-content table tbody td *:not(svg),
+.inoni-teacher-page-content table tbody td *:not(svg),
+.inoni-doc-page-content table tbody td *:not(svg),
+.inoni-accountant-page-content table tbody td *:not(svg),
+.inoni-doctor-page-content table tbody td *:not(svg),
+.inoni-parent-page-content table tbody td *:not(svg),
+.inoni-student-page-content table tbody td *:not(svg),
+.inoni-security-guard-page-content table tbody td *:not(svg),
+.inoni-librarian-page-content table tbody td *:not(svg),
+.inoni-super-admin-page-content table tbody td *:not(svg),
+table tbody td *:not(svg) {
+    font-size: 0.875rem !important;
 }
 
 .theme-dark table tbody tr:nth-child(even) {

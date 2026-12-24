@@ -97,6 +97,23 @@ Super Admins can open **School Settlement Management** to review school collecti
 
 This module does **not** initiate payouts or run an automatic scheduler. A prepared settlement reserves recorded School Fees against duplicate inclusion, but remains pending until Super Admin records an externally verified bank/provider result and reference. Only then is it reported as successful and in-app/email/WhatsApp notifications are attempted for the school's director, admins, accountants and Super Admins. The existing Africa's Talking integration is Mobile Checkout for collection, not a configured school payout API. An UrubutoPay staging base URL alone is also not a payout contract: its authenticated bank/wallet endpoints, callback verification and idempotency rules must be supplied and validated before enabling the **Pay** action. Until then the dashboard keeps Pay disabled and requires manual transfer reconciliation. Test the contracted provider in its sandbox before any production payout.
 
+## Payroll and KitovuPay UAT payout tests
+
+Payroll runs are calculated as drafts, then must be approved by a director/admin before payment actions are available. Migration `194_payroll_kitovu_uat_payouts.sql` stores each employee's selected payout rail and append-only UAT payout attempts; apply it through the normal migration runner before opening the payroll screens. Configure KitovuPay's **UAT** credentials only in `backend/.env`:
+
+```env
+KITOVUPAY_API_KEY=your-uat-api-key
+KITOVUPAY_API_SECRET=your-uat-api-secret
+KITOVUPAY_GATEWAY_BASE_URL=https://gateway.uat.kitovupay.com
+KITOVUPAY_CALLBACK_URL=https://your-public-api.example.com/api/kitovupay/callback
+KITOVUPAY_CALLBACK_SECRET=generate-a-long-random-secret
+PAYROLL_BANK_ENCRYPTION_KEY=generate-a-different-long-random-secret
+```
+
+The payroll payout endpoint rejects any gateway host other than the exact KitovuPay UAT hostname. The backend builds its callback at `/api/payroll/kitovu-callback` and adds the configured callback token. Keep the public API reachable over HTTPS and configure the provider callback accordingly. Never put provider credentials or callback secrets in the frontend or commit them. Configure a separate `PAYROLL_BANK_ENCRYPTION_KEY` before saving payout accounts. If existing payout accounts were encrypted using the `JWT_SECRET` fallback, changing the encryption key makes those saved accounts unreadable; re-enter each account before changing keys.
+
+An accountant may submit a UAT request for one employee on an approved run once its scheduled pay date arrives. Select each employee's Bank of Kigali, MTN Mobile Money, or Airtel Money rail and enter the matching account/phone. UAT submissions are per employee; pending or ambiguous results must be checked before retrying. An `approved_uat` result is only a provider sandbox result: it is **not** a salary payment, does not update payroll to `paid`, and must not be presented as a real transfer. Recording a separate payment remains a manual action and requires an externally verified transfer/payment reference. The bank CSV export is available only when all employees in the run use Bank of Kigali. UAT test requests should use test staff/accounts only; production credentials and real employee payouts are not supported by this workflow.
+
 ## Parent Mobile Money payments
 
 Parent accounts can use the **Payment** sidebar item to check a linked student's unpaid School Fees, School Feeding, Transport, School Uniform, or School Material balance and request an Africa's Talking Mobile Checkout. Visitors can also select **Pay our school** from the portal or a school's public page and pay without signing in, using only the student's admission number; the school is identified automatically, or inherited from the public school page. If an admission number matches active students at multiple schools, the public checkout asks the visitor to open the school's payment page. Public checkout status access uses a random token whose hash is stored with the transaction; completed anonymous checkouts are written to the same school finance ledgers as parent checkouts. Migration `070_public_mobile_payments.sql` allows the anonymous payer/recorder fields to remain empty rather than attributing the payment to a parent or staff account. Set these backend-only values in `backend/.env`:
@@ -158,7 +175,7 @@ Set these in the Render service's Environment tab. Do not put production secrets
 
 ```env
 NODE_ENV=production
-FRONTEND_ORIGIN=https://your-frontend-domain
+FRONTEND_ORIGIN=https://inoni.rw
 JWT_SECRET=generate-a-long-random-secret
 DB_HOST=your-supabase-pooler-host
 DB_PORT=5432
@@ -168,7 +185,7 @@ DB_NAME=postgres
 DB_SSL=true
 OTP_PROVIDER=smtp
 OTP_CHANNEL=email
-PUBLIC_API_URL=https://your-backend-domain
+PUBLIC_API_URL=https://inoni.rw
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_SECURE=false
@@ -179,6 +196,8 @@ ADMIN_EMAIL=your-real-admin-inbox
 ```
 
 Render supplies `PORT` automatically. `VITE_API_BASE_URL` belongs to the frontend service, not this backend. `ADMIN_EMAIL` must be a real inbox because admin login requires an email OTP; the development placeholder `admin@fkams.local` cannot receive mail. Update the existing admin's email in Supabase or run `npm run seed:admin` with `ADMIN_EMAIL` set. If `/api/health` is healthy but login returns `503`, check `JWT_SECRET` and the backend logs for `[FKAMS SMTP]`; an OTP delivery failure now reports an OTP/SMTP-specific message instead of incorrectly reporting a database connection failure.
+
+The production frontend domain is `https://inoni.rw`. Set the frontend deployment's `VITE_API_BASE_URL` to `https://inoni.rw/api` when the domain routes `/api/*` to this backend; when frontend and backend are deployed separately, use the backend's public HTTPS URL instead and set `PUBLIC_API_URL` to that backend URL.
 
 Admission decisions notify the parent using the submitted phone number or email. Configure the same SMTP settings for email delivery. For SMS delivery, configure `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM`; without a provider, the notification is printed in the backend console. Approved applicants receive their generated admission number as the student login username and a generated temporary password.
 

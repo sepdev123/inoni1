@@ -106,7 +106,7 @@ function newUnits(count) {
 
 export default function TeacherPlanPage({ activePage, user, onNavigate }) {
   const isTeacher = user?.role === 'teacher';
-  const isDosDashboard = user?.role === 'dos' && activePage === 'teacher-plan-dashboard';
+  const isDosDashboard = ['dos', 'school_admin', 'school_director', 'super_admin'].includes(user?.role) && activePage === 'teacher-plan-dashboard';
   const isDosReports = user?.role === 'dos' && activePage === 'teacher-plan-reports';
   const isTeacherReports = isTeacher && activePage === 'teacher-plan-reports';
   const isTestReview = activePage === 'teacher-plan-test-review';
@@ -552,8 +552,8 @@ export default function TeacherPlanPage({ activePage, user, onNavigate }) {
     <main className="space-y-6">
       <header className="inoni-page-heading rounded-3xl p-6 text-white shadow-xl sm:p-8">
         <p className="inoni-page-heading-eyebrow">TEACHER PLAN</p>
-        <h1 className="inoni-page-heading-title mt-3 font-display">{isTeacherReports ? 'Teacher Plan Reports' : isDosReports ? 'Teacher Plan · Reports' : isDosReclamations || (isTeacher && activePage === 'teacher-plan-appeals') ? 'Teacher Plan · Reclamations' : isDocScoring ? 'Teacher Plan · Doc Scoring' : isTestReview ? 'Teacher Plan · Test Review' : isDosDashboard ? 'Teacher Plan · DOS Dashboard' : isReview ? 'Teacher plan review' : activePage === 'teacher-plan-dashboard' ? 'Teacher Plan Dashboard' : 'Teacher plan workspace'}</h1>
-        <p className="inoni-page-heading-description max-w-2xl">{isTeacherReports ? 'View your saved plans, track the latest reclamation decisions, and download or print your reports.' : isDosReports ? 'Generate, view, edit DOS scores, and download reports from saved Teacher Plan data.' : isDosReclamations ? 'Review teacher reclamations, update an affected score when justified, and track the decision history.' : isTeacher && activePage === 'teacher-plan-appeals' ? 'Submit a request for review and track DOS feedback, scores, and the progress of your reclamation.' : isDocScoring ? 'Score teacher plan subtopics, review the saved scoring history, and compare performance using the school’s existing plan indicators.' : isTestReview ? 'Review planned tests, inspect questions and answers, and see student performance using saved school data.' : isDosDashboard ? 'Compare teacher plan performance across your school, then filter by a teacher and subject.' : isReview ? 'Review completed subtopics, score teacher progress, and respond to reclamations.' : 'Plan units, subtopics and tests, then track completion and teaching performance.'}</p>
+        <h1 className="inoni-page-heading-title mt-3 font-display">{isTeacherReports ? 'Teacher Plan Reports' : isDosReports ? 'Teacher Plan · Reports' : isDosReclamations || (isTeacher && activePage === 'teacher-plan-appeals') ? 'Teacher Plan · Reclamations' : isDocScoring ? 'Teacher Plan · Plan Marks Review' : isTestReview ? 'Teacher Plan · Test Review' : isDosDashboard ? 'Teacher Plan Overview' : isReview ? 'Teacher Plan · Subject Preview' : activePage === 'teacher-plan-dashboard' ? 'Teacher Plan Dashboard' : 'Teacher plan workspace'}</h1>
+        <p className="inoni-page-heading-description max-w-2xl">{isTeacherReports ? 'View your saved plans, track the latest reclamation decisions, and download or print your reports.' : isDosReports ? 'Generate, view, edit DOS scores, and download reports from saved Teacher Plan data.' : isDosReclamations ? 'Review teacher reclamations, update an affected score when justified, and track the decision history.' : isTeacher && activePage === 'teacher-plan-appeals' ? 'Submit a request for review and track DOS feedback, scores, and the progress of your reclamation.' : isDocScoring ? 'Review the system-calculated plan score and the DOS marks, feedback, and scoring history.' : isTestReview ? 'Review planned tests, inspect questions and answers, and see student performance using saved school data.' : isDosDashboard ? 'Track each teacher’s lesson planning, prepared tests, and student pass rates in tests and exams.' : isReview ? 'Preview teachers’ plans, including units, subtopics, tests, completion, and scores.' : 'Plan units, subtopics and tests, then track completion and teaching performance.'}</p>
       </header>
 
       {error && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div>}
@@ -1026,6 +1026,33 @@ function ReviewWorkspace({
 
 function DosTeacherPlanDashboard({ plans, teachers, teacherId, onTeacherChange, subjectPlans, planId, onPlanChange, filteredPlans, selectedPlan, planLoading, planError, onViewPlan, onNavigate, loading }) {
   const plannedRows = filteredPlans.filter((item) => item.planId);
+  const outcomeFor = (item) => {
+    const testCount = Number(item.testResultCount || 0) + Number(item.manualTestScoreCount || 0);
+    const testPassed = Number(item.testPassedCount || 0) + Number(item.manualTestPassedCount || 0);
+    const examCount = Number(item.examResultCount || 0);
+    const examPassed = Number(item.examPassedCount || 0);
+    const testRate = testCount ? testPassed / testCount * 100 : null;
+    const examRate = examCount ? examPassed / examCount * 100 : null;
+    const target = Number(item.performancePassTarget || item.passPercentage || 50);
+    const belowTarget = (testRate !== null && testRate < target) || (examRate !== null && examRate < target);
+    return {
+      testCount,
+      testPassed,
+      testRate,
+      examCount,
+      examPassed,
+      examRate,
+      status: belowTarget ? 'Below target' : !item.planId ? 'Plan missing' : testCount || examCount ? 'Meeting target' : 'Waiting for results',
+    };
+  };
+  const assessmentTotals = filteredPlans.reduce((total, item) => {
+    const outcome = outcomeFor(item);
+    total.testCount += outcome.testCount;
+    total.testPassed += outcome.testPassed;
+    total.examCount += outcome.examCount;
+    total.examPassed += outcome.examPassed;
+    return total;
+  }, { testCount: 0, testPassed: 0, examCount: 0, examPassed: 0 });
   const totals = plannedRows.reduce((current, item) => ({
     units: current.units + Number(item.unitCount || 0),
     subtopics: current.subtopics + Number(item.subtopicCount || 0),
@@ -1057,7 +1084,7 @@ function DosTeacherPlanDashboard({ plans, teachers, teacherId, onTeacherChange, 
 
   return <section className="space-y-5">
     <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:flex-row sm:items-end sm:justify-between sm:p-5">
-      <div><h2 className="font-display text-lg font-bold text-slate-800">DOS dashboard</h2><p className="mt-1 text-xs text-slate-500">View all teacher plans, or filter the dashboard by teacher and subject.</p></div>
+      <div><h2 className="font-display text-lg font-bold text-slate-800">Teacher review overview</h2><p className="mt-1 text-xs text-slate-500">Compare lesson planning, test preparation, and recorded student pass rates by teacher and subject.</p></div>
       <div className="grid w-full gap-3 sm:grid-cols-2 sm:justify-end lg:w-auto">
         <label className="block text-xs font-bold text-slate-600">Teacher
           <select value={teacherId} onChange={(event) => onTeacherChange(event.target.value)} className="mt-1.5 w-full min-w-52 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-semibold text-slate-700 outline-none focus:border-[#68b7bd] focus:ring-2 focus:ring-[#d8f0f0]">
@@ -1082,6 +1109,10 @@ function DosTeacherPlanDashboard({ plans, teachers, teacherId, onTeacherChange, 
         <Metric title="Units" value={totals.units} icon={BookOpen} />
         <Metric title="Subtopics" value={totals.subtopics} icon={ListChecks} />
         <Metric title="Tests" value={totals.tests} icon={FileText} />
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Metric title="Student test pass rate" value={assessmentTotals.testCount ? `${Math.round(assessmentTotals.testPassed / assessmentTotals.testCount * 100)}%` : '—'} detail={`${assessmentTotals.testPassed}/${assessmentTotals.testCount} results`} icon={CheckCircle2} />
+        <Metric title="Student exam pass rate" value={assessmentTotals.examCount ? `${Math.round(assessmentTotals.examPassed / assessmentTotals.examCount * 100)}%` : '—'} detail={`${assessmentTotals.examPassed}/${assessmentTotals.examCount} results`} icon={BarChart3} />
       </div>
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_minmax(260px,0.85fr)]">
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -1114,14 +1145,16 @@ function DosTeacherPlanDashboard({ plans, teachers, teacherId, onTeacherChange, 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(280px,0.8fr)]">
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
           <div className="border-b border-slate-100 p-5"><h3 className="font-display font-bold text-slate-800">Teacher Plans</h3><p className="mt-1 text-xs text-slate-500">Plan-level scores and DOS grading progress</p></div>
-          {filteredPlans.length ? <div className="overflow-x-auto"><table className="w-full min-w-[850px] text-left text-xs">
-            <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Teacher</th><th className="px-3 py-3">Subject / class</th><th className="px-3 py-3">Units</th><th className="px-3 py-3">Subtopics</th><th className="px-3 py-3">Tests</th><th className="px-3 py-3">Target</th><th className="px-3 py-3">DOS score</th><th className="px-3 py-3">Grading</th><th className="px-3 py-3">Action</th></tr></thead>
+          {filteredPlans.length ? <div className="overflow-x-auto"><table className="w-full min-w-[1250px] text-left text-xs">
+            <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Teacher</th><th className="px-3 py-3">Subject / class</th><th className="px-3 py-3">Units</th><th className="px-3 py-3">Subtopics</th><th className="px-3 py-3">Tests</th><th className="px-3 py-3">Target</th><th className="px-3 py-3">Plan score</th><th className="px-3 py-3">Test results</th><th className="px-3 py-3">Exam results</th><th className="px-3 py-3">Performance</th><th className="px-3 py-3">Action</th></tr></thead>
             <tbody className="divide-y divide-slate-100">{filteredPlans.map((item) => {
               const score = item.planId ? getReviewPlanScore(item) : null;
-              const total = Number(item.subtopicCount || 0);
               const graded = Number(item.gradedSubtopics || 0);
+              const outcome = outcomeFor(item);
+              const target = Number(item.performancePassTarget || item.passPercentage || 50);
+              const performanceStyle = outcome.status === 'Below target' || outcome.status === 'Plan missing' ? 'bg-rose-100 text-rose-800' : outcome.status === 'Meeting target' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800';
               return <tr key={`${item.teacherId}-${item.classId}-${item.subjectId}-${item.academicYear}`} className={String(item.planId) === planId ? 'bg-cyan-50/60' : 'hover:bg-slate-50'}>
-                <td className="px-4 py-3 font-semibold text-slate-800">{item.teacherName}</td><td className="px-3 py-3 text-slate-600">{item.subjectName}<span className="mt-0.5 block text-[10px] text-slate-400">{item.className} · {item.academicYear}</span></td><td className="px-3 py-3">{item.unitCount || 0}</td><td className="px-3 py-3">{item.subtopicCount || 0}</td><td className="px-3 py-3">{item.testCount || 0}</td><td className="px-3 py-3">{item.passPercentage ? `${item.passPercentage}%` : '—'}</td><td className="px-3 py-3 font-bold text-[#176f7a]">{score === null ? '—' : `${score}%`}</td><td className="px-3 py-3">{item.planId ? `${graded}/${total}` : '—'}<span className="block text-[10px] text-slate-400">{item.planId ? 'graded' : 'No plan'}</span></td><td className="px-3 py-3"><button type="button" disabled={!item.planId} onClick={() => onViewPlan(item.teacherId, item.planId)} className="rounded-lg border border-slate-200 p-2 text-[#176f7a] transition hover:bg-cyan-50 disabled:cursor-not-allowed disabled:opacity-40" aria-label={`View ${item.teacherName} ${item.subjectName} dashboard`}><Eye size={15} /></button></td>
+                <td className="px-4 py-3 font-semibold text-slate-800">{item.teacherName}</td><td className="px-3 py-3 text-slate-600">{item.subjectName}<span className="mt-0.5 block text-[10px] text-slate-400">{item.className} · {item.academicYear}</span></td><td className="px-3 py-3">{item.completedUnits || 0}/{item.unitCount || 0}<span className="block text-[10px] text-slate-400">completed</span></td><td className="px-3 py-3">{item.completedSubtopics || 0}/{item.subtopicCount || 0}<span className="block text-[10px] text-slate-400">{graded} graded</span></td><td className="px-3 py-3">{item.preparedTests || 0}/{item.testCount || 0}<span className="block text-[10px] text-slate-400">prepared</span></td><td className="px-3 py-3">{target}%</td><td className="px-3 py-3 font-bold text-[#176f7a]">{score === null ? '—' : `${score}%`}</td><td className="px-3 py-3">{outcome.testCount ? `${outcome.testPassed}/${outcome.testCount} · ${Math.round(outcome.testRate)}%` : '—'}</td><td className="px-3 py-3">{outcome.examCount ? `${outcome.examPassed}/${outcome.examCount} · ${Math.round(outcome.examRate)}%` : '—'}</td><td className="px-3 py-3"><span className={`rounded-full px-2 py-1 text-[10px] font-bold ${performanceStyle}`}>{outcome.status}</span></td><td className="px-3 py-3"><button type="button" disabled={!item.planId} onClick={() => onViewPlan(item.teacherId, item.planId)} className="rounded-lg border border-slate-200 p-2 text-[#176f7a] transition hover:bg-cyan-50 disabled:cursor-not-allowed disabled:opacity-40" aria-label={`View ${item.teacherName} ${item.subjectName} dashboard`}><Eye size={15} /></button></td>
               </tr>;
             })}</tbody>
           </table></div> : <div className="p-5"><EmptyState text="No plans match the selected filters." /></div>}

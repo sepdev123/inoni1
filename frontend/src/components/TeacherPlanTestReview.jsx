@@ -11,6 +11,18 @@ const formatDateTime = (value) => {
 };
 
 function getTestStatus(test, now = Date.now()) {
+  if (test.reviewType === 'planned') {
+    const startsAt = test.startsAt ? new Date(test.startsAt).getTime() : null;
+    const endsAt = test.endsAt ? new Date(test.endsAt).getTime() : null;
+    const recordedCount = Number(test.deliveryMode === 'manual' ? test.manualScoreCount : test.submittedCount);
+    const studentCount = Number(test.studentCount);
+    if (test.deliveryMode === 'online' && !test.testId) return 'Not Started';
+    if (startsAt && startsAt > now) return 'Not Started';
+    if (endsAt && endsAt < now) return 'Completed';
+    if (recordedCount > 0 && studentCount > 0 && recordedCount >= studentCount) return 'Completed';
+    if (recordedCount > 0 || (startsAt && startsAt <= now)) return 'In Progress';
+    return 'Not Started';
+  }
   if (!test.isPublished) return 'Not Started';
   const startsAt = test.startsAt ? new Date(test.startsAt).getTime() : null;
   const endsAt = test.endsAt ? new Date(test.endsAt).getTime() : null;
@@ -29,7 +41,10 @@ function StatCard({ label, value, detail, color, icon: Icon }) {
 }
 
 function ScoreDistribution({ results }) {
-  const submitted = results.filter((result) => result.status !== 'in_progress');
+  const submitted = results.filter((result) => result.percentage !== null
+    && result.percentage !== undefined
+    && result.status !== 'in_progress'
+    && result.status !== 'not_started');
   const ranges = [
     { label: '0–20%', min: 0, max: 20, color: 'bg-rose-500' },
     { label: '21–40%', min: 21, max: 40, color: 'bg-orange-500' },
@@ -54,37 +69,54 @@ function ScoreDistribution({ results }) {
 }
 
 function TestDetails({ test, onClose }) {
+  const testId = test.id;
+  const reviewType = test.reviewType;
   const [details, setDetails] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [actionMessage, setActionMessage] = useState('');
   const [showAnswers, setShowAnswers] = useState(false);
-  const [activeTab, setActiveTab] = useState('questions');
+  const [activeTab, setActiveTab] = useState(reviewType === 'planned' ? 'performance' : 'questions');
 
   useEffect(() => {
     let active = true;
-    Promise.all([
-      api.get(`/teacher/tests/${test.id}/draft`),
-      api.get(`/teacher/tests/${test.id}/results`),
-    ]).then(([testResponse, resultsResponse]) => {
-      if (active) setDetails({
-        test: testResponse.data.test,
-        questions: testResponse.data.questions || [],
-        results: resultsResponse.data.results || [],
-        statistics: resultsResponse.data.statistics || {},
+    const request = reviewType === 'planned'
+      ? api.get(`/teacher/plan-tests/${testId}/results`).then(({ data }) => {
+        if (active) setDetails({
+          test: { ...data.test, totalMarks: data.test.maxScore },
+          questions: [],
+          results: data.results || [],
+          statistics: data.statistics || {},
+        });
+      })
+      : Promise.all([
+        api.get(`/teacher/tests/${testId}/draft`),
+        api.get(`/teacher/tests/${testId}/results`),
+      ]).then(([testResponse, resultsResponse]) => {
+        if (active) setDetails({
+          test: testResponse.data.test,
+          questions: testResponse.data.questions || [],
+          results: resultsResponse.data.results || [],
+          statistics: resultsResponse.data.statistics || {},
+        });
       });
-    }).catch((requestError) => {
-      if (active) setError(requestError.response?.data?.error || 'Unable to load test details.');
-    }).finally(() => {
-      if (active) setLoading(false);
-    });
+    request
+      .catch((requestError) => {
+        if (active) setError(requestError.response?.data?.error || 'Unable to load test details.');
+      }).finally(() => {
+        if (active) setLoading(false);
+      });
     return () => { active = false; };
-  }, [test.id]);
+  }, [testId, reviewType]);
 
   const results = details?.results || [];
+  const isPlannedTest = test.reviewType === 'planned';
   const resultsPagination = useTablePagination(results.length);
   const visibleResults = results.slice(resultsPagination.startIndex, resultsPagination.endIndex);
-  const submittedResults = results.filter((result) => result.status !== 'in_progress');
+  const submittedResults = results.filter((result) => result.percentage !== null
+    && result.percentage !== undefined
+    && result.status !== 'in_progress'
+    && result.status !== 'not_started');
   const passRate = submittedResults.length && test.passPercentage !== null && test.passPercentage !== undefined
     ? Math.round(submittedResults.filter((result) => result.percentage >= Number(test.passPercentage)).length / submittedResults.length * 100)
     : 0;
@@ -110,7 +142,7 @@ function TestDetails({ test, onClose }) {
 
   const shareReport = async () => {
     setActionMessage('');
-    const summary = `${test.title} · ${test.subjectName} · ${test.className}\nAverage score: ${details?.statistics.averageScore ?? 0}%\nHighest score: ${details?.statistics.highestScore ?? 0}%\nLowest score: ${details?.statistics.lowestScore ?? 0}%\nStudents with attempts: ${results.length}`;
+    const summary = `${test.title} · ${test.subjectName} · ${test.className}\nAverage score: ${details?.statistics.averageScore ?? 0}%\nHighest score: ${details?.statistics.highestScore ?? 0}%\nLowest score: ${details?.statistics.lowestScore ?? 0}%\nStudents with recorded results: ${submittedResults.length}`;
     try {
       if (navigator.share) {
         await navigator.share({ title: `${test.title} report`, text: summary });
@@ -128,7 +160,7 @@ function TestDetails({ test, onClose }) {
 
   return <aside className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
     <div className="flex items-start justify-between gap-3 border-b border-slate-100 p-4">
-      <div className="flex min-w-0 items-start gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-blue-50 text-blue-700"><CheckCircle2 size={19} /></span><div className="min-w-0"><h2 className="truncate font-display font-bold text-slate-800">{test.title}</h2><p className="mt-1 text-xs text-slate-500">Test details and questions</p></div></div>
+    <div className="flex min-w-0 items-start gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-blue-50 text-blue-700"><CheckCircle2 size={19} /></span><div className="min-w-0"><h2 className="truncate font-display font-bold text-slate-800">{test.title}</h2><p className="mt-1 text-xs text-slate-500">{isPlannedTest ? 'Planned test results' : 'Test details and questions'}</p></div></div>
       <button type="button" onClick={onClose} aria-label="Close test details" className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><X size={17} /></button>
     </div>
     <div className="max-h-[calc(100vh-14rem)] space-y-5 overflow-y-auto p-4">
@@ -139,9 +171,10 @@ function TestDetails({ test, onClose }) {
         <dt className="font-semibold text-slate-500">Unit</dt><dd className="text-slate-800">{test.unitTitle || 'Not linked to a plan unit'}</dd>
         <dt className="font-semibold text-slate-500">Test date</dt><dd className="text-slate-800">{formatDateTime(test.startsAt)}</dd>
         <dt className="font-semibold text-slate-500">Expires</dt><dd className="text-slate-800">{formatDateTime(test.endsAt)}</dd>
-        <dt className="font-semibold text-slate-500">Duration</dt><dd className="text-slate-800">{test.durationMinutes} minutes</dd>
-        <dt className="font-semibold text-slate-500">Total marks</dt><dd className="text-slate-800">{test.totalMarks}</dd>
-        <dt className="font-semibold text-slate-500">Questions</dt><dd className="text-slate-800">{test.questionCount}</dd>
+        {isPlannedTest && <><dt className="font-semibold text-slate-500">Delivery</dt><dd className="capitalize text-slate-800">{test.deliveryMode || 'planned'}</dd></>}
+        {!isPlannedTest && <><dt className="font-semibold text-slate-500">Duration</dt><dd className="text-slate-800">{test.durationMinutes} minutes</dd></>}
+        <dt className="font-semibold text-slate-500">Total marks</dt><dd className="text-slate-800">{test.totalMarks || '—'}</dd>
+        {!isPlannedTest && <><dt className="font-semibold text-slate-500">Questions</dt><dd className="text-slate-800">{test.questionCount}</dd></>}
       </dl>
 
       <div className="grid grid-cols-2 gap-2">
@@ -149,7 +182,7 @@ function TestDetails({ test, onClose }) {
       </div>
 
       <div className="flex gap-2 border-b border-slate-100 pb-2">
-        {['questions', 'performance'].map((tab) => <button key={tab} type="button" onClick={() => setActiveTab(tab)} className={`rounded-lg px-3 py-2 text-xs font-bold capitalize ${activeTab === tab ? 'bg-[#176f7a] text-white' : 'text-slate-600 hover:bg-slate-100'}`}>{tab === 'questions' ? 'Questions' : 'Student performance'}</button>)}
+        {(isPlannedTest ? ['performance'] : ['questions', 'performance']).map((tab) => <button key={tab} type="button" onClick={() => setActiveTab(tab)} className={`rounded-lg px-3 py-2 text-xs font-bold capitalize ${activeTab === tab ? 'bg-[#176f7a] text-white' : 'text-slate-600 hover:bg-slate-100'}`}>{tab === 'questions' ? 'Questions' : 'Student performance'}</button>)}
       </div>
 
       {loading && <p className="text-sm text-slate-500">Loading test information…</p>}
@@ -166,16 +199,35 @@ function TestDetails({ test, onClose }) {
         <div><h3 className="text-sm font-bold text-slate-800">Score distribution</h3><ScoreDistribution results={results} /></div>
         <div className="overflow-x-auto rounded-xl border border-slate-100">
           <table className="w-full min-w-[540px] text-left text-xs">
-            <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-2">Student</th><th className="px-3 py-2">Score</th><th className="px-3 py-2">Percentage</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">Submitted</th><th className="px-3 py-2">Answers</th></tr></thead>
-            <tbody className="divide-y divide-slate-100">{visibleResults.map((result) => <tr key={result.attemptId}><td className="px-3 py-2"><b className="text-slate-800">{result.studentName}</b><span className="mt-0.5 block text-[10px] text-slate-500">{result.admissionNumber}</span></td><td className="px-3 py-2">{result.score ?? '—'} / {result.maxScore}</td><td className="px-3 py-2">{result.status === 'in_progress' ? '—' : `${result.percentage}%`}</td><td className="px-3 py-2"><span className={`rounded-full px-2 py-1 text-[10px] font-bold ${result.status === 'submitted' ? 'bg-emerald-100 text-emerald-800' : result.status === 'expired' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'}`}>{result.status.replace('_', ' ')}</span></td><td className="px-3 py-2">{formatDateTime(result.submittedAt)}</td><td className="px-3 py-2"><details><summary className="cursor-pointer font-bold text-cyan-800">View</summary><div className="mt-2 min-w-48 space-y-2">{result.breakdown.map((answer, index) => <p key={answer.questionId} className="border-t border-slate-100 pt-2"><b>Q{index + 1}:</b> {formatAnswer(answer.actual)} <span className={answer.correct ? 'text-emerald-700' : 'text-rose-700'}>· {answer.correct ? 'Correct' : 'Review'}</span></p>)}</div></details></td></tr>)}</tbody>
+            <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-2">Student</th><th className="px-3 py-2">Score</th><th className="px-3 py-2">Percentage</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">{isPlannedTest ? 'Recorded' : 'Submitted'}</th><th className="px-3 py-2">{isPlannedTest ? 'Recorded by' : 'Answers'}</th></tr></thead>
+            <tbody className="divide-y divide-slate-100">{visibleResults.map((result) => {
+              const hasScore = result.percentage !== null && result.percentage !== undefined;
+              const statusColor = result.status === 'submitted' || result.status === 'scored'
+                ? 'bg-emerald-100 text-emerald-800'
+                : result.status === 'expired' || result.status === 'pending'
+                  ? 'bg-amber-100 text-amber-800'
+                  : 'bg-blue-100 text-blue-800';
+              return <tr key={result.attemptId || result.studentId}>
+                <td className="px-3 py-2"><b className="text-slate-800">{result.studentName}</b><span className="mt-0.5 block text-[10px] text-slate-500">{result.admissionNumber}</span></td>
+                <td className="px-3 py-2">{hasScore ? `${result.score ?? '—'}${Number(result.maxScore) > 0 ? ` / ${result.maxScore}` : ''}` : '—'}</td>
+                <td className="px-3 py-2">{hasScore ? `${result.percentage}%` : '—'}</td>
+                <td className="px-3 py-2"><span className={`rounded-full px-2 py-1 text-[10px] font-bold ${statusColor}`}>{String(result.status || 'pending').replace('_', ' ')}</span></td>
+                <td className="px-3 py-2">{formatDateTime(result.submittedAt)}</td>
+                <td className="px-3 py-2">{isPlannedTest
+                  ? result.recordedByName || '—'
+                  : <details><summary className="cursor-pointer font-bold text-cyan-800">View</summary><div className="mt-2 min-w-48 space-y-2">{(result.breakdown || []).map((answer, index) => <p key={answer.questionId} className="border-t border-slate-100 pt-2"><b>Q{index + 1}:</b> {formatAnswer(answer.actual)} <span className={answer.correct ? 'text-emerald-700' : 'text-rose-700'}>· {answer.correct ? 'Correct' : 'Review'}</span></p>)}</div></details>}
+                </td>
+              </tr>;
+            })}</tbody>
           </table>
-          {!results.length && <p className="p-4 text-sm text-slate-500">No student attempts have been recorded.</p>}
+          {!results.length && <p className="p-4 text-sm text-slate-500">{isPlannedTest ? 'No students are enrolled in this class.' : 'No student attempts have been recorded.'}</p>}
+          {isPlannedTest && results.length > 0 && !submittedResults.length && <p className="p-4 text-sm text-slate-500">No student scores have been recorded yet.</p>}
         </div>
         <TablePaginationControls pagination={resultsPagination} />
       </>}
       {actionMessage && <p role="status" className="rounded-lg bg-cyan-50 p-3 text-xs font-medium text-cyan-900">{actionMessage}</p>}
       <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-4">
-        <button type="button" onClick={() => void downloadReport()} disabled={loading || Boolean(error)} className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-3 py-2 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-50"><Download size={14} /> Download PDF</button>
+        {!isPlannedTest && <button type="button" onClick={() => void downloadReport()} disabled={loading || Boolean(error)} className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-3 py-2 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-50"><Download size={14} /> Download PDF</button>}
         <button type="button" onClick={() => void shareReport()} disabled={loading || Boolean(error)} className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"><Share2 size={14} /> Share report</button>
         <button type="button" onClick={onClose} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50">Close</button>
       </div>
@@ -206,7 +258,18 @@ export default function TeacherPlanTestReview() {
   useEffect(() => {
     let active = true;
     api.get('/teacher/test-review').then(({ data }) => {
-      if (active) setTests(data.tests || []);
+      if (active) {
+        const plannedTests = data.plannedTests || [];
+        const manuallyLinkedTestIds = new Set(plannedTests
+          .filter((test) => test.deliveryMode === 'manual' && test.testId)
+          .map((test) => String(test.testId)));
+        const onlineTests = (data.tests || [])
+          .filter((test) => !manuallyLinkedTestIds.has(String(test.id)))
+          .map((test) => ({ ...test, reviewType: 'online', reviewKey: `online:${test.id}` }));
+        const plannedTestRows = plannedTests
+          .map((test) => ({ ...test, reviewType: 'planned', reviewKey: `planned:${test.id}` }));
+        setTests([...onlineTests, ...plannedTestRows]);
+      }
     }).catch((requestError) => {
       if (active) setError(requestError.response?.data?.error || 'Unable to load test review data.');
     }).finally(() => {
@@ -243,7 +306,7 @@ export default function TeacherPlanTestReview() {
     total[test.status] += 1;
     return total;
   }, { 'Completed': 0, 'In Progress': 0, 'Not Started': 0 }), [enrichedTests]);
-  const selectedTest = enrichedTests.find((test) => String(test.id) === selectedTestId) || null;
+  const selectedTest = enrichedTests.find((test) => test.reviewKey === selectedTestId) || null;
   const testsPagination = useTablePagination(filteredTests.length);
   const visibleTests = filteredTests.slice(testsPagination.startIndex, testsPagination.endIndex);
 
@@ -278,17 +341,17 @@ export default function TeacherPlanTestReview() {
         <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-display font-bold text-slate-800">List of tests</h2><p className="mt-1 text-xs text-slate-500">{filteredTests.length} matching tests</p></div><button type="button" onClick={() => setFilters({ search: '', teacher: '', subject: '', className: '', unit: '', status: '', startDate: '', endDate: '' })} className="rounded-lg border border-slate-200 px-3 py-2 text-[11px] font-bold text-slate-600 hover:bg-slate-50">Clear filters</button></div>
         {loading ? <p className="py-10 text-center text-sm text-slate-500">Loading tests…</p> : <div className="mt-4">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[780px] text-left text-xs">
-            <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-3">#</th><th className="px-3 py-3">Test name</th><th className="px-3 py-3">Teacher</th><th className="px-3 py-3">Subject / class</th><th className="px-3 py-3">Unit</th><th className="px-3 py-3">Test date</th><th className="px-3 py-3">Status</th><th className="px-3 py-3">Action</th></tr></thead>
-            <tbody className="divide-y divide-slate-100">{visibleTests.map((test, index) => <tr key={test.id} className={String(test.id) === selectedTestId ? 'bg-cyan-50/60' : 'hover:bg-slate-50'}>
-              <td className="px-3 py-3 text-slate-400">{testsPagination.startIndex + index + 1}</td><td className="px-3 py-3 font-semibold text-slate-800">{test.title}</td><td className="px-3 py-3 text-slate-600">{test.teacherName}</td><td className="px-3 py-3 text-slate-600">{test.subjectName}<span className="mt-1 block text-[10px] text-slate-400">{test.className}</span></td><td className="px-3 py-3 text-slate-600">{test.unitTitle || '—'}</td><td className="px-3 py-3 text-slate-600">{test.startsAt ? new Date(test.startsAt).toLocaleDateString() : '—'}</td><td className="px-3 py-3"><span className={`rounded-full px-2 py-1 text-[10px] font-bold ${test.status === 'Completed' ? 'bg-emerald-100 text-emerald-800' : test.status === 'In Progress' ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-800'}`}>{test.status}</span></td><td className="px-3 py-3"><button type="button" aria-label={`View ${test.title}`} title="View test" onClick={() => setSelectedTestId(String(test.id))} className="grid h-8 w-8 place-items-center rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100"><Eye size={15} /></button></td>
-            </tr>)}{!filteredTests.length && <tr><td colSpan="8" className="px-4 py-10 text-center text-sm text-slate-500">{enrichedTests.length ? 'No tests match these filters.' : 'No tests have been created in this school yet.'}</td></tr>}</tbody>
+            <table className="w-full min-w-[860px] text-left text-xs">
+            <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-3">#</th><th className="px-3 py-3">Test name</th><th className="px-3 py-3">Type</th><th className="px-3 py-3">Teacher</th><th className="px-3 py-3">Subject / class</th><th className="px-3 py-3">Unit</th><th className="px-3 py-3">Test date</th><th className="px-3 py-3">Status</th><th className="px-3 py-3">Action</th></tr></thead>
+            <tbody className="divide-y divide-slate-100">{visibleTests.map((test, index) => <tr key={test.reviewKey} className={test.reviewKey === selectedTestId ? 'bg-cyan-50/60' : 'hover:bg-slate-50'}>
+              <td className="px-3 py-3 text-slate-400">{testsPagination.startIndex + index + 1}</td><td className="px-3 py-3 font-semibold text-slate-800">{test.title}</td><td className="px-3 py-3 text-slate-600">{test.reviewType === 'online' ? 'Online' : test.deliveryMode === 'manual' ? 'Manual' : 'Planned'}</td><td className="px-3 py-3 text-slate-600">{test.teacherName}</td><td className="px-3 py-3 text-slate-600">{test.subjectName}<span className="mt-1 block text-[10px] text-slate-400">{test.className}</span></td><td className="px-3 py-3 text-slate-600">{test.unitTitle || '—'}</td><td className="px-3 py-3 text-slate-600">{test.startsAt ? new Date(test.startsAt).toLocaleDateString() : '—'}</td><td className="px-3 py-3"><span className={`rounded-full px-2 py-1 text-[10px] font-bold ${test.status === 'Completed' ? 'bg-emerald-100 text-emerald-800' : test.status === 'In Progress' ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-800'}`}>{test.status}</span></td><td className="px-3 py-3"><button type="button" aria-label={`View ${test.title}`} title="View test" onClick={() => setSelectedTestId(test.reviewKey)} className="grid h-8 w-8 place-items-center rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100"><Eye size={15} /></button></td>
+            </tr>)}{!filteredTests.length && <tr><td colSpan="9" className="px-4 py-10 text-center text-sm text-slate-500">{enrichedTests.length ? 'No tests match these filters.' : 'No tests have been planned or created in this school yet.'}</td></tr>}</tbody>
             </table>
           </div>
           <TablePaginationControls pagination={testsPagination} />
         </div>}
       </section>
-      {selectedTest && <TestDetails key={selectedTest.id} test={selectedTest} onClose={() => setSelectedTestId('')} />}
+      {selectedTest && <TestDetails key={selectedTest.reviewKey} test={selectedTest} onClose={() => setSelectedTestId('')} />}
     </div>
   </section>;
 }

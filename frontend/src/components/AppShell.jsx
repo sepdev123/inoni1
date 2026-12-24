@@ -41,6 +41,7 @@ const roleItems = {
   librarian: ['overview', 'students', 'academics', 'ai-engine', 'salary', 'library', 'permission', 'teacher_attendance', 'notices', 'settings'],
   student: ['overview', 'ai-engine', 'academics', 'my-courses', 'exam-allocation', 'discipline', 'permission', 'attendance', 'finance', 'student-pocket-money', 'library', 'transport', 'notices', 'reports', 'homework', 'settings'],
   security_guard: ['overview', 'security-guard', 'ai-engine', 'notices', 'documents', 'permission', 'salary', 'settings'],
+  director_of_discipline: ['overview', 'students', 'discipline', 'permission', 'teacher_attendance', 'attendance', 'salary', 'settings'],
 };
 roleItems.school_director = [...roleItems.school_admin];
 for (const role of BUDGET_ROLES) {
@@ -65,8 +66,10 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
   const [departmentExpanded, setDepartmentExpanded] = useState(activePage === 'add-department' || activePage?.startsWith('add-department-'));
   const [salaryExpanded, setSalaryExpanded] = useState(activePage?.startsWith('salary-'));
   const [attendanceExpanded, setAttendanceExpanded] = useState(activePage === 'attendance' || activePage?.startsWith('attendance-'));
+  const [permissionExpandedOverride, setPermissionExpandedOverride] = useState(null);
   const [aiEngineExpandedOverride, setAiEngineExpandedOverride] = useState(null);
   const [budgetExpanded, setBudgetExpanded] = useState(activePage === 'budget-master' || activePage?.startsWith('budget-master-'));
+  const [teacherPlanReviewExpanded, setTeacherPlanReviewExpanded] = useState(activePage?.startsWith('teacher-plan-'));
   const [paymentReminder, setPaymentReminder] = useState(null);
   const dismissedPaymentReminders = useRef(new Set());
   const sidebarNavRef = useRef(null);
@@ -92,11 +95,11 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
             : id === 'my-courses'
               ? 'My Courses'
               : id === 'permission'
-                ? 'Permission'
+                ? t.permissionRequests || 'Permission'
                 : id === 'security-guard'
                   ? 'Security guard'
                   : id === 'teacher_attendance'
-                    ? 'Department attendance'
+                    ? (t.departmentAttendance || 'Department attendance')
                     : (t[key] || (id === 'academic-years' ? 'Academic year' : id)),
     ]),
   );
@@ -122,7 +125,7 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
     ...(['school_admin', 'school_director', 'dos', 'doc'].includes(user?.role) ? { documents: 'Publications' } : {}),
     recruitment: 'Recruitment',
     'budget-master': 'Budget',
-    'teacher-plans': user?.role === 'dos' ? 'Teacher plan dashboard' : 'Teacher plan',
+    'teacher-plans': user?.role === 'dos' ? 'Teacher plan review' : 'Teacher plan',
     'teacher-plan-review': 'Teacher plan review',
     'ai-engine': 'AI Engine',
     'ai-engine-build-assessment': 'Build assessment',
@@ -157,6 +160,8 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
   const classSubjectIsActive = activePage?.startsWith('class-subject-');
   const departmentIsActive = activePage === 'add-department' || activePage?.startsWith('add-department-');
   const attendanceIsActive = activePage === 'attendance' || activePage?.startsWith('attendance-');
+  const permissionIsActive = activePage === 'permission' || activePage === 'permission-overview' || activePage === 'permission-students';
+  const permissionExpanded = permissionExpandedOverride ?? permissionIsActive;
   const aiEngineIsActive = activePage === 'ai-engine' || activePage?.startsWith('ai-engine-');
   const aiEngineExpanded = aiEngineExpandedOverride ?? aiEngineIsActive;
   const aiEngineChildren = [
@@ -164,7 +169,7 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
     ...(AI_ENGINE_BUILD_ROLES.includes(user?.role) ? [['ai-engine-build-assessment', 'Build assessment']] : []),
     ...(AI_ENGINE_PREDICTIVE_ROLES.includes(user?.role) ? [['ai-engine-predictive', 'Predictive support']] : []),
   ];
-  const attendanceChildren = ['school_admin', 'school_director', 'dos', 'teacher'].includes(user?.role)
+  const attendanceChildren = ['school_admin', 'school_director', 'dos', 'teacher', 'director_of_discipline'].includes(user?.role)
     ? ATTENDANCE_CHILDREN
     : ATTENDANCE_CHILDREN.filter(([id]) => id !== 'attendance-take');
   const classSubjectChildren = [
@@ -178,7 +183,9 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
     ['add-department-register', 'Add department'],
     ['add-department-directory', 'Department records'],
   ];
-  const salaryChildren = ['school_admin', 'school_director'].includes(user?.role)
+  const salaryChildren = user?.role === 'director_of_discipline'
+    ? [['salary-payslips', 'Payslips']]
+    : ['school_admin', 'school_director'].includes(user?.role)
     ? [['salary-dashboard', 'Payroll Overview'], ['salary-structure', 'Salary Structure'], ['salary-generate', 'Generate Payroll'], ['salary-savings', 'Savings & Deductions'], ['salary-taxes', 'Taxes & Deductions'], ['salary-approval', 'Approve Payroll'], ['salary-payments', 'Salary Payments'], ['salary-payslips', 'Payslips'], ['salary-reports', 'Payroll Reports'], ['salary-reclamations', 'Reclamations']]
     : user?.role === 'accountant'
       ? [['salary-dashboard', 'Payroll Overview'], ['salary-generate', 'Generate Payroll'], ['salary-payments', 'Salary Payments'], ['salary-payslips', 'Payslips'], ['salary-reports', 'Payroll Reports'], ['salary-reclamations', 'Reclamations']]
@@ -218,7 +225,7 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
     ['health-settings', 'Health Settings'],
   ];
   const teacherPlanChildren = user?.role === 'dos'
-    ? [['teacher-plan-dashboard', 'Dashboard'], ['teacher-plan-reports', 'Reports'], ['teacher-plan-review', 'Plan review'], ['teacher-plan-test-review', 'Test review'], ['teacher-plan-doc-scoring', 'Doc scoring'], ['teacher-plan-reclamations', 'Reclamation']]
+    ? [['teacher-plan-dashboard', 'Overview'], ['teacher-plan-reports', 'Reports'], ['teacher-plan-review', 'Subject preview'], ['teacher-plan-test-review', 'Test review'], ['teacher-plan-doc-scoring', 'Plan marks review'], ['teacher-plan-reclamations', 'Reclamation']]
     : [
       ['teacher-plan-dashboard', 'Dashboard'],
       ['teacher-plan-planning', 'Planning years'],
@@ -374,7 +381,7 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
           {!sidebarCollapsed && (
             <div className="min-w-0 flex-1">
               <b className="block truncate text-sm font-extrabold">{currentSchool?.schoolName || 'INONI Education System'}</b>
-              <span className="mt-1 block truncate text-[11px] capitalize">{roleDisplayName(user?.role) || 'School workspace'}</span>
+              <span className="mt-1 block truncate text-[11px] capitalize">{roleDisplayName(user?.role, t) || 'School workspace'}</span>
             </div>
           )}
           <button className="ml-auto text-white/80 hover:text-white lg:hidden" onClick={() => setMobileOpen(false)} aria-label="Close navigation"><X size={18} /></button>
@@ -470,6 +477,31 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
                 {examAllocationChildren.map(([childId, label]) => <button key={childId} type="button" onClick={() => { onNavigate(childId); setMobileOpen(false); }} className={`w-full rounded-lg px-3 py-2 text-left text-[11px] font-semibold transition ${activePage === childId ? 'bg-cyan-100 text-cyan-900' : 'text-slate-500 hover:bg-white/70 hover:text-slate-800'}`}>{label}</button>)}
               </div>}
             </div>
+          ) : id === 'permission' && user?.role === 'director_of_discipline' ? (
+            <div key={id} className="space-y-1">
+              <div className="flex items-center gap-1">
+                <button type="button" title={labelById[id]} onClick={() => {
+                  setPermissionExpandedOverride(true);
+                  onNavigate('permission');
+                  setMobileOpen(false);
+                }} className={`student-sidebar-link flex min-w-0 flex-1 items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${sidebarCollapsed ? 'justify-center px-2' : ''} ${permissionIsActive ? 'student-sidebar-active bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'student-sidebar-idle text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
+                  <Icon size={17} className={permissionIsActive ? 'text-white' : 'text-slate-500'} />
+                  {!sidebarCollapsed && <span>{labelById[id]}</span>}
+                </button>
+                {!sidebarCollapsed && <button type="button" aria-label={permissionExpanded ? 'Collapse Permission navigation' : 'Expand Permission navigation'} onClick={() => setPermissionExpandedOverride((expanded) => !(expanded ?? permissionIsActive))} className="rounded-lg p-2 text-slate-500 hover:bg-white/70"><ChevronDown size={14} className={`transition-transform ${permissionExpanded ? 'rotate-180' : ''}`} /></button>}
+              </div>
+              {!sidebarCollapsed && permissionExpanded && <div className="ml-4 space-y-1 border-l border-cyan-200 pl-2">
+                {[
+                  ['permission-overview', t.permissionOverview || 'Permission overview'],
+                  ['permission', t.myPermissionRequests || 'My permission requests'],
+                  ['permission-students', t.studentPermissionRequests || 'Student permission requests'],
+                ].map(([childId, label]) => <button key={childId} type="button" onClick={() => {
+                  setPermissionExpandedOverride(null);
+                  onNavigate(childId);
+                  setMobileOpen(false);
+                }} className={`w-full rounded-lg px-3 py-2 text-left text-[11px] font-semibold transition ${activePage === childId ? 'bg-cyan-100 text-cyan-900' : 'text-slate-500 hover:bg-white/70 hover:text-slate-800'}`}>{label}</button>)}
+              </div>}
+            </div>
           ) : id === 'attendance' ? (
             <div key={id} className="space-y-1">
               <div className="flex items-center gap-1">
@@ -562,10 +594,23 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
               </div>}
             </div>
           ) : id === 'teacher-plan-review' ? (
-            <button key={id} type="button" title={labelById[id]} onClick={() => { onNavigate(id); setMobileOpen(false); }} className={`student-sidebar-link flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${sidebarCollapsed ? 'justify-center px-2' : ''} ${activePage === id ? 'student-sidebar-active bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'student-sidebar-idle text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
-              <Icon size={17} className={activePage === id ? 'text-white' : 'text-slate-500'} />
-              {!sidebarCollapsed && <span>{labelById[id]}</span>}
-            </button>
+            <div key={id} className="space-y-1">
+              <div className="flex items-center gap-1">
+                <button type="button" title={labelById[id]} onClick={() => { setTeacherPlanReviewExpanded(true); onNavigate('teacher-plan-dashboard'); setMobileOpen(false); }} className={`student-sidebar-link flex min-w-0 flex-1 items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${sidebarCollapsed ? 'justify-center px-2' : ''} ${teacherPlansIsActive ? 'student-sidebar-active bg-[#0f6a8a] text-white shadow-sm shadow-cyan-900/10' : 'student-sidebar-idle text-slate-600 hover:bg-white/60 hover:text-slate-800'}`}>
+                  <Icon size={17} className={teacherPlansIsActive ? 'text-white' : 'text-slate-500'} />
+                  {!sidebarCollapsed && <span>{labelById[id]}</span>}
+                </button>
+                {!sidebarCollapsed && <button type="button" aria-label={teacherPlanReviewExpanded ? 'Collapse Teacher Plan Review navigation' : 'Expand Teacher Plan Review navigation'} onClick={() => setTeacherPlanReviewExpanded((expanded) => !expanded)} className="rounded-lg p-2 text-slate-500 hover:bg-white/70"><ChevronDown size={14} className={`transition-transform ${teacherPlanReviewExpanded ? 'rotate-180' : ''}`} /></button>}
+              </div>
+              {!sidebarCollapsed && teacherPlanReviewExpanded && <div className="ml-4 space-y-1 border-l border-cyan-200 pl-2">
+                {[
+                  ['teacher-plan-dashboard', 'Overview'],
+                  ['teacher-plan-review', 'Subject preview'],
+                  ['teacher-plan-test-review', 'Test review'],
+                  ['teacher-plan-doc-scoring', 'Plan marks review'],
+                ].map(([childId, label]) => <button key={childId} type="button" onClick={() => { onNavigate(childId); setMobileOpen(false); }} className={`w-full rounded-lg px-3 py-2 text-left text-[11px] font-semibold transition ${activePage === childId ? 'bg-cyan-100 text-cyan-900' : 'text-slate-500 hover:bg-white/70 hover:text-slate-800'}`}>{label}</button>)}
+              </div>}
+            </div>
           ) : id === 'library' ? (
             <div key={id} className="space-y-1">
               <div className="flex items-center gap-1">

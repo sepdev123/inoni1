@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, Printer, Search, Users } from 'lucide-react';
+import { ArrowLeft, Mars, Printer, Search, UserRoundCheck, UserRoundX, Users, Venus } from 'lucide-react';
 import DataTable from './DataTable';
 
 function escapeHtml(value) {
@@ -12,21 +12,40 @@ function escapeHtml(value) {
     }[character]));
 }
 
+function studentHasGuardianInfo(student) {
+    if (typeof student.hasGuardianInfo === 'boolean') return student.hasGuardianInfo;
+    return Boolean(String(student.parentPhone || '').trim() || String(student.parentEmail || '').trim());
+}
+
 export default function StudentListModule({ rows, loading, error, t, onBack }) {
     const [query, setQuery] = useState('');
     const [className, setClassName] = useState('all');
+    const [activeCard, setActiveCard] = useState('');
     const classes = [...new Set(rows.map((student) => student.className).filter(Boolean))].sort();
-    const visible = useMemo(() => rows.filter((student) => (
+    const matchingStudents = useMemo(() => rows.filter((student) => (
         (className === 'all' || student.className === className)
         && [student.fullName, student.admissionNumber, student.className, student.parentEmail]
             .some((value) => String(value || '').toLowerCase().includes(query.toLowerCase()))
     )), [rows, className, query]);
+    const visible = useMemo(() => matchingStudents.filter((student) => {
+        if (activeCard === 'boys') return student.gender === 'male';
+        if (activeCard === 'girls') return student.gender === 'female';
+        if (activeCard === 'with-guardian') return studentHasGuardianInfo(student);
+        if (activeCard === 'without-guardian') return !studentHasGuardianInfo(student);
+        return true;
+    }), [matchingStudents, activeCard]);
+    const cardFilters = [
+        { key: 'boys', label: 'Boys', count: matchingStudents.filter((student) => student.gender === 'male').length, icon: Mars, style: 'border-blue-200 bg-blue-50 text-blue-800' },
+        { key: 'girls', label: 'Girls', count: matchingStudents.filter((student) => student.gender === 'female').length, icon: Venus, style: 'border-pink-200 bg-pink-50 text-pink-800' },
+        { key: 'with-guardian', label: 'With guardian info', count: matchingStudents.filter(studentHasGuardianInfo).length, icon: UserRoundCheck, style: 'border-emerald-200 bg-emerald-50 text-emerald-800' },
+        { key: 'without-guardian', label: 'Missing guardian info', count: matchingStudents.filter((student) => !studentHasGuardianInfo(student)).length, icon: UserRoundX, style: 'border-amber-300 bg-amber-50 text-amber-900' },
+    ];
     const numberedStudents = visible.map((student, index) => ({ ...student, rowNumber: index + 1 }));
 
     const printStudents = () => {
         const popup = window.open('', '_blank', 'width=1000,height=700');
         if (!popup) return;
-        popup.document.write(`<html><head><title>FKAMS Students</title><style>body{font-family:Arial,sans-serif;padding:24px;color:#17333d}h1{color:#17333d;text-align:center;margin-bottom:6px}p{text-align:center;font-size:14px;color:#526779}table{border-collapse:collapse;width:100%;margin-top:20px}th,td{border:1px solid #cbd5e1;padding:11px;text-align:left;font-size:14px}thead tr:first-child th{background:#0f6a8a;color:#fff;text-align:center;text-transform:uppercase;letter-spacing:.08em;font-size:12px}thead tr:first-child th:last-child{background:#17333d}thead tr:nth-child(2) th{background:#e6f5f8;color:#17333d;text-transform:uppercase;font-size:12px}tbody tr:nth-child(odd){background:#f0fafc}tbody tr:nth-child(even){background:#fff}th:first-child,td:first-child{text-align:center;width:56px}@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body><h1>Forever King Academy — Student Directory</h1><p>Class: ${escapeHtml(className === 'all' ? 'All classes' : className)} · ${visible.length} student${visible.length === 1 ? '' : 's'}</p><table><thead><tr><th colspan="4">Student details</th><th colspan="2">Guardian & account</th></tr><tr><th>No.</th><th>Admission number</th><th>Full name</th><th>Class</th><th>Parent email</th><th>Status</th></tr></thead><tbody>${numberedStudents.map((student) => `<tr><td>${student.rowNumber}</td><td>${escapeHtml(student.admissionNumber)}</td><td>${escapeHtml(student.fullName)}</td><td>${escapeHtml(student.className)}</td><td>${escapeHtml(student.parentEmail)}</td><td>${escapeHtml(student.status)}</td></tr>`).join('')}</tbody></table></body></html>`);
+        popup.document.write(`<html><head><title>FKAMS Students</title><style>body{font-family:Arial,sans-serif;padding:24px;color:#17333d}h1{color:#17333d;text-align:center;margin-bottom:6px}p{text-align:center;font-size:14px;color:#526779}table{border-collapse:collapse;width:100%;margin-top:20px}th,td{border:1px solid #cbd5e1;padding:9px;text-align:left;font-size:12px}thead tr:first-child th{background:#0f6a8a;color:#fff;text-align:center;text-transform:uppercase;letter-spacing:.08em;font-size:11px}thead tr:first-child th:last-child{background:#17333d}thead tr:nth-child(2) th{background:#e6f5f8;color:#17333d;text-transform:uppercase;font-size:11px}tbody tr:nth-child(odd){background:#f0fafc}tbody tr:nth-child(even){background:#fff}tbody tr.guardian-missing{background:#fef3c7}th:first-child,td:first-child{text-align:center;width:45px}@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body><h1>Forever King Academy — Student Directory</h1><p>Class: ${escapeHtml(className === 'all' ? 'All classes' : className)} · ${visible.length} student${visible.length === 1 ? '' : 's'}</p><table><thead><tr><th colspan="5">Student details</th><th colspan="3">Guardian & account</th></tr><tr><th>No.</th><th>Admission number</th><th>Full name</th><th>Class</th><th>Gender</th><th>Guardian email</th><th>Guardian info</th><th>Status</th></tr></thead><tbody>${numberedStudents.map((student) => `<tr class="${studentHasGuardianInfo(student) ? '' : 'guardian-missing'}"><td>${student.rowNumber}</td><td>${escapeHtml(student.admissionNumber)}</td><td>${escapeHtml(student.fullName)}</td><td>${escapeHtml(student.className)}</td><td>${escapeHtml(student.gender)}</td><td>${escapeHtml(student.parentEmail)}</td><td>${studentHasGuardianInfo(student) ? 'Available' : 'Missing'}</td><td>${escapeHtml(student.status)}</td></tr>`).join('')}</tbody></table></body></html>`);
         popup.document.close();
         popup.focus();
         popup.print();
@@ -37,7 +56,9 @@ export default function StudentListModule({ rows, loading, error, t, onBack }) {
         { key: 'admissionNumber', label: 'Admission number' },
         { key: 'fullName', label: 'Full name', render: (student) => <span className="font-semibold text-slate-800">{student.fullName || '-'}</span> },
         { key: 'className', label: 'Class' },
-        { key: 'parentEmail', label: 'Parent email' },
+        { key: 'gender', label: 'Gender', render: (student) => student.gender ? student.gender[0].toUpperCase() + student.gender.slice(1) : '—' },
+        { key: 'parentEmail', label: 'Guardian email' },
+        { key: 'hasGuardianInfo', label: 'Guardian info', render: (student) => <span className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${studentHasGuardianInfo(student) ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-200 text-amber-900'}`}>{studentHasGuardianInfo(student) ? 'Available' : 'Missing'}</span> },
         { key: 'status', label: 'Status' },
     ];
 
@@ -58,6 +79,13 @@ export default function StudentListModule({ rows, loading, error, t, onBack }) {
                         <Printer size={18} />
                         Print current list
                 </button>
+            </section>
+
+            <section aria-label="Student summary" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                {cardFilters.map(({ key, label, count, icon: Icon, style }) => <button key={key} type="button" aria-pressed={activeCard === key} onClick={() => setActiveCard((current) => current === key ? '' : key)} className={`flex min-h-24 items-center gap-4 rounded-2xl border p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${style} ${activeCard === key ? 'ring-2 ring-offset-2 ring-current' : ''}`}>
+                    <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-white/80"><Icon size={22} /></span>
+                    <span><span className="block text-sm font-semibold">{label}</span><strong className="mt-1 block text-2xl font-extrabold">{count}</strong></span>
+                </button>)}
             </section>
 
             <section className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row">
@@ -94,9 +122,10 @@ export default function StudentListModule({ rows, loading, error, t, onBack }) {
                         rows={numberedStudents}
                         emptyLabel={t.noData}
                         largeText
+                        getRowClassName={(student) => studentHasGuardianInfo(student) ? '' : '!bg-amber-100 hover:!bg-amber-200'}
                         headerGroups={[
-                            { label: 'Student details', colSpan: 4, className: 'bg-cyan-700' },
-                            { label: 'Guardian & account', colSpan: 2, className: 'bg-[#17333d]' },
+                            { label: 'Student details', colSpan: 5, className: 'bg-cyan-700' },
+                            { label: 'Guardian & account', colSpan: 3, className: 'bg-[#17333d]' },
                         ]}
                     />}
             </section>

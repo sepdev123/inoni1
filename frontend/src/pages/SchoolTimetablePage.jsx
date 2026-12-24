@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, ArrowLeft, CalendarDays, CheckCircle2, Clock3, Plus, Save, Trash2, X } from 'lucide-react';
-import api from '../lib/api';
+import api, { API_ORIGIN } from '../lib/api';
 
 const weekdayColumns = [
   { key: 'period', label: 'Time / period' },
@@ -19,9 +19,160 @@ const newTimetable = () => ({
   rows: [emptyRow(weekdayColumns)],
 });
 
+const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const scheduleTimeMinutes = (value) => {
+  const [hours, minutes] = String(value || '').slice(0, 5).split(':').map(Number);
+  return Number.isFinite(hours) && Number.isFinite(minutes) ? hours * 60 + minutes : 0;
+};
+const schoolLogoSource = (logoUrl) => {
+  if (!logoUrl) return '';
+  if (logoUrl === '/forever.jpg' || /^https?:\/\//i.test(logoUrl)) return logoUrl;
+  return `${API_ORIGIN}/${logoUrl.replace(/^\/+/, '')}`;
+};
+
+function ClassSchedulePanel({ user }) {
+  const canCreate = ['school_admin', 'dos'].includes(user?.role);
+  const [entries, setEntries] = useState([]);
+  const [classes, setClasses] = useState([]);
+  const [teachers, setTeachers] = useState([]);
+  const [subjects, setSubjects] = useState([]);
+  const [filterClassId, setFilterClassId] = useState('all');
+  const [formClassId, setFormClassId] = useState('');
+  const [subjectId, setSubjectId] = useState('');
+  const [teacherId, setTeacherId] = useState('');
+  const [dayOfWeek, setDayOfWeek] = useState('1');
+  const [startsAt, setStartsAt] = useState('08:00');
+  const [endsAt, setEndsAt] = useState('08:40');
+  const [room, setRoom] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const activeFormClassId = formClassId || String(classes[0]?.id || '');
+
+  const loadEntries = useCallback(() => api.get('/timetable')
+    .then(({ data }) => Array.isArray(data.timetable) ? data.timetable : []), []);
+
+  useEffect(() => {
+    let active = true;
+    loadEntries()
+      .then((records) => {
+        if (active) {
+          setEntries(records);
+          setError('');
+        }
+      })
+      .catch((requestError) => {
+        if (active) setError(requestError.response?.data?.error || 'Unable to load class timetables.');
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [loadEntries]);
+
+  useEffect(() => {
+    if (!canCreate) return undefined;
+    let active = true;
+    Promise.all([api.get('/classes?current=true'), api.get('/teachers')])
+      .then(([classResponse, teacherResponse]) => {
+        if (!active) return;
+        const availableClasses = (classResponse.data.classes || []).filter((item) => item.isActive);
+        setClasses(availableClasses);
+        setTeachers((teacherResponse.data.teachers || []).filter((item) => item.isActive));
+      })
+      .catch((requestError) => {
+        if (active) setError(requestError.response?.data?.error || 'Unable to load classes and teachers.');
+      });
+    return () => { active = false; };
+  }, [canCreate]);
+
+  useEffect(() => {
+    if (!activeFormClassId || !canCreate) return undefined;
+    let active = true;
+    api.get(`/classes/${activeFormClassId}/subjects`)
+      .then(({ data }) => {
+        if (!active) return;
+        const availableSubjects = data.subjects || [];
+        setSubjects(availableSubjects);
+        setSubjectId(availableSubjects[0] ? String(availableSubjects[0].subjectId) : '');
+      })
+      .catch((requestError) => {
+        if (active) setError(requestError.response?.data?.error || 'Unable to load subjects for this class.');
+      });
+    return () => { active = false; };
+  }, [activeFormClassId, canCreate]);
+
+  const classOptions = [...new Map([
+    ...classes.map((item) => [String(item.id), { id: item.id, name: item.name }]),
+    ...entries.map((item) => [String(item.classId), { id: item.classId, name: item.className }]),
+  ]).values()].sort((first, second) => first.name.localeCompare(second.name));
+  const visibleEntries = entries
+    .filter((entry) => filterClassId === 'all' || String(entry.classId) === filterClassId)
+    .slice()
+    .sort((first, second) => Number(first.dayOfWeek) - Number(second.dayOfWeek) || String(first.startsAt).localeCompare(String(second.startsAt)));
+  const totalMinutes = visibleEntries.reduce((total, entry) => total + Math.max(0, scheduleTimeMinutes(entry.endsAt) - scheduleTimeMinutes(entry.startsAt)), 0);
+
+  const saveEntry = async (event) => {
+    event.preventDefault();
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const response = await api.post('/timetable', {
+        classId: Number(activeFormClassId),
+        subjectId: Number(subjectId),
+        teacherId: Number(teacherId),
+        dayOfWeek: Number(dayOfWeek),
+        startsAt,
+        endsAt,
+        room,
+      });
+      setNotice(response.data.message || 'Class timetable saved.');
+      try {
+        setEntries(await loadEntries());
+      } catch (requestError) {
+        setError(requestError.response?.data?.error || 'The lesson was saved, but the timetable could not be refreshed.');
+      }
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || 'Unable to save class timetable.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return <section className="overflow-hidden rounded-2xl border border-cyan-100 bg-white shadow-sm">
+    <div className="flex flex-col justify-between gap-3 border-b border-slate-200 p-4 sm:flex-row sm:items-center sm:p-5">
+      <div><h2 className="font-display text-xl font-bold text-slate-900">Class timetable</h2><p className="mt-1 text-sm text-slate-500">{user?.role === 'student' ? 'Your class lessons for the week.' : user?.role === 'teacher' ? 'Your teaching periods and assigned classes.' : 'Choose a class to view or add its lessons.'}</p></div>
+      <div className="flex flex-wrap items-center gap-3">
+        {(canManage || classOptions.length > 1) && <label className="text-sm font-bold text-slate-700">View class<select value={filterClassId} onChange={(event) => setFilterClassId(event.target.value)} className="mt-1 block min-h-10 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium"><option value="all">{canManage ? 'All classes' : 'All my classes'}</option>{classOptions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
+        <span className="rounded-full bg-cyan-50 px-3 py-2 text-sm font-bold text-cyan-900">{Math.floor(totalMinutes / 60)}h {totalMinutes % 60}m weekly</span>
+      </div>
+    </div>
+    {(error || notice) && <div role={error ? 'alert' : 'status'} className={`mx-4 mt-4 flex items-start gap-2 rounded-xl border px-3 py-3 text-sm sm:mx-5 ${error ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}><span className="flex-1">{error || notice}</span><button type="button" aria-label="Dismiss schedule message" onClick={() => { setError(''); setNotice(''); }}><X size={16} /></button></div>}
+    {canCreate && <form onSubmit={saveEntry} className="grid gap-3 border-b border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-2 lg:grid-cols-4 sm:p-5">
+      <label className="text-sm font-bold text-slate-700">Class<select required value={activeFormClassId} onChange={(event) => { setSubjects([]); setSubjectId(''); setFormClassId(event.target.value); }} className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-normal"><option value="">Choose class</option>{classes.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+      <label className="text-sm font-bold text-slate-700">Subject<select required value={subjectId} onChange={(event) => setSubjectId(event.target.value)} disabled={!subjects.length} className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-normal"><option value="">Choose subject</option>{subjects.map((item) => <option key={item.subjectId} value={item.subjectId}>{item.subjectName}</option>)}</select></label>
+      <label className="text-sm font-bold text-slate-700">Teacher<select required value={teacherId} onChange={(event) => setTeacherId(event.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-normal"><option value="">Choose teacher</option>{teachers.map((item) => <option key={item.id} value={item.id}>{item.fullName}</option>)}</select></label>
+      <label className="text-sm font-bold text-slate-700">Day<select value={dayOfWeek} onChange={(event) => setDayOfWeek(event.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-normal">{weekdays.map((day, index) => <option key={day} value={index + 1}>{day}</option>)}</select></label>
+      <label className="text-sm font-bold text-slate-700">Starts at<input required type="time" value={startsAt} onChange={(event) => setStartsAt(event.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-normal" /></label>
+      <label className="text-sm font-bold text-slate-700">Ends at<input required type="time" value={endsAt} onChange={(event) => setEndsAt(event.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-normal" /></label>
+      <label className="text-sm font-bold text-slate-700">Room<input maxLength={80} value={room} onChange={(event) => setRoom(event.target.value)} placeholder="Optional" className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-normal" /></label>
+      <button type="submit" disabled={saving || !classes.length || !subjects.length || !teachers.length} className="mt-auto inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-cyan-700 px-4 py-2 text-sm font-bold text-white hover:bg-cyan-800 disabled:cursor-not-allowed disabled:opacity-50"><Plus size={17} />{saving ? 'Saving...' : 'Add lesson'}</button>
+    </form>}
+    {loading ? <div className="p-10 text-center text-sm text-slate-500">Loading class timetable...</div>
+      : visibleEntries.length ? <div className="overflow-x-auto">
+        <table className="w-full min-w-[700px] border-collapse text-left text-sm">
+          <thead className="bg-cyan-50 text-cyan-950"><tr>{['Day', 'Time', 'Class', 'Subject', 'Teacher', 'Room'].map((label) => <th key={label} className="border-b border-cyan-100 px-4 py-3 font-bold">{label}</th>)}</tr></thead>
+          <tbody className="divide-y divide-slate-100">{visibleEntries.map((entry) => <tr key={entry.id} className="hover:bg-slate-50"><td className="px-4 py-3 font-semibold">{weekdays[Number(entry.dayOfWeek) - 1] || entry.dayOfWeek}</td><td className="whitespace-nowrap px-4 py-3">{String(entry.startsAt).slice(0, 5)}–{String(entry.endsAt).slice(0, 5)}</td><td className="px-4 py-3">{entry.className}</td><td className="px-4 py-3 font-semibold">{entry.subjectName}</td><td className="px-4 py-3">{entry.teacherName}</td><td className="px-4 py-3">{entry.room || '—'}</td></tr>)}</tbody>
+        </table>
+      </div> : <div className="p-10 text-center text-sm text-slate-500">{canCreate ? 'No lessons have been scheduled for this class yet.' : 'No timetable lessons are available for your classes yet.'}</div>}
+  </section>;
+}
+
 export default function SchoolTimetablePage({ user, onBack, onViewExample }) {
-  const canManage = ['school_admin', 'dos', 'school_director'].includes(user?.role);
+  const canManage = ['school_admin', 'dos'].includes(user?.role);
   const [timetables, setTimetables] = useState([]);
+  const [school, setSchool] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
   const [draft, setDraft] = useState(null);
   const [newColumnLabel, setNewColumnLabel] = useState('');
@@ -44,6 +195,7 @@ export default function SchoolTimetablePage({ user, onBack, onViewExample }) {
   }, []);
 
   useEffect(() => {
+    if (!canManage) return undefined;
     let active = true;
     api.get('/school-timetables')
       .then(({ data }) => {
@@ -57,7 +209,19 @@ export default function SchoolTimetablePage({ user, onBack, onViewExample }) {
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [canManage]);
+
+  useEffect(() => {
+    let active = true;
+    api.get('/schools')
+      .then(({ data }) => {
+        if (active) setSchool((data.schools || []).find((item) => String(item.id) === String(user?.schoolId)) || data.schools?.[0] || null);
+      })
+      .catch((requestError) => {
+        if (active) console.error('[School timetable branding] Could not load school logo:', requestError.response?.data?.error || requestError.message);
+      });
+    return () => { active = false; };
+  }, [user?.schoolId]);
 
   const selected = timetables.find((item) => String(item.id) === String(selectedId));
   const updateDraft = (changes) => setDraft((current) => ({ ...current, ...changes }));
@@ -179,7 +343,10 @@ export default function SchoolTimetablePage({ user, onBack, onViewExample }) {
     <header className="school-timetable-hero relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#17333d] via-[#175365] to-[#168594] p-6 text-white shadow-xl sm:p-8">
       <div className="pointer-events-none absolute -right-12 -top-16 h-60 w-60 rounded-full border-[36px] border-white/5" />
       <div className="relative flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
-        <div><p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-200">Academic planning</p><h1 className="mt-2 font-display text-3xl font-bold text-white sm:text-4xl">School timetable</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-200">Create and manage weekly timetables. Your changes are saved to the school database.</p></div>
+        <div className="flex items-center gap-4">
+          <img src={school?.logoUrl ? schoolLogoSource(school.logoUrl) : '/ishema-mark.png'} alt={school?.logoUrl ? `${school.schoolName || 'School'} logo` : 'INONI logo'} className="h-16 w-24 shrink-0 rounded-xl bg-white p-2 object-contain shadow-sm" onError={(event) => { event.currentTarget.onerror = null; event.currentTarget.src = '/ishema-mark.png'; }} />
+          <div><p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-200">{school?.schoolName || 'Academic planning'}</p><h1 className="mt-2 font-display text-3xl font-bold text-white sm:text-4xl">School timetable</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-200">Create and manage class timetables. Students and teachers see schedules assigned to them.</p></div>
+        </div>
         {canManage && <button onClick={startNew} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-white px-4 py-3 text-sm font-bold text-[#155466] shadow-sm transition hover:bg-teal-50"><Plus size={18} />Add timetable</button>}
       </div>
     </header>
@@ -189,7 +356,9 @@ export default function SchoolTimetablePage({ user, onBack, onViewExample }) {
       <span className="flex-1">{error || notice}</span><button type="button" aria-label="Dismiss message" onClick={() => { setError(''); setNotice(''); }} className="rounded-lg p-1 hover:bg-black/5"><X size={17} /></button>
     </div>}
 
-    {loading ? <div className="rounded-2xl border border-slate-200 bg-white p-14 text-center text-base text-slate-500">Loading timetables...</div>
+    <ClassSchedulePanel user={user} />
+
+    {canManage && (loading ? <div className="rounded-2xl border border-slate-200 bg-white p-14 text-center text-base text-slate-500">Loading timetables...</div>
       : <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="border-b border-slate-200 p-4 sm:p-5">
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center"><div><h2 className="font-display text-xl font-bold text-slate-900">Saved timetables</h2><p className="mt-1 text-sm text-slate-500">Choose a timetable to view or edit.</p></div><span className="w-fit rounded-full bg-cyan-50 px-3 py-1.5 text-sm font-bold text-cyan-900">{timetables.length} {timetables.length === 1 ? 'timetable' : 'timetables'}</span></div>
@@ -217,6 +386,6 @@ export default function SchoolTimetablePage({ user, onBack, onViewExample }) {
           <div className="mt-5 overflow-x-auto rounded-2xl border border-slate-200"><table className="w-full min-w-[680px] border-collapse text-left text-base"><thead className="bg-cyan-50 text-cyan-950"><tr>{selected.columns.map((column) => <th key={column.key} className="border-b border-r border-cyan-100 px-4 py-4 text-sm font-bold last:border-r-0">{column.label}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{selected.rows.map((row, rowIndex) => <tr key={rowIndex} className={rowIndex % 2 === 0 ? 'bg-white' : 'bg-cyan-50/40'}>{selected.columns.map((column) => <td key={column.key} className="whitespace-pre-wrap border-r border-slate-100 px-4 py-4 align-top text-slate-700 last:border-r-0">{row.cells?.[column.key] || '—'}</td>)}</tr>)}</tbody></table></div>
           <p className="mt-4 flex items-center gap-2 text-sm text-slate-500"><Clock3 size={16} />Last updated {selected.updatedAt ? new Date(selected.updatedAt).toLocaleString() : 'recently'}</p>
         </div> : <div className="p-12 text-center"><CalendarDays className="mx-auto mb-3 text-slate-300" size={34} /><h3 className="font-display text-xl font-bold text-slate-800">{timetables.length ? 'Select a timetable' : 'No timetables saved yet'}</h3><p className="mx-auto mt-2 max-w-lg text-sm leading-6 text-slate-500">{timetables.length ? 'Choose one of the saved timetables above to view its rows and columns.' : canManage ? 'Add a timetable to start building your school schedule. You can add rows and columns, then save it for everyone in your school.' : 'Your school has not published a timetable yet.'}</p>{!timetables.length && canManage && <button onClick={startNew} className="mt-5 inline-flex min-h-11 items-center gap-2 rounded-xl bg-cyan-700 px-5 py-3 text-sm font-bold text-white hover:bg-cyan-800"><Plus size={17} />Add timetable</button>}{!timetables.length && onViewExample && <button onClick={onViewExample} className="mt-5 block w-full text-sm font-bold text-cyan-800 underline underline-offset-4">View previous sample timetable</button>}</div>}
-      </section>}
+      </section>)}
   </div>;
 }

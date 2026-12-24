@@ -22,6 +22,7 @@ from app.services.book_service import BookService
 from app.services.predictive_analytics_service import PredictiveAnalyticsService
 from app.services.local_model_service import LocalModelService
 from app.services.huggingface_model_service import HuggingFaceModelService
+from app.services.offline_conversation_service import offline_conversation_reply
 from app.services.prompt_service import SUBJECTS, parse_assessment_request
 from app.services.audience_service import normalize_audience
 
@@ -127,6 +128,7 @@ def health_check():
         "status": "ok",
         "service": APP_NAME,
         "port": API_PORT,
+        "offline_conversation_enabled": True,
         "knowledge": knowledge_service.stats(),
         "local_model": model_status,
         "huggingface": huggingface_model_service.status(),
@@ -213,8 +215,6 @@ def local_reference(payload: Dict[str, Any]):
     audience = normalize_audience(payload.get("audience"))
     if any(value is not None and (not isinstance(value, str) or len(value) > 100) for value in (subject, topic)):
         raise HTTPException(status_code=400, detail="subject and topic must be strings of at most 100 characters")
-    if payload.get("provider") == "huggingface" and not huggingface_model_service.status()["available"]:
-        raise HTTPException(status_code=503, detail="Hugging Face is not configured. Set HF_TOKEN in AI Engine/.env.")
     context = knowledge_service.search(prompt.strip(), subject, topic, limit, verified_only=True)
     submitted_context = payload.get("approved_context", [])
     if not isinstance(submitted_context, list) or len(submitted_context) > 3:
@@ -289,6 +289,22 @@ def local_reference(payload: Dict[str, Any]):
     ]
     if context:
         learned_context = []
+    conversation_reply = offline_conversation_reply(
+        prompt,
+        recent_interactions,
+    )
+    if conversation_reply:
+        return {
+            "provider": "offline_conversation",
+            "audience": audience,
+            "answer": conversation_reply,
+            "sources": [],
+            "source_grounded": False,
+            "learned_context_available": False,
+            "verified": False,
+            "confidence": "low",
+            "fallback_used": True,
+        }
     try:
         tutoring_instructions = {
             "suggest_topics": (
@@ -384,14 +400,15 @@ def local_reference(payload: Dict[str, Any]):
             "confidence": "requires_teacher_review",
         }
     except RuntimeError as error:
-        transient_huggingface_failure = (
-            generative_model_service is huggingface_model_service
-            and ("inference failed with HTTP 5" in str(error) or "could not be reached" in str(error))
-        )
-        if transient_huggingface_failure and local_model_service.status()["available"]:
-            logger.warning("Hugging Face text inference failed transiently; using the configured local model.")
+        logger.warning("Primary AI text provider failed; trying configured fallback providers: %s", error)
+        fallback_models = [local_model_service, huggingface_model_service]
+        for fallback_model in fallback_models:
+            if fallback_model is generative_model_service:
+                continue
             try:
-                answer = local_model_service.generate_text(
+                if not fallback_model.status().get("available"):
+                    continue
+                answer = fallback_model.generate_text(
                     "Answer the user's question clearly. Cite approved source titles when provided. "
                     "Use account_memory only as private conversational context, never as approved school evidence. "
                     "Use tutoring_session to guide a step-by-step personalized learning conversation. "
@@ -412,7 +429,7 @@ def local_reference(payload: Dict[str, Any]):
                     audience=audience,
                 )
                 return {
-                    "provider": getattr(local_model_service, "provider_name", "local"),
+                    "provider": getattr(fallback_model, "provider_name", "local"),
                     "audience": audience,
                     "answer": answer,
                     "sources": context,
@@ -423,8 +440,52 @@ def local_reference(payload: Dict[str, Any]):
                     "fallback_used": True,
                 }
             except RuntimeError as fallback_error:
-                logger.warning("Configured local fallback also failed: %s", fallback_error)
-        raise HTTPException(status_code=503, detail=str(error)) from error
+                logger.warning("Fallback AI provider failed: %s", fallback_error)
+
+        if context:
+            answer = (
+                "The AI provider is temporarily unavailable. Here is the relevant approved source material "
+                "so you can still continue:\n\n"
+                + "\n\n".join(f"{source['title']}: {source['text']}" for source in context)
+            )
+            fallback_provider = "approved_sources"
+        elif learned_context:
+            answer = (
+                "The AI provider is temporarily unavailable. An earlier, unverified AI answer may help; "
+                "please check it with a teacher:\n\n"
+                + "\n\n".join(f"{source['title']}: {source['text']}" for source in learned_context)
+            )
+            fallback_provider = "learned_context"
+        elif re.search(r"\b(ni|iki|gute|kuki|ese|ndabaza|nsobanurira)\b", prompt, re.IGNORECASE):
+            answer = (
+                "AI iri kugerageza gusubiza ariko provider ntiri kuboneka, kandi nta nyandiko yizewe ijyanye "
+                "n'iki kibazo mfite ubu. Gerageza kongera kohereza ikibazo mu kanya, cyangwa wongereho igice "
+                "cy'igitabo/inyandiko ushaka ko nsobanuraho."
+            )
+            fallback_provider = "offline_guidance"
+        elif re.search(r"\b(comment|pourquoi|qu'est-ce|quelle|explique|définis)\b", prompt, re.IGNORECASE):
+            answer = (
+                "Le service d'IA est temporairement indisponible et aucune source vérifiée sur cette question "
+                "n'est disponible hors ligne. Réessayez dans un moment ou ajoutez un extrait du cours à expliquer."
+            )
+            fallback_provider = "offline_guidance"
+        else:
+            answer = (
+                "The AI service is temporarily unavailable, and no verified offline source matches this question. "
+                "Please try again shortly or provide a textbook excerpt to work from."
+            )
+            fallback_provider = "offline_guidance"
+        return {
+            "provider": fallback_provider,
+            "audience": audience,
+            "answer": answer,
+            "sources": context,
+            "source_grounded": bool(context),
+            "learned_context_available": bool(learned_context),
+            "verified": False,
+            "confidence": "low" if not context else "requires_teacher_review",
+            "fallback_used": True,
+        }
 
 
 @app.post("/api/ai/reference/image")
@@ -439,8 +500,6 @@ async def image_reference(
         raise HTTPException(status_code=400, detail="prompt must be a non-empty string of at most 2,000 characters")
     if any(value is not None and len(value) > 100 for value in (subject, topic)):
         raise HTTPException(status_code=400, detail="subject and topic must be strings of at most 100 characters")
-    if not huggingface_model_service.status()["available"]:
-        raise HTTPException(status_code=503, detail="Image questions require Hugging Face. Configure HF_TOKEN in AI Engine/.env.")
     image_bytes = await read_uploaded_image(file)
 
     context = knowledge_service.search(prompt.strip(), subject, topic, 5, verified_only=True)
@@ -453,6 +512,20 @@ async def image_reference(
         }
         for source in context
     ]
+    if not huggingface_model_service.status()["available"]:
+        return {
+            "provider": "offline_guidance",
+            "audience": normalize_audience(audience),
+            "answer": (
+                "I can't inspect this image right now because the image AI provider is unavailable. "
+                "Please type the visible question or try again later."
+            ),
+            "sources": safe_context,
+            "source_grounded": False,
+            "verified": False,
+            "confidence": "low",
+            "fallback_used": True,
+        }
     try:
         answer = huggingface_model_service.generate_image_text(
             "Read or explain the educational content shown, solve the visible exercise if possible, "
@@ -462,7 +535,20 @@ async def image_reference(
             audience=normalize_audience(audience),
         )
     except RuntimeError as error:
-        raise HTTPException(status_code=503, detail=str(error)) from error
+        logger.warning("AI image question failed; returning offline guidance: %s", error)
+        return {
+            "provider": "offline_guidance",
+            "audience": normalize_audience(audience),
+            "answer": (
+                "I couldn't inspect this image because the image AI provider failed. "
+                "Please type the visible question or try again later."
+            ),
+            "sources": safe_context,
+            "source_grounded": False,
+            "verified": False,
+            "confidence": "low",
+            "fallback_used": True,
+        }
     return {
         "provider": "huggingface",
         "audience": normalize_audience(audience),
@@ -485,8 +571,6 @@ async def generate_from_teacher_image(
 ):
     if not request.strip() or len(request) > 2000:
         raise HTTPException(status_code=400, detail="request must be a non-empty string of at most 2,000 characters")
-    if not huggingface_model_service.status()["available"]:
-        raise HTTPException(status_code=503, detail="Image-based assessment requires Hugging Face. Configure HF_TOKEN in AI Engine/.env.")
     parsed_request = parse_assessment_request(request)
     parsed_request.update({
         "subject_name": subject.strip()[:100] or parsed_request["subject_name"],
@@ -498,6 +582,17 @@ async def generate_from_teacher_image(
     if not 1 <= requested_total <= 50:
         raise HTTPException(status_code=400, detail="Request between 1 and 50 image-based questions.")
     image_bytes = await read_uploaded_image(file)
+    if not huggingface_model_service.status()["available"]:
+        return {
+            "request": parsed_request,
+            "answer": (
+                "I can't read the image right now because the image AI provider is unavailable. "
+                "Please type the question or upload it again later; I won't generate questions that "
+                "pretend to be based on an image I couldn't inspect."
+            ),
+            "provider": "offline_guidance",
+            "fallback_used": True,
+        }
     try:
         visual_context = huggingface_model_service.generate_image_text(
             "Describe only the visible educational content and objects in this image. "
@@ -514,7 +609,17 @@ async def generate_from_teacher_image(
             "visual_context": visual_context,
         })
     except RuntimeError as error:
-        raise HTTPException(status_code=503, detail=str(error)) from error
+        logger.warning("Image-based assessment failed; returning offline guidance: %s", error)
+        return {
+            "request": parsed_request,
+            "answer": (
+                "I couldn't read the image because the image AI provider failed. Please type the "
+                "question or try again later; I won't generate questions that pretend to be based "
+                "on an image I couldn't inspect."
+            ),
+            "provider": "offline_guidance",
+            "fallback_used": True,
+        }
 
     image_document = book_service.ingest_image(
         file.filename or "teacher-image.jpg",

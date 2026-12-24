@@ -5,6 +5,13 @@ import re
 from pathlib import Path
 from typing import Any, Dict, Iterable, List
 
+_STOP_WORDS = {
+    "a", "an", "and", "are", "as", "at", "be", "but", "by", "do", "for", "from",
+    "good", "goodbye", "hello", "hey", "hi", "how", "i", "in", "is", "it", "later",
+    "me", "morning", "of", "ok", "okay", "on", "or", "please", "see", "thank",
+    "thanks", "the", "to", "up", "what", "when", "where", "who", "why", "yes", "you",
+}
+
 
 class KnowledgeService:
     """Small dependency-free retrieval layer for approved curriculum material."""
@@ -48,7 +55,7 @@ class KnowledgeService:
         return added
 
     def search(self, query: str, subject: str | None = None, topic: str | None = None, limit: int = 5, unit: str | None = None, class_name: str | None = None, verified_only: bool = False) -> List[Dict[str, Any]]:
-        terms = set(re.findall(r"[a-z0-9]+", query.lower()))
+        terms = set(re.findall(r"[a-z0-9]+", query.lower())) - _STOP_WORDS
         scored = []
         for document in self.documents:
             if verified_only and document.get("verified") is not True:

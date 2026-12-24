@@ -754,6 +754,22 @@ test('Academic year payload accepts three consecutive terms', () => {
   assert.equal(result.value.setCurrent, true);
 });
 
+test('Academic year payload rejects more than three terms', () => {
+  const result = validateAcademicYearPayload({
+    name: '2027-2028',
+    startDate: '2027-09-01',
+    endDate: '2028-07-31',
+    terms: [
+      { name: 'Term 1', startDate: '2027-09-01', endDate: '2027-12-15' },
+      { name: 'Term 2', startDate: '2028-01-10', endDate: '2028-03-30' },
+      { name: 'Term 3', startDate: '2028-04-15', endDate: '2028-07-31' },
+      { name: 'Term 4', startDate: '2028-08-01', endDate: '2028-08-15' },
+    ],
+  });
+
+  assert.match(result.error, /exactly three/i);
+});
+
 test('Academic year payload rejects impossible dates and overlapping terms', () => {
   const impossible = validateAcademicYearPayload({
     name: '2027-2028',
@@ -774,6 +790,99 @@ test('Academic year payload rejects impossible dates and overlapping terms', () 
     ],
   });
   assert.match(overlapping.error, /consecutive|non-overlapping/i);
+});
+
+test('platform-admin terms cannot be ended out of sequence', async () => {
+  const queries = [];
+  let rollbackCount = 0;
+  const connection = {
+    async beginTransaction() {},
+    async query(sql) {
+      queries.push(sql);
+      if (sql.includes('SELECT id, status, is_current FROM academic_years')) {
+        return [[{ id: 1, status: 'active', is_current: true }], []];
+      }
+      if (sql.includes('SELECT id, term_number, status FROM academic_year_terms')) {
+        return [[{ id: 12, term_number: 2, status: 'upcoming' }], []];
+      }
+      if (sql.includes('SELECT COUNT(*) AS total FROM academic_year_terms')) return [[{ total: 3 }], []];
+      if (sql.includes('SELECT MIN(term_number)')) return [[{ term_number: 1 }], []];
+      throw new Error(`Unexpected term-end query: ${sql}`);
+    },
+    async commit() {},
+    async rollback() { rollbackCount += 1; },
+    release() {},
+  };
+  const router = createPlatformAdminRouter({ async getConnection() { return connection; } }, (_req, _res, next) => next());
+  const result = response();
+
+  await findHandler(router, '/academic-years/:yearId/terms/:termId/end', 'post')({
+    params: { yearId: '1', termId: '12' },
+  }, result);
+
+  assert.equal(result.statusCode, 409);
+  assert.match(result.body.error, /in order/i);
+  assert.equal(rollbackCount, 1);
+  assert.equal(queries.some((sql) => sql.includes('UPDATE academic_year_terms')), false);
+});
+
+test('platform-admin cannot end all terms at once', async () => {
+  const router = createPlatformAdminRouter({}, (_req, _res, next) => next());
+  const result = response();
+
+  await findHandler(router, '/academic-years/:id/terms/end-all', 'post')({
+    params: { id: '1' },
+  }, result);
+
+  assert.equal(result.statusCode, 409);
+  assert.match(result.body.error, /individually in order/i);
+});
+
+test('platform-admin academic-year endpoints cannot bypass current-year rollover', async () => {
+  const queries = [];
+  let rollbackCount = 0;
+  const connection = {
+    async beginTransaction() {},
+    async query(sql) {
+      queries.push(sql);
+      if (sql.includes('SELECT id FROM academic_years WHERE LOWER(name)')) return [[], []];
+      if (sql.includes('SELECT id FROM academic_years WHERE is_current = TRUE')) return [[{ id: 1 }], []];
+      if (sql.includes('SELECT id, name, status FROM academic_years')) {
+        return [[{ id: 2, name: '2027-2028', status: 'planning' }], []];
+      }
+      throw new Error(`Unexpected academic-year query: ${sql}`);
+    },
+    async commit() {},
+    async rollback() { rollbackCount += 1; },
+    release() {},
+  };
+  const pool = { async getConnection() { return connection; } };
+  const router = createPlatformAdminRouter(pool, (_req, _res, next) => next());
+  const createResult = response();
+  const setCurrentResult = response();
+  const year = {
+    name: '2027-2028',
+    startDate: '2027-09-01',
+    endDate: '2028-07-31',
+    setCurrent: true,
+    terms: [
+      { name: 'Term 1', startDate: '2027-09-01', endDate: '2027-12-15' },
+      { name: 'Term 2', startDate: '2028-01-10', endDate: '2028-03-30' },
+      { name: 'Term 3', startDate: '2028-04-15', endDate: '2028-07-31' },
+    ],
+  };
+
+  await findHandler(router, '/academic-years', 'post')({ body: year, user: { sub: 5 } }, createResult);
+  await findHandler(router, '/academic-years/:id/set-current', 'post')({
+    params: { id: '2' }, user: { sub: 5 },
+  }, setCurrentResult);
+
+  assert.equal(createResult.statusCode, 409);
+  assert.equal(setCurrentResult.statusCode, 409);
+  assert.match(createResult.body.error, /close and archive/i);
+  assert.match(setCurrentResult.body.error, /close and archive/i);
+  assert.equal(queries.some((sql) => sql.includes('UPDATE academic_years')), false);
+  assert.equal(rollbackCount, 2);
 });
 
 test('Super Admin can add a person to a specific school with a supported role', async () => {

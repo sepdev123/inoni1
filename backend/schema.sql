@@ -184,6 +184,7 @@ CREATE TABLE applications (
   academic_year VARCHAR(20) NULL,
   status ENUM('pending','approved','rejected') NOT NULL DEFAULT 'pending',
   approved_at DATETIME NULL,
+  rejected_at DATETIME NULL,
   reviewer_comment TEXT NULL,
   approved_student_id INT UNSIGNED NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,

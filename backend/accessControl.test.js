@@ -24,12 +24,17 @@ test('only super admins receive platform-wide scope', () => {
   assert.equal(isPlatformAdminRole('super_admin'), true);
   assert.equal(isPlatformAdminRole('school_admin'), false);
   assert.equal(isPlatformAdminRole('school_director'), false);
+  assert.equal(isPlatformAdminRole('director_of_discipline'), false);
   assert.equal(getEffectiveSchoolId({ role: 'school_admin', schoolId: '12' }), 12);
   assert.equal(getEffectiveSchoolId({ role: 'school_director', school_id: 15 }), 15);
   assert.equal(getEffectiveSchoolId({ role: 'super_admin', schoolId: 12 }), null);
   assert.deepEqual(getManagedUserScope({ role: 'school_admin', schoolId: 12 }), {
     clause: " AND school_id = ? AND role <> 'super_admin'",
     values: [12],
+  });
+  assert.deepEqual(getManagedUserScope({ role: 'director_of_discipline', schoolId: '18' }), {
+    clause: " AND school_id = ? AND role <> 'super_admin'",
+    values: [18],
   });
   assert.deepEqual(getManagedUserScope({ role: 'super_admin' }), { clause: '', values: [] });
   assert.equal(getManagedUserScope({ role: 'school_admin' }), null);
@@ -77,7 +82,7 @@ test('school admins cannot change a school director role', () => {
 });
 
 test('school directors and headteachers can create the same school roles, while DOS cannot create headteachers', () => {
-  const schoolRoles = ['school_admin', 'dos', 'teacher', 'doctor', 'student', 'parent', 'accountant', 'librarian', 'security_guard', 'school_director', 'super_admin'];
+  const schoolRoles = ['school_admin', 'dos', 'teacher', 'doctor', 'student', 'parent', 'accountant', 'librarian', 'security_guard', 'director_of_discipline', 'school_director', 'super_admin'];
   for (const role of schoolRoles) {
     assert.equal(
       canCreateUserRole({ role: 'school_director' }, role),
@@ -92,6 +97,19 @@ test('school directors and headteachers can create the same school roles, while 
   assert.equal(canCreateUserRole({ role: 'school_director' }, 'school_director'), false);
   assert.equal(canCreateUserRole({ role: 'school_director' }, 'super_admin'), false);
   assert.equal(canCreateUserRole({ role: 'dos' }, 'teacher'), true);
+  assert.equal(canCreateUserRole({ role: 'school_admin' }, 'director_of_discipline'), true);
+  assert.equal(canCreateUserRole({ role: 'director_of_discipline' }, 'teacher'), false);
+});
+
+test('director of discipline does not inherit school-admin authorization', () => {
+  const adminOnly = authorize('school_admin');
+  const disciplineManager = authorize('director_of_discipline');
+  let passed = false;
+  adminOnly({ user: { role: 'director_of_discipline' } }, response(), () => { passed = true; });
+  assert.equal(passed, false);
+  passed = false;
+  disciplineManager({ user: { role: 'director_of_discipline' } }, response(), () => { passed = true; });
+  assert.equal(passed, true);
 });
 
 test('only school directors or super admins can assign the headteacher role', () => {

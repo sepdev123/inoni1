@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Activity, ArrowLeft, Award, BookOpen, Bus, CalendarDays, CircleDollarSign, ClipboardCheck, FileText, Library, Mail, MessageSquare, Package, Phone, QrCode, School, Search, ShieldCheck, UserCheck, Users, UserX, Utensils, WalletCards } from 'lucide-react';
+import { Activity, ArrowLeft, Award, BookOpen, Bus, CalendarCheck2, CalendarDays, CircleDollarSign, ClipboardCheck, FileText, Library, Mail, MessageSquare, Package, Phone, QrCode, School, Search, ShieldCheck, UserCheck, Users, UserX, Utensils, WalletCards } from 'lucide-react';
 import ActionCard from '../components/ActionCard';
 import DataTable from '../components/DataTable';
+import GroupedBarChart from '../components/GroupedBarChart';
 import StatCard from '../components/StatCard';
 import OverviewMetricCard from '../components/OverviewMetricCard';
 import api from '../lib/api';
+import { attendanceSeries, disciplineSeries, getDisciplineCharts, getStudentAttendanceCharts } from '../lib/dashboardChartData';
 import SchoolTimetablePage from './SchoolTimetablePage';
 
 const roleCopy = {
@@ -20,6 +22,7 @@ const roleCopy = {
 
 const roleStats = {
   dos: [['students', '0', 'School students', 'active records', 'blue'], ['teachers', '0', 'Teachers', 'managed staff', 'mint'], ['admissions', '0', 'Pending admissions', 'need review', 'violet']],
+  director_of_discipline: [['students', '0', 'Student profiles', 'read-only access', 'blue'], ['attendance', '0', 'Attendance records', 'this month', 'mint'], ['discipline', '0', 'Behavior records', 'this month', 'violet']],
   doctor: [['students', '0', 'School students', 'read-only access', 'blue'], ['permissions', '0', 'My medical requests', 'submitted by you', 'violet']],
   teacher: [['students', '0', 'My students', 'assigned classes', 'blue'], ['attendance', '0%', 'Today attendance', 'your classes', 'mint'], ['academics', '0', 'Active assessments', 'this term', 'violet']],
   student: [['students', '-', 'My class', 'current class', 'blue'], ['attendance', '0%', 'My attendance', 'this term', 'mint'], ['academics', '0', 'My subjects', 'published tests', 'violet']],
@@ -40,22 +43,47 @@ const tableConfig = {
 };
 
 export default function RoleWorkspacePage({ role, user, t, onNavigate, initialPage }) {
-  const copy = roleCopy[role] || roleCopy.student; const [selected, setSelected] = useState(tableConfig[initialPage] ? initialPage : null); const [rows, setRows] = useState([]); const [error, setError] = useState(''); const [loading, setLoading] = useState(false);
+  const copy = role === 'director_of_discipline'
+    ? {
+      title: t.directorOfDiscipline,
+      description: t.disciplineWorkspaceDescription,
+      actions: [
+        [t.studentProfiles, Users, t.viewStudentProfiles, 'students', 'cyan'],
+        [t.attendance, CalendarDays, t.monitorAttendance, 'attendance', 'emerald'],
+        [t.departmentAttendance, CalendarCheck2, t.recordDepartmentAttendance, 'teacher_attendance', 'blue'],
+        [t.discipline, ShieldCheck, t.manageBehavior, 'discipline', 'violet'],
+        [t.permissionRequests, ShieldCheck, t.managePermissions, 'permission', 'amber'],
+      ],
+    }
+    : roleCopy[role] || roleCopy.student;
+  const [selected, setSelected] = useState(tableConfig[initialPage] ? initialPage : null); const [rows, setRows] = useState([]); const [error, setError] = useState(''); const [loading, setLoading] = useState(false);
   const [stats, setStats] = useState(roleStats[role] || roleStats.student);
+  const [activeView, setActiveView] = useState('overview');
+  const [directorCharts, setDirectorCharts] = useState(null);
+  const [chartsLoading, setChartsLoading] = useState(role === 'director_of_discipline');
   const workspaceCardClass = role === 'teacher' ? 'teacher-workspace-card' : role === 'dos' ? 'dos-workspace-card' : '';
   useEffect(() => {
     let active = true;
     const loadStats = async () => {
       try {
-        const nextStats = await fetchRoleStats(role);
-        if (active && nextStats) setStats(nextStats);
+        const nextStats = await fetchRoleStats(role, t);
+        if (active && nextStats) {
+          if (role === 'director_of_discipline') {
+            setStats(nextStats.stats);
+            setDirectorCharts(nextStats.charts);
+          } else {
+            setStats(nextStats);
+          }
+        }
       } catch (requestError) {
         if (active) setError(requestError.response?.data?.error || requestError.message || 'Unable to load dashboard statistics.');
+      } finally {
+        if (active && role === 'director_of_discipline') setChartsLoading(false);
       }
     };
     loadStats();
     return () => { active = false; };
-  }, [role, user]);
+  }, [role, user, t]);
   useEffect(() => { if (!selected || !tableConfig[selected]) return; let active = true; setLoading(true); setError(''); const item = tableConfig[selected]; const load = async () => { let endpoint = item.endpoint; if (selected === 'reports') { const studentId = await resolveStudentId(user); if (!studentId) throw new Error('No student record is available for reports.'); endpoint = `/students/${studentId}/report`; } const { data } = await api.get(endpoint); const nextRows = data[item.key] || []; if (active) setRows(selected === 'teachers' ? Array.from(new Map(nextRows.map((row) => [row.id, row])).values()) : nextRows); }; load().catch((requestError) => active && setError(requestError.response?.data?.error || requestError.message || 'Connect the backend or add records to view this workspace.')).finally(() => active && setLoading(false)); return () => { active = false; }; }, [selected, user]);
   if (selected === 'timetable') {
     return <TimetableDocument user={user} onBack={() => setSelected(null)} />;
@@ -74,7 +102,105 @@ export default function RoleWorkspacePage({ role, user, t, onNavigate, initialPa
   }
 
   if (selected && tableConfig[selected]) { const item = tableConfig[selected]; return <div className="space-y-6"><button onClick={() => setSelected(null)} className="text-xs font-bold text-cyan-700">← Back to workspace</button><div className="role-workspace-detail-heading flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"><div><h1 className="font-display text-2xl font-bold text-slate-800">{item.title}</h1><p className="mt-1 text-xs text-slate-500">Role-scoped operational view</p></div><button onClick={() => onNavigate('overview')} className="rounded-xl bg-cyan-700 px-4 py-3 text-xs font-bold text-white">Dashboard</button></div>{error && <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">{error}</div>}{loading ? <div className="rounded-2xl border border-slate-200 bg-white p-14 text-center text-xs text-slate-400">{t.loading}</div> : <DataTable columns={item.columns} rows={rows} emptyLabel={t.noData} />}</div>; }
-  return <div className={`role-workspace-page space-y-7 ${role === 'teacher' ? 'teacher-workspace-page' : role === 'dos' ? 'dos-workspace-page' : ''}`}><section className="rounded-3xl bg-[#17333d] p-6 text-white shadow-xl shadow-cyan-950/10 sm:p-8"><div className="flex items-start justify-between gap-5"><div><p className="text-[10px] font-bold uppercase tracking-[0.2em] text-teal-200">{t.app}</p><h1 className="mt-3 font-display text-2xl font-bold sm:text-3xl">{copy.title}</h1><p className="mt-3 max-w-2xl text-sm leading-6 text-slate-300">{copy.description}</p></div><ShieldCheck className="hidden text-teal-300 sm:block" size={28} /></div></section><section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{stats.map(([kind, value, title, detail, tone]) => <StatCard key={title} kind={kind} title={title} value={value} note="Live" detail={detail} tone={tone} className={workspaceCardClass} />)}</section><section><div className="mb-4"><h2 className="font-display text-sm font-bold text-slate-800">Quick access</h2><p className="mt-1 text-xs text-slate-400">Open the tools available for your role.</p></div><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{copy.actions.map(([title, Icon, description, target, tone]) => <ActionCard key={title} icon={Icon} title={title} description={description} tone={tone} className={workspaceCardClass} onClick={() => tableConfig[target] ? setSelected(target) : onNavigate(target)} />)}</div></section></div>;
+  return (
+    <div className={`role-workspace-page space-y-7 ${role === 'teacher' ? 'teacher-workspace-page' : role === 'dos' ? 'dos-workspace-page' : ''}`}>
+      <section className="rounded-3xl bg-[#17333d] p-6 text-white shadow-xl shadow-cyan-950/10 sm:p-8">
+        <div className="flex items-start justify-between gap-5">
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-teal-200">{t.app}</p>
+            <h1 className="mt-3 font-display text-2xl font-bold sm:text-3xl">{copy.title}</h1>
+            <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-300">{copy.description}</p>
+          </div>
+          <ShieldCheck className="hidden text-teal-300 sm:block" size={28} />
+        </div>
+      </section>
+      {role === 'director_of_discipline' && <nav aria-label={`${t.directorOfDiscipline} dashboard sections`} className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm">
+        {[['overview', t.overview], ['quick-access', t.quickAccess]].map(([id, label]) => <button key={id} type="button" onClick={() => setActiveView(id)} aria-current={activeView === id ? 'page' : undefined} className={`rounded-lg px-4 py-2 text-xs font-bold transition ${activeView === id ? 'bg-blue-700 text-white shadow-sm' : 'text-slate-600 hover:bg-blue-50 hover:text-blue-800'}`}>{label}</button>)}
+      </nav>}
+      {role === 'director_of_discipline' && error && <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">{error}</div>}
+      {role === 'director_of_discipline'
+        ? activeView === 'quick-access'
+          ? <DirectorQuickAccess stats={stats} actions={copy.actions} t={t} onOpen={(target) => tableConfig[target] ? setSelected(target) : onNavigate(target)} />
+          : <>
+            <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {stats.map(([kind, value, title, detail, tone]) => <StatCard key={title} kind={kind} title={title} value={value} note="Live" detail={detail} tone={tone} className={workspaceCardClass} />)}
+            </section>
+            <DirectorOverviewCharts charts={directorCharts} loading={chartsLoading} t={t} />
+          </>
+        : <>
+          <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {stats.map(([kind, value, title, detail, tone]) => <StatCard key={title} kind={kind} title={title} value={value} note="Live" detail={detail} tone={tone} className={workspaceCardClass} />)}
+          </section>
+          <section>
+            <div className="mb-4">
+              <h2 className="font-display text-sm font-bold text-slate-800">Quick access</h2>
+              <p className="mt-1 text-xs text-slate-400">Open the tools available for your role.</p>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {copy.actions.map(([title, Icon, description, target, tone]) => <ActionCard key={title} icon={Icon} title={title} description={description} tone={tone} className={workspaceCardClass} onClick={() => tableConfig[target] ? setSelected(target) : onNavigate(target)} />)}
+            </div>
+          </section>
+        </>}
+    </div>
+  );
+}
+
+function DirectorQuickAccess({ stats, actions, t, onOpen }) {
+  const statIcons = { students: Users, attendance: CalendarCheck2, discipline: ShieldCheck };
+  return <section className="space-y-5">
+    <div className="rounded-2xl border border-blue-100 bg-gradient-to-r from-blue-50 via-white to-emerald-50 p-5">
+      <h2 className="font-display text-lg font-bold text-slate-800">{t.directorOfDiscipline}</h2>
+      <p className="mt-1 text-sm text-slate-500">{t.disciplineWorkspaceDescription}</p>
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {stats.map(([kind, value, title, detail]) => {
+          const Icon = statIcons[kind] || Activity;
+          return <OverviewMetricCard key={title} label={title} value={value} detail={detail} icon={Icon} tone={kind === 'attendance' ? 'emerald' : kind === 'discipline' ? 'amber' : 'blue'} />;
+        })}
+      </div>
+    </div>
+    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      {actions.map(([title, Icon, description, target, tone]) => <ActionCard key={title} icon={Icon} title={title} description={description} tone={tone} onClick={() => onOpen(target)} />)}
+    </div>
+  </section>;
+}
+
+function DirectorOverviewCharts({ charts, loading, t }) {
+  const [attendancePeriod, setAttendancePeriod] = useState('daily');
+  const [disciplinePeriod, setDisciplinePeriod] = useState('daily');
+  const attendanceLabels = attendanceSeries.map((series) => ({ ...series, label: t[series.key] || series.label }));
+  const disciplineLabels = disciplineSeries.map((series) => ({ ...series, label: t[series.key] || series.label }));
+
+  return <section aria-label={t.disciplineOverviewCharts} className="grid gap-4 xl:grid-cols-2">
+    <RoleChartPanel title={t.studentAttendance} icon={CalendarCheck2}>
+      <ChartPeriodTabs value={attendancePeriod} onChange={setAttendancePeriod} t={t} />
+      {loading
+        ? <p role="status" className="mt-3 text-xs text-slate-500">{t.loading}</p>
+        : <GroupedBarChart className="mt-3" rows={charts?.attendance?.[attendancePeriod] || []} series={attendanceLabels} maxValue={charts?.attendance?.[`${attendancePeriod}Max`]} emptyText={t.noStudentAttendancePeriod} />}
+    </RoleChartPanel>
+    <RoleChartPanel title={t.studentDiscipline} icon={ShieldCheck}>
+      <ChartPeriodTabs value={disciplinePeriod} onChange={setDisciplinePeriod} t={t} />
+      {loading
+        ? <p role="status" className="mt-3 text-xs text-slate-500">{t.loading}</p>
+        : <GroupedBarChart className="mt-3" rows={charts?.discipline?.[disciplinePeriod] || []} series={disciplineLabels} maxValue={charts?.discipline?.[`${disciplinePeriod}Max`]} emptyText={t.noStudentBehaviorPeriod} />}
+    </RoleChartPanel>
+  </section>;
+}
+
+function RoleChartPanel({ title, icon: Icon, children }) {
+  return <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm sm:p-4">
+    <div className="flex items-center gap-2.5">
+      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-blue-50 text-blue-700"><Icon size={16} /></span>
+      <h2 className="font-display text-xs font-extrabold text-[#17345e]">{title}</h2>
+    </div>
+    {children}
+  </section>;
+}
+
+function ChartPeriodTabs({ value, onChange, t }) {
+  const periods = [['daily', t.daily], ['weekly', t.weekly], ['monthly', t.monthly]];
+  return <div className="mt-3 inline-flex rounded-lg bg-slate-100 p-0.5" role="tablist" aria-label={t.chartPeriod}>
+    {periods.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={value === id} onClick={() => onChange(id)} className={`rounded-md px-2.5 py-1.5 text-[9px] font-bold transition ${value === id ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-500 hover:bg-white hover:text-blue-700'}`}>{label}</button>)}
+  </div>;
 }
 
 function TeacherManagementView({ rows, loading, error, onBack, onDashboard, loadingLabel, emptyLabel }) {
@@ -345,7 +471,41 @@ function TimetableExample({ user, onBack }) {
   );
 }
 
-async function fetchRoleStats(role) {
+async function fetchRoleStats(role, t) {
+  if (role === 'director_of_discipline') {
+    const now = new Date();
+    const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const previousMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const previousMonth = `${previousMonthDate.getFullYear()}-${String(previousMonthDate.getMonth() + 1).padStart(2, '0')}`;
+    const [
+      { data: studentData },
+      { data: attendanceData },
+      { data: attendancePreviousData },
+      { data: disciplineData },
+      { data: disciplinePreviousData },
+    ] = await Promise.all([
+      api.get('/students'),
+      api.get(`/attendance/monthly?month=${month}`),
+      api.get(`/attendance/monthly?month=${previousMonth}`),
+      api.get(`/dos/overview/discipline?month=${month}`),
+      api.get(`/dos/overview/discipline?month=${previousMonth}`),
+    ]);
+    return {
+      stats: [
+        ['students', String((studentData.students || []).length), t.studentProfiles, t.readOnlyAccess || 'read-only access', 'blue'],
+        ['attendance', String((attendanceData.records || []).length), t.attendanceRecords, t.thisMonth, 'mint'],
+        ['discipline', String((disciplineData.records || []).length), t.disciplineRecords, t.thisMonth, 'violet'],
+      ],
+      charts: {
+        attendance: getStudentAttendanceCharts({
+          records: [...(attendancePreviousData.records || []), ...(attendanceData.records || [])],
+        }),
+        discipline: getDisciplineCharts({
+          dailyCounts: [...(disciplinePreviousData.dailyCounts || []), ...(disciplineData.dailyCounts || [])],
+        }),
+      },
+    };
+  }
   if (role === 'doctor') {
     const [{ data: studentData }, { data: permissionData }] = await Promise.all([
       api.get('/students'),

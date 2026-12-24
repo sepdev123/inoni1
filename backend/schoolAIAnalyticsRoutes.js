@@ -285,6 +285,28 @@ async function requestAI(path, payload) {
   return body;
 }
 
+function normalizeSubjectPerformance(rows, passMarkThreshold) {
+  return rows.map((row) => {
+    const assessedStudents = Number(row.assessedStudents) || 0;
+    const passedStudents = Number(row.passedStudents) || 0;
+    const needsSupportStudents = Number(row.needsSupportStudents) || 0;
+    const average = row.averagePercent === null || row.averagePercent === undefined
+      ? null
+      : Number(row.averagePercent);
+    return {
+      subjectId: Number(row.subjectId),
+      subject: row.subject,
+      assessedStudents,
+      assessmentCount: Number(row.assessmentCount) || 0,
+      passedStudents,
+      needsSupportStudents,
+      averagePercent: Number.isFinite(average) ? average : null,
+      passRate: assessedStudents ? Number((passedStudents / assessedStudents * 100).toFixed(1)) : null,
+      passMarkThreshold,
+    };
+  });
+}
+
 function createSchoolAIAnalyticsRouter({ pool, requireAuth, authorize, teacherCanAccessStudent, sendNotificationToUser }) {
   const router = express.Router();
   router.use(requireAuth);
@@ -839,6 +861,75 @@ function createSchoolAIAnalyticsRouter({ pool, requireAuth, authorize, teacherCa
     }
   });
 
+  router.get('/subject-performance', authorize(...predictiveRoles), async (req, res) => {
+    const schoolId = schoolIdFor(req, res);
+    if (!schoolId) return;
+    try {
+      const [[school]] = await pool.query(
+        'SELECT pass_mark_threshold AS passMarkThreshold FROM schools WHERE id = ?',
+        [schoolId],
+      );
+      if (!school) return res.status(404).json({ error: 'School not found.' });
+      const passMarkThreshold = Number(school.passMarkThreshold);
+      if (!Number.isFinite(passMarkThreshold) || passMarkThreshold < 0 || passMarkThreshold > 100) {
+        throw new Error('The school pass mark threshold is invalid.');
+      }
+      const [rows] = await pool.query(
+        `WITH raw_scores AS (
+           SELECT g.subject_id, g.student_id,
+             LEAST(100, GREATEST(0, g.score * 100 / NULLIF(g.max_score, 0))) AS score_percent
+           FROM grades g
+           JOIN students st ON st.id = g.student_id AND st.school_id = ?
+           WHERE g.max_score > 0
+           UNION ALL
+           SELECT a.subject_id, mark.student_id,
+             LEAST(100, GREATEST(0, mark.marks_obtained * 100 / NULLIF(a.max_marks, 0))) AS score_percent
+           FROM student_marks mark
+           JOIN students st ON st.id = mark.student_id AND st.school_id = ?
+           JOIN assessments a ON a.id = mark.assessment_id AND a.school_id = mark.school_id
+           WHERE a.max_marks > 0
+           UNION ALL
+           SELECT t.subject_id, attempt.student_id,
+             LEAST(100, GREATEST(0, attempt.score * 100 / NULLIF(question_totals.max_points, 0))) AS score_percent
+           FROM test_attempts attempt
+           JOIN students st ON st.id = attempt.student_id AND st.school_id = ?
+           JOIN tests t ON t.id = attempt.test_id AND (t.school_id = st.school_id OR t.school_id IS NULL)
+           JOIN LATERAL (
+             SELECT SUM(q.points) AS max_points
+             FROM test_questions q WHERE q.test_id = t.id
+           ) question_totals ON question_totals.max_points > 0
+           WHERE attempt.submitted_at IS NOT NULL AND attempt.score IS NOT NULL
+         ),
+         student_subject_scores AS (
+           SELECT subject_id, student_id, COUNT(*) AS assessment_count, AVG(score_percent) AS average_percent
+           FROM raw_scores
+           GROUP BY subject_id, student_id
+         )
+         SELECT sub.id AS "subjectId", sub.name AS subject,
+           COUNT(scores.student_id) AS "assessedStudents",
+           COALESCE(SUM(scores.assessment_count), 0) AS "assessmentCount",
+           COUNT(scores.student_id) FILTER (WHERE scores.average_percent >= ?) AS "passedStudents",
+           COUNT(scores.student_id) FILTER (WHERE scores.average_percent < ?) AS "needsSupportStudents",
+           ROUND(AVG(scores.average_percent)::NUMERIC, 1) AS "averagePercent"
+         FROM subjects sub
+         LEFT JOIN student_subject_scores scores ON scores.subject_id = sub.id
+         WHERE sub.school_id = ? AND sub.is_active IS TRUE
+         GROUP BY sub.id, sub.name
+         ORDER BY sub.name`,
+        [schoolId, schoolId, schoolId, passMarkThreshold, passMarkThreshold, schoolId],
+      );
+      return res.json({
+        passMarkThreshold,
+        source: 'recorded_grades_exams_and_submitted_tests',
+        advisoryOnly: true,
+        subjects: normalizeSubjectPerformance(rows, passMarkThreshold),
+      });
+    } catch (error) {
+      console.error('GET /api/ai-insights/subject-performance failed:', error);
+      return res.status(503).json({ error: error.message || 'Unable to summarize results by subject.' });
+    }
+  });
+
   router.get('/math-attempts', authorize(...predictiveRoles), async (req, res) => {
     const schoolId = schoolIdFor(req, res);
     if (!schoolId) return;
@@ -1027,4 +1118,4 @@ function createSchoolAIAnalyticsRouter({ pool, requireAuth, authorize, teacherCa
   return router;
 }
 
-module.exports = { createSchoolAIAnalyticsRouter };
+module.exports = { createSchoolAIAnalyticsRouter, normalizeSubjectPerformance };

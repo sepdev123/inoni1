@@ -40,7 +40,6 @@ export default function OverviewMetricCard({
       <strong className="mt-5 block truncate font-display text-[30px] font-extrabold leading-none tracking-tight text-slate-950">
         {loading ? '—' : value}
       </strong>
-      {(detail || note) && <p className="mt-2 truncate text-[10px] font-semibold text-slate-500">{detail || note}</p>}
     </Component>
   );
 }

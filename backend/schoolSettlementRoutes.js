@@ -1,8 +1,9 @@
 const crypto = require('node:crypto');
 const express = require('express');
+const { kitovuPost, kitovuCallbackUrl, kitovuTransactionStatus } = require('./kitovuProvider');
 
 const FREQUENCIES = new Set(['daily', 'weekly', 'biweekly', 'monthly']);
-const SETTLEMENT_STATUSES = new Set(['pending', 'succeeded', 'failed']);
+const SETTLEMENT_STATUSES = new Set(['pending', 'submitting', 'succeeded', 'failed']);
 
 function encryptAccountReference(value) {
   const configuredKey = process.env.SETTLEMENT_ACCOUNT_ENCRYPTION_KEY;
@@ -16,6 +17,20 @@ function encryptAccountReference(value) {
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
   const encrypted = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
   return `${iv.toString('hex')}:${cipher.getAuthTag().toString('hex')}:${encrypted.toString('hex')}`;
+}
+
+function decryptAccountReference(value) {
+  const configuredKey = process.env.SETTLEMENT_ACCOUNT_ENCRYPTION_KEY;
+  if (!configuredKey || configuredKey.length < 32) throw new Error('Settlement account encryption is not configured.');
+  const [ivHex, tagHex, encryptedHex] = String(value || '').split(':');
+  if (!ivHex || !tagHex || !encryptedHex) throw new Error('Encrypted settlement account reference is invalid.');
+  const decipher = crypto.createDecipheriv(
+    'aes-256-gcm',
+    crypto.createHash('sha256').update(configuredKey).digest(),
+    Buffer.from(ivHex, 'hex'),
+  );
+  decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+  return Buffer.concat([decipher.update(Buffer.from(encryptedHex, 'hex')), decipher.final()]).toString('utf8');
 }
 
 function decimalToCents(value) {
@@ -191,21 +206,27 @@ function createSchoolSettlementRouter(pool, sendNotificationToUser) {
     const providerName = String(req.body?.providerName || '').trim();
     const accountHolderName = String(req.body?.accountHolderName || '').trim();
     const providerAccountReference = String(req.body?.providerAccountReference || '').trim();
+    const payoutRail = String(req.body?.payoutRail || '').trim().toLowerCase();
+    const payoutAccountIdentifier = String(req.body?.payoutAccountIdentifier || '').trim();
     const maskedAccount = String(req.body?.maskedAccount || '').trim();
     if (!Number.isSafeInteger(schoolId) || schoolId < 1
       || !providerName || providerName.length > 100
       || !accountHolderName || accountHolderName.length > 180
       || !providerAccountReference || providerAccountReference.length > 240
+      || !['mtn', 'airtel', 'bk'].includes(payoutRail)
+      || !payoutAccountIdentifier || payoutAccountIdentifier.length > 240
       || !maskedAccount || maskedAccount.length > 80) {
-      return res.status(400).json({ error: 'Provide a valid school, provider, account holder, masked account and provider-issued account reference.' });
+      return res.status(400).json({ error: 'Provide a valid school, provider, account holder, payout rail, account identifier and masked account.' });
     }
     const visibleDigits = (maskedAccount.match(/\d/g) || []).length;
     if (!/[*•xX#]{2,}/.test(maskedAccount) || visibleDigits > 4) {
       return res.status(400).json({ error: 'Mask the account number and show no more than its last four digits.' });
     }
     let encryptedReference;
+    let encryptedPayoutIdentifier;
     try {
       encryptedReference = encryptAccountReference(providerAccountReference);
+      encryptedPayoutIdentifier = encryptAccountReference(payoutAccountIdentifier);
     } catch (error) {
       if (error.code === 'SETTLEMENT_ENCRYPTION_KEY_MISSING') {
         return res.status(503).json({ error: 'Configure SETTLEMENT_ACCOUNT_ENCRYPTION_KEY before saving payout account references.' });
@@ -215,11 +236,12 @@ function createSchoolSettlementRouter(pool, sendNotificationToUser) {
     try {
       const [result, rows] = await pool.query(`INSERT INTO school_settlement_accounts
         (school_id, provider_name, account_holder_name, provider_account_reference,
-          masked_account, created_by)
-        SELECT id, ?, ?, ?, ?, ? FROM schools WHERE id = ?
+          payout_rail, payout_account_identifier, masked_account, created_by)
+        SELECT id, ?, ?, ?, ?, ?, ?, ? FROM schools WHERE id = ?
         RETURNING id, school_id AS "schoolId", provider_name AS "providerName",
           account_holder_name AS "accountHolderName", masked_account AS "maskedAccount", status`, [
-        providerName, accountHolderName, encryptedReference, maskedAccount, req.user.sub, schoolId,
+        providerName, accountHolderName, encryptedReference, payoutRail, encryptedPayoutIdentifier,
+        maskedAccount, req.user.sub, schoolId,
       ]);
       if (!result.affectedRows) return res.status(404).json({ error: 'School not found.' });
       const account = rows[0];
@@ -336,6 +358,92 @@ function createSchoolSettlementRouter(pool, sendNotificationToUser) {
     }
   });
 
+  router.post('/:settlementId/pay', async (req, res) => {
+    const settlementId = Number(req.params.settlementId);
+    if (!Number.isSafeInteger(settlementId) || settlementId < 1) {
+      return res.status(400).json({ error: 'Choose a valid settlement.' });
+    }
+    try {
+      const [[settlement]] = await pool.query(`SELECT settlement.id, settlement.status,
+        settlement.net_amount AS "netAmount", settlement.account_id AS "accountId",
+        settlement.provider_external_id AS "providerExternalId",
+        account.payout_rail AS "payoutRail", account.payout_account_identifier AS "payoutIdentifier",
+        account.account_holder_name AS "accountHolderName"
+        FROM school_settlements settlement
+        JOIN school_settlement_accounts account ON account.id = settlement.account_id
+        WHERE settlement.id = ?`, [settlementId]);
+      if (!settlement) return res.status(404).json({ error: 'Settlement not found.' });
+      if (settlement.status === 'submitting' && settlement.providerExternalId) {
+        return res.status(409).json({ error: 'This settlement is already being submitted. Reconcile or retry status before submitting again.', providerExternalId: settlement.providerExternalId });
+      }
+      if (settlement.status !== 'pending') return res.status(409).json({ error: 'Only a pending settlement can be paid.' });
+      if (!['mtn', 'airtel', 'bk'].includes(settlement.payoutRail) || !settlement.payoutIdentifier) {
+        return res.status(409).json({ error: 'Configure the settlement payout rail and account identifier.' });
+      }
+      const identifier = decryptAccountReference(settlement.payoutIdentifier);
+      const externalId = String(crypto.randomInt(1000000, 10000000));
+      const callbackUrl = kitovuCallbackUrl();
+      const [reserved] = await pool.query(`UPDATE school_settlements
+        SET status = 'submitting', provider_external_id = ?, submitted_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND status = 'pending'
+        RETURNING id`, [externalId, settlementId]);
+      if (!reserved.length) {
+        return res.status(409).json({ error: 'Settlement submission is already in progress or was completed.' });
+      }
+      const isMobile = ['mtn', 'airtel'].includes(settlement.payoutRail);
+      const body = isMobile
+        ? {
+          amount: Number(settlement.netAmount),
+          payment_rail: settlement.payoutRail,
+          recipient_account_issuer: settlement.payoutRail,
+          recipient_account_name: settlement.accountHolderName,
+          recipient_account_number: identifier,
+          description: 'Inoni school settlement',
+          callbackUrl,
+          externalId,
+        }
+        : {
+          amount: Number(settlement.netAmount),
+          payment_rail: 'bk',
+          recipient_account_issuer: 'BANK OF KIGALI',
+          recipient_account_name: settlement.accountHolderName,
+          recipient_account_number: identifier,
+          description: 'Inoni school settlement',
+          callbackUrl,
+          externalId,
+        };
+      const path = '/merchant-transaction/merchant/disbursement/mobile_money';
+      const providerResult = await kitovuPost(path, body);
+      if (!providerResult.ok) {
+        if (providerResult.status >= 400 && providerResult.status < 500) {
+          await pool.query(`UPDATE school_settlements
+            SET status = 'pending', provider_external_id = NULL, submitted_at = NULL
+            WHERE id = ? AND status = 'submitting'`, [settlementId]);
+        }
+        return res.status(502).json({
+          error: 'KitovuPay rejected the disbursement.',
+          provider: providerResult.data || providerResult.text,
+        });
+      }
+      const providerTransactionId = providerResult.data?.transactionId
+        || providerResult.data?.data?.transactionId;
+      await pool.query(`UPDATE school_settlements
+        SET provider_transaction_id = ?, payout_reference = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?`, [providerTransactionId || null, providerTransactionId || externalId, settlementId]);
+      return res.status(202).json({
+        settlementId,
+        status: 'submitting',
+        providerTransactionId: providerTransactionId || null,
+        externalId,
+        message: 'KitovuPay disbursement initiated.',
+      });
+    } catch (error) {
+      if (error.code === '23505') return res.status(409).json({ error: 'This settlement has already been submitted.' });
+      console.error(`POST /api/platform-admin/settlements/${settlementId}/pay failed:`, error);
+      return res.status(503).json({ error: 'Unable to initiate KitovuPay disbursement.' });
+    }
+  });
+
   router.patch('/:settlementId/confirm', async (req, res) => {
     const settlementId = Number(req.params.settlementId);
     const status = String(req.body?.status || '');
@@ -351,14 +459,41 @@ function createSchoolSettlementRouter(pool, sendNotificationToUser) {
     try {
       await connection.beginTransaction();
       const [rows] = await connection.query(`SELECT id, school_id AS "schoolId", net_amount AS "netAmount",
-        status FROM school_settlements WHERE id = ? FOR UPDATE`, [settlementId]);
+        status, provider_external_id AS "providerExternalId",
+        provider_transaction_id AS "providerTransactionId",
+        payout_reference AS "payoutReference"
+        FROM school_settlements WHERE id = ? FOR UPDATE`, [settlementId]);
       if (!rows.length) {
         await connection.rollback();
         return res.status(404).json({ error: 'Settlement not found.' });
       }
-      if (rows[0].status !== 'pending') {
+      if (!['pending', 'submitting'].includes(rows[0].status)) {
         await connection.rollback();
-        return res.status(409).json({ error: 'Only a pending settlement can be confirmed.' });
+        return res.status(409).json({ error: 'Only a pending or submitting settlement can be confirmed.' });
+      }
+      if (status === 'succeeded') {
+        if (!rows[0].providerExternalId) {
+          await connection.rollback();
+          return res.status(409).json({ error: 'This settlement has no reconciled KitovuPay submission.' });
+        }
+        let providerStatus;
+        try {
+          providerStatus = await kitovuTransactionStatus(rows[0].providerExternalId);
+        } catch (error) {
+          await connection.rollback();
+          return res.status(502).json({ error: 'Unable to reconcile KitovuPay settlement status.' });
+        }
+        if (!providerStatus.ok || !['APPROVED', 'SUCCESS', 'SUCCESSFUL', 'COMPLETED']
+          .includes(String(providerStatus.data?.status || '').toUpperCase())) {
+          await connection.rollback();
+          return res.status(409).json({ error: 'KitovuPay settlement is not confirmed successful.' });
+        }
+        if (rows[0].providerTransactionId
+          && providerStatus.data?.reference_id
+          && String(providerStatus.data.reference_id) !== String(rows[0].providerTransactionId)) {
+          await connection.rollback();
+          return res.status(409).json({ error: 'KitovuPay transaction reference mismatch.' });
+        }
       }
       await connection.query(`UPDATE school_settlements SET status = ?, payout_reference = ?,
         failure_reason = ?, completed_by = ?, completed_at = CURRENT_TIMESTAMP WHERE id = ?`, [
@@ -474,17 +609,23 @@ function createSchoolSettlementAccountRouter(pool, requireAuth) {
     const providerName = String(req.body?.providerName || '').trim();
     const accountHolderName = String(req.body?.accountHolderName || '').trim();
     const providerAccountReference = String(req.body?.providerAccountReference || '').trim();
+    const payoutRail = String(req.body?.payoutRail || '').trim().toLowerCase();
+    const payoutAccountIdentifier = String(req.body?.payoutAccountIdentifier || '').trim();
     const maskedAccount = String(req.body?.maskedAccount || '').trim();
     const visibleDigits = (maskedAccount.match(/\d/g) || []).length;
     if (!providerName || providerName.length > 100
       || !accountHolderName || accountHolderName.length > 180
       || !providerAccountReference || providerAccountReference.length > 240
+      || !['mtn', 'airtel', 'bk'].includes(payoutRail)
+      || !payoutAccountIdentifier || payoutAccountIdentifier.length > 240
       || !/[*•xX#]{2,}/.test(maskedAccount) || visibleDigits > 4) {
-      return res.status(400).json({ error: 'Provide the provider, account holder, an encrypted provider-issued reference and a masked account showing no more than its last four digits.' });
+      return res.status(400).json({ error: 'Provide the provider, account holder, payout rail, account identifier and a masked account.' });
     }
     let encryptedReference;
+    let encryptedPayoutIdentifier;
     try {
       encryptedReference = encryptAccountReference(providerAccountReference);
+      encryptedPayoutIdentifier = encryptAccountReference(payoutAccountIdentifier);
     } catch (error) {
       if (error.code === 'SETTLEMENT_ENCRYPTION_KEY_MISSING') {
         return res.status(503).json({ error: 'Configure SETTLEMENT_ACCOUNT_ENCRYPTION_KEY before submitting payout account references.' });
@@ -495,11 +636,13 @@ function createSchoolSettlementAccountRouter(pool, requireAuth) {
     try {
       await connection.beginTransaction();
       const [inserted, rows] = await connection.query(`INSERT INTO school_settlement_accounts
-        (school_id, provider_name, account_holder_name, provider_account_reference, masked_account, created_by)
-        VALUES (?, ?, ?, ?, ?, ?)
+        (school_id, provider_name, account_holder_name, provider_account_reference,
+          payout_rail, payout_account_identifier, masked_account, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         RETURNING id, provider_name AS "providerName", account_holder_name AS "accountHolderName",
           masked_account AS "maskedAccount", status, created_at AS "createdAt"`, [
-        req.settlementSchoolId, providerName, accountHolderName, encryptedReference, maskedAccount, req.user.sub,
+        req.settlementSchoolId, providerName, accountHolderName, encryptedReference,
+        payoutRail, encryptedPayoutIdentifier, maskedAccount, req.user.sub,
       ]);
       if (!inserted.affectedRows || !rows[0]) throw new Error('Settlement account request could not be saved.');
       await connection.query(`INSERT INTO school_settlement_account_events

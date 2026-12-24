@@ -13,6 +13,7 @@ test('scheduled payroll creates a draft for staff on the configured pay date', a
             if (sql.includes('FROM payroll_salary_settings setting')) return [[{
                 userId: 7, role: 'teacher', salary: '50000.00', allowances: '1000.00',
                 savingsEnabled: true, savings: '5000.00', deduction: '1000.00',
+                payoutRail: 'airtel',
             }], {}];
             if (sql.includes('INSERT INTO payroll_runs')) return [{ insertId: 22 }, []];
             if (sql.includes('INSERT INTO payroll_run_items')) { inserts.push(params); return [{ insertId: 31 }, []]; }
@@ -37,7 +38,8 @@ test('scheduled payroll creates a draft for staff on the configured pay date', a
     assert.equal(inserts[0][10], '500.00');
     assert.equal(inserts[0][15], '3000.00');
     assert.equal(inserts[0][16], '3000.00');
-    assert.equal(inserts[0].length, 34);
+    assert.equal(inserts[0].length, 35);
+    assert.equal(inserts[0][34], 'airtel');
     const salarySettingQueries = queries.filter((sql) => sql.includes('FROM payroll_salary_settings setting'));
     assert.equal(salarySettingQueries.length, 2);
     for (const sql of salarySettingQueries) {

@@ -2,26 +2,8 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const {
     normalizeAcademicYearClosePayload,
-    buildAcademicYearClosePreview,
-    computeCloseSummary,
     resolveArchiveDatabaseName,
 } = require('./academicYearCloseLogic');
-
-test('academic year close preview returns retained summary before student overrides are applied', () => {
-    const preview = buildAcademicYearClosePreview(
-        { id: 8, name: '2025/2026' },
-        { total: 2, ended: 2 },
-        [
-            { id: 1, name: 'Amina', reg_number: 'ST-01', class_name: 'Level 3', academic_year: '2025/2026' },
-            { id: 2, name: 'Joseph', reg_number: 'ST-02', class_name: 'Level 3', academic_year: '2025/2026' },
-        ],
-    );
-
-    assert.equal(preview.ready_to_close, true);
-    assert.equal(preview.summary.retained, 2);
-    assert.equal(preview.plan[0].action, 'retained');
-    assert.equal(preview.cohort_breakdown.total, 2);
-});
 
 test('academic year close payload requires explicit super-admin confirmation and next-year dates', () => {
     assert.throws(() => normalizeAcademicYearClosePayload({}), /explicit confirmation/i);
@@ -32,19 +14,28 @@ test('academic year close payload requires explicit super-admin confirmation and
     }), /name and dates are required/i);
 });
 
-test('academic year close summary respects override actions', () => {
-    const plan = [
-        { student_id: 1, action: 'retained' },
-        { student_id: 2, action: 'retained' },
-        { student_id: 3, action: 'graduated' },
-    ];
+test('system-wide rollover accepts term dates but rejects student promotion overrides', () => {
+    const payload = {
+        confirm: true,
+        next_year: {
+            name: '2026/2027',
+            start_date: '2026-09-01',
+            end_date: '2027-07-31',
+            terms: [
+                { name: 'Term 1', start_date: '2026-09-01', end_date: '2026-12-15' },
+                { name: 'Term 2', start_date: '2027-01-10', end_date: '2027-03-30' },
+                { name: 'Term 3', start_date: '2027-04-15', end_date: '2027-07-31' },
+            ],
+        },
+    };
 
-    const summary = computeCloseSummary(plan, [
-        { student_id: 1, action: 'promoted', to_level: 'Level 4' },
-        { student_id: 3, action: 'retained' },
-    ]);
-
-    assert.deepEqual(summary, { promoted: 1, graduated: 0, retained: 2 });
+    const normalized = normalizeAcademicYearClosePayload(payload);
+    assert.equal(normalized.next_year.terms.length, 3);
+    assert.equal(normalized.overrides, undefined);
+    assert.throws(() => normalizeAcademicYearClosePayload({
+        ...payload,
+        overrides: [{ student_id: 1, action: 'promoted', to_level: 'Level 4' }],
+    }), /managed by each school/i);
 });
 
 test('archive database defaults to the inoni database name', () => {

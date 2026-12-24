@@ -3,7 +3,7 @@ import { ArrowLeft, Camera, CheckCircle2, Clock3, Eye, MapPin, Save, ShieldCheck
 import OverviewMetricCard from '../components/OverviewMetricCard';
 import api, { API_ORIGIN } from '../lib/api';
 
-const roleNames = { teacher: 'Teacher', dos: 'DOS', doc: 'DOC', accountant: 'Accountant', librarian: 'Librarian' };
+const roleNames = { teacher: 'Teacher', dos: 'DOS', doc: 'DOC', accountant: 'Accountant', librarian: 'Librarian', director_of_discipline: 'Director of Discipline' };
 
 export default function DepartmentAttendanceOnLocation({ user, onBack }) {
   const isAdmin = ['school_admin', 'school_director'].includes(user?.role);

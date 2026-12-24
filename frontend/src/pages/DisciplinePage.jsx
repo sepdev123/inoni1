@@ -11,7 +11,7 @@ function csvCell(value) {
 }
 
 export default function DisciplinePage({ user, t, onBack }) {
-    const canModify = ['school_admin', 'school_director', 'dos', 'teacher'].includes(user?.role);
+    const canModify = ['school_admin', 'school_director', 'dos', 'teacher', 'director_of_discipline'].includes(user?.role);
     const isStudent = user?.role === 'student';
     const [students, setStudents] = useState([]);
     const [records, setRecords] = useState([]);
@@ -134,7 +134,7 @@ export default function DisciplinePage({ user, t, onBack }) {
             <section className="inoni-page-heading relative rounded-3xl p-6 text-center text-white shadow-xl sm:p-8">
                 <p className="inoni-page-heading-eyebrow">Student wellbeing</p>
                 <h1 className="inoni-page-heading-title flex items-center justify-center gap-3 font-display">
-                    <Shield size={30} className="text-amber-300" /> Discipline &amp; Behavior
+                    <Shield size={30} className="text-amber-300" /> {t.discipline || 'Discipline & Behavior'}
                 </h1>
                 <p className="inoni-page-heading-description">
                     {isStudent ? 'View your behavior records.' : 'Review and manage student behavior records.'}

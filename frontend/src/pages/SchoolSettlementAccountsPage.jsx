@@ -9,7 +9,7 @@ const dateTime = (value) => value ? new Date(value).toLocaleString() : '—';
 export default function SchoolSettlementAccountsPage({ user }) {
   const [accounts, setAccounts] = useState([]);
   const [report, setReport] = useState({ settings: null, totals: {}, settlements: [] });
-  const [form, setForm] = useState({ providerName: '', accountHolderName: '', providerAccountReference: '', maskedAccount: '' });
+  const [form, setForm] = useState({ providerName: '', accountHolderName: '', providerAccountReference: '', payoutRail: 'mtn', payoutAccountIdentifier: '', maskedAccount: '' });
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -43,7 +43,7 @@ export default function SchoolSettlementAccountsPage({ user }) {
     try {
       const { data } = await api.post('/school-settlements/account', form);
       setNotice(data.message || 'Account sent for Super Admin verification.');
-      setForm({ providerName: '', accountHolderName: '', providerAccountReference: '', maskedAccount: '' });
+      setForm({ providerName: '', accountHolderName: '', providerAccountReference: '', payoutRail: 'mtn', payoutAccountIdentifier: '', maskedAccount: '' });
       await load();
     } catch (requestError) {
       setError(requestError.response?.data?.error || 'Unable to submit the settlement account.');
@@ -78,6 +78,8 @@ export default function SchoolSettlementAccountsPage({ user }) {
         {canSubmit && <form onSubmit={submitAccount} className="mt-6 space-y-3 border-t border-slate-100 pt-5">
           <div><h3 className="text-sm font-bold">Request a new or changed account</h3><p className="mt-1 text-[11px] leading-5 text-slate-500">Use the token/reference issued by your bank or payment provider. The reference is encrypted before storage; never enter a full account number here.</p></div>
           {[['providerName', 'Bank / payment provider'], ['accountHolderName', 'Account holder name'], ['providerAccountReference', 'Provider-issued token/reference'], ['maskedAccount', 'Masked account display (example: •••• 1234)']].map(([key, label]) => <label key={key} className="block text-xs font-semibold text-slate-600">{label}<input required maxLength={key === 'providerAccountReference' ? 240 : 180} value={form[key]} onChange={(event) => setForm((current) => ({ ...current, [key]: event.target.value }))} className="mt-1.5 block w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm" /></label>)}
+          <label className="block text-xs font-semibold text-slate-600">KitovuPay payout rail<select required value={form.payoutRail} onChange={(event) => setForm((current) => ({ ...current, payoutRail: event.target.value }))} className="mt-1.5 block w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm"><option value="mtn">MTN Mobile Money</option><option value="airtel">Airtel Money</option><option value="bk">BK / Bank</option></select></label>
+          <label className="block text-xs font-semibold text-slate-600">KitovuPay account identifier<input required maxLength={240} value={form.payoutAccountIdentifier} onChange={(event) => setForm((current) => ({ ...current, payoutAccountIdentifier: event.target.value }))} placeholder="MTN/Airtel number or bank account number" className="mt-1.5 block w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm" /></label>
           <button type="submit" disabled={submitting} className="rounded-xl bg-cyan-800 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-60">{submitting ? 'Submitting…' : 'Submit for verification'}</button>
         </form>}
       </article>

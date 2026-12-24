@@ -5,16 +5,16 @@ import { rwandaLocationOptions } from '../../data/rwanda-location-options';
 import { useSchoolProfile } from './useSchoolProfile';
 
 const emptyForm = {
-    applicantName: '', parentEmail: '', desiredClass: '', birthday: '', gender: '', academicYear: '',
+    applicantName: '', parentEmail: '', desiredClass: '', birthday: '', gender: '',
     guardianType: '', primaryParentRole: '',
     motherName: '', motherPhone: '', motherEmail: '',
     fatherName: '', fatherPhone: '', fatherEmail: '',
     guardianName: '', guardianPhone: '', guardianEmail: '',
     province: '', district: '', sector: '', cell: '', village: '', previousSchool: '',
 };
-const steps = ['Personal', 'Academic', 'Account'];
+const steps = ['Student', 'Parent/guardian', 'Location'];
 
-export default function PublicApplicationForm({ onClose }) {
+export default function PublicApplicationForm({ onClose, schoolId }) {
     const [step, setStep] = useState(0);
     const [form, setForm] = useState(emptyForm);
     const [files, setFiles] = useState({ applicantPhoto: null, report: null });
@@ -26,14 +26,18 @@ export default function PublicApplicationForm({ onClose }) {
     const locations = rwandaLocationOptions;
     const [status, setStatus] = useState({ loading: false, error: '', success: '' });
     const { school } = useSchoolProfile();
+    const applicationSchoolId = schoolId || school?.id;
     useEffect(() => {
-        Promise.all([api.get('/public/classes', { params: school?.id ? { schoolId: school.id } : {} }), api.get('/public/academic-years/current')]).then(([classResponse, yearResponse]) => {
+        Promise.all([api.get('/public/classes', { params: applicationSchoolId ? { schoolId: applicationSchoolId } : {} }), api.get('/public/academic-years/current')]).then(([classResponse, yearResponse]) => {
             const availableClasses = classResponse.data.classes || [];
             setClasses(availableClasses); setCategoryCode(''); setProgramCode('');
             setSchoolCategories(classResponse.data.categories || []);
-            setCurrentYear(yearResponse.data); setForm((current) => ({ ...current, academicYear: yearResponse.data?.name || '' }));
+            setCurrentYear(yearResponse.data);
+            if (!yearResponse.data) {
+                setStatus((current) => ({ ...current, error: 'Applications are unavailable until the system has an active academic year.' }));
+            }
         }).catch(() => setStatus((current) => ({ ...current, error: 'Unable to load the current academic year and classes.' })));
-    }, [school?.id]);
+    }, [applicationSchoolId]);
     const update = (field) => (event) => { const value = event.target.value; setForm((current) => ({ ...current, [field]: value, ...(field === 'province' ? { district: '', sector: '', cell: '', village: '' } : {}), ...(field === 'district' ? { sector: '', cell: '', village: '' } : {}), ...(field === 'sector' ? { cell: '', village: '' } : {}), ...(field === 'cell' ? { village: '' } : {}) })); };
     const next = (event) => {
         event.preventDefault();
@@ -83,7 +87,7 @@ export default function PublicApplicationForm({ onClose }) {
         });
         data.append('parentEmail', notificationEmail);
         data.append('parentPhone', notificationPhone);
-        if (school?.id) data.append('schoolId', school.id);
+        if (applicationSchoolId) data.append('schoolId', applicationSchoolId);
         if (files.applicantPhoto) data.append('applicantPhoto', files.applicantPhoto);
         if (files.report) data.append('report', files.report);
         try {
@@ -126,7 +130,7 @@ export default function PublicApplicationForm({ onClose }) {
     const programOptions = [...programMap.values()];
     const classesInProgram = programOptions.length ? classesInCategory.filter((item) => item.programCode === programCode) : classesInCategory;
     const personal = step === 0; const academic = step === 1;
-    return <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl"><div className="bg-gradient-to-r from-[#4438a8] to-[#6435c5] px-5 py-6 text-white sm:px-8"><div className="mx-auto flex max-w-3xl items-center">{steps.map((label, index) => <div key={label} className="flex flex-1 items-center"><div className="text-center"><span className={`mx-auto grid h-10 w-10 place-items-center rounded-full text-sm font-bold ${step >= index ? 'bg-amber-400 text-white' : 'bg-white/20 text-white/80'}`}>{index + 1}</span><span className="mt-1 block text-[11px] font-bold">{label}</span></div>{index < 2 && <span className={`mx-2 h-0.5 flex-1 ${step > index ? 'bg-amber-300' : 'bg-white/20'}`} />}</div>)}</div></div><div className="p-6 sm:p-8"><div className="mb-6 flex items-start justify-between"><div><p className="text-xs font-bold uppercase tracking-[0.18em] text-cyan-700">Step {step + 1} of 3</p><h2 className="mt-2 font-display text-2xl font-bold text-slate-800">{steps[step]} information</h2></div>{onClose && <button onClick={onClose} aria-label="Close application form" className="text-slate-400"><X size={20} /></button>}</div>{status.success && <p className="mb-5 flex items-center gap-2 rounded-xl bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-700"><CheckCircle2 size={16} />{status.success}</p>}{status.error && <p className="mb-5 rounded-xl bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700">{status.error}</p>}<form onSubmit={step < 2 ? next : submit} className="grid gap-4 sm:grid-cols-2">{personal && <><Field label="Full name" value={form.applicantName} onChange={update('applicantName')} required /><Field label="Primary contact email (optional)" type="email" value={form.parentEmail} onChange={update('parentEmail')} /><SelectField label="School category" value={categoryCode} onChange={(event) => { setCategoryCode(event.target.value); setProgramCode(''); setForm((current) => ({ ...current, desiredClass: '' })); }} options={[['', 'Select school category'], ...categoryOptions.map((item) => [item.value, item.name])]} required /><SelectField label="Program / Trade" value={programCode} onChange={(event) => { setProgramCode(event.target.value); setForm((current) => ({ ...current, desiredClass: '' })); }} options={[['', programOptions.length ? 'Select program or trade' : 'Not applicable'], ...programOptions.map((item) => [item.value, item.name])]} required={programOptions.length > 0} disabled={!programOptions.length} /><SelectField label="Desired class" value={form.desiredClass} onChange={update('desiredClass')} options={[['', classesInProgram.length ? 'Select class' : 'No classes available'], ...classesInProgram.map((item) => [item.name, item.name])]} required disabled={!classesInProgram.length || (programOptions.length > 0 && !programCode)} /><Field label="Birthday" type="date" value={form.birthday} onChange={update('birthday')} required /><SelectField label="Gender" value={form.gender} onChange={update('gender')} options={[['', 'Select gender'], ['male', 'Male'], ['female', 'Female'], ['other', 'Other']]} required /><Field label="Academic year" value={form.academicYear || currentYear?.name || ''} onChange={update('academicYear')} required readOnly /><FileField label="Applicant photo" accept="image/jpeg,image/png,image/webp" file={files.applicantPhoto} onChange={(file) => setFiles((current) => ({ ...current, applicantPhoto: file }))} /><FileField label="Report or result slip" accept="image/jpeg,image/png,image/webp,application/pdf" file={files.report} onChange={(file) => setFiles((current) => ({ ...current, report: file }))} /></>    }{academic && <>
+    return <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl"><div className="bg-gradient-to-r from-[#4438a8] to-[#6435c5] px-5 py-6 text-white sm:px-8"><div className="mx-auto flex max-w-3xl items-center">{steps.map((label, index) => <div key={label} className="flex flex-1 items-center"><div className="text-center"><span className={`mx-auto grid h-10 w-10 place-items-center rounded-full text-sm font-bold ${step >= index ? 'bg-amber-400 text-white' : 'bg-white/20 text-white/80'}`}>{index + 1}</span><span className="mt-1 block text-[11px] font-bold">{label}</span></div>{index < 2 && <span className={`mx-2 h-0.5 flex-1 ${step > index ? 'bg-amber-300' : 'bg-white/20'}`} />}</div>)}</div></div><div className="p-6 sm:p-8"><div className="mb-6 flex items-start justify-between"><div><p className="text-xs font-bold uppercase tracking-[0.18em] text-cyan-700">Step {step + 1} of 3</p><h2 className="mt-2 font-display text-2xl font-bold text-slate-800">{steps[step]} information</h2></div>{onClose && <button onClick={onClose} aria-label="Close application form" className="text-slate-400"><X size={20} /></button>}</div>{status.success && <p className="mb-5 flex items-center gap-2 rounded-xl bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-700"><CheckCircle2 size={16} />{status.success}</p>}{status.error && <p className="mb-5 rounded-xl bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700">{status.error}</p>}{currentYear?.name && <p className="mb-4 rounded-xl bg-cyan-50 px-4 py-3 text-xs font-semibold text-cyan-800">Applications will be recorded for the current academic year: {currentYear.name}.</p>}<form onSubmit={step < 2 ? next : submit} className="grid gap-4 sm:grid-cols-2">{personal && <><Field label="Full name" value={form.applicantName} onChange={update('applicantName')} required /><Field label="Primary contact email (optional)" type="email" value={form.parentEmail} onChange={update('parentEmail')} /><SelectField label="School category" value={categoryCode} onChange={(event) => { setCategoryCode(event.target.value); setProgramCode(''); setForm((current) => ({ ...current, desiredClass: '' })); }} options={[['', 'Select school category'], ...categoryOptions.map((item) => [item.value, item.name])]} required /><SelectField label="Program / Trade" value={programCode} onChange={(event) => { setProgramCode(event.target.value); setForm((current) => ({ ...current, desiredClass: '' })); }} options={[['', programOptions.length ? 'Select program or trade' : 'Not applicable'], ...programOptions.map((item) => [item.value, item.name])]} required={programOptions.length > 0} disabled={!programOptions.length} /><SelectField label="Desired class" value={form.desiredClass} onChange={update('desiredClass')} options={[['', classesInProgram.length ? 'Select class' : 'No classes available'], ...classesInProgram.map((item) => [item.name, item.name])]} required disabled={!classesInProgram.length || (programOptions.length > 0 && !programCode)} /><Field label="Birthday" type="date" value={form.birthday} onChange={update('birthday')} required /><SelectField label="Gender" value={form.gender} onChange={update('gender')} options={[['', 'Select gender'], ['male', 'Male'], ['female', 'Female'], ['other', 'Other']]} required /><FileField label="Applicant photo" accept="image/jpeg,image/png,image/webp" file={files.applicantPhoto} onChange={(file) => setFiles((current) => ({ ...current, applicantPhoto: file }))} /><FileField label="Report or result slip" accept="image/jpeg,image/png,image/webp,application/pdf" file={files.report} onChange={(file) => setFiles((current) => ({ ...current, report: file }))} /></>    }{academic && <>
                         <div className="sm:col-span-2">
                             <SelectField label="Responsible for this student" value={form.guardianType} onChange={update('guardianType')} options={[
                                 ['', 'Choose parent/guardian'],

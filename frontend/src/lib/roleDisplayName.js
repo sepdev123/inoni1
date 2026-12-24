@@ -2,6 +2,7 @@ const roleDisplayNames = {
   admin: 'Headteacher',
   school_admin: 'Headteacher',
   school_director: 'School Director',
+  director_of_discipline: 'Director of Discipline',
   super_admin: 'Super Admin',
   dos: 'DOS',
   teacher: 'Teacher',
@@ -14,7 +15,8 @@ const roleDisplayNames = {
   security_guard: 'Security Guard',
 };
 
-export default function roleDisplayName(role) {
+export default function roleDisplayName(role, t) {
   const value = String(role || '');
+  if (value === 'director_of_discipline' && t?.directorOfDiscipline) return t.directorOfDiscipline;
   return roleDisplayNames[value] || value.replaceAll('_', ' ');
 }

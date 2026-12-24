@@ -46,6 +46,14 @@ function emptyYearForm() {
     };
 }
 
+function emptyTermsForm() {
+    return [1, 2, 3].map((termNumber) => ({
+        name: `Term ${termNumber}`,
+        start_date: '',
+        end_date: '',
+    }));
+}
+
 const toApiYearForm = (form) => ({
     name: form.name?.trim(),
     startDate: form.start_date,
@@ -58,9 +66,9 @@ const toApiYearForm = (form) => ({
     })),
 });
 
-const AcademicYear = ({ user, t = {} }) => {
+const AcademicYear = ({ user, t = {}, platformMode = false }) => {
     const isAdminOrDirector = ['school_admin', 'school_director', 'dos', 'super_admin'].includes(user?.role);
-    const canCloseYear = user?.role === 'super_admin';
+    const canCloseYear = platformMode && user?.role === 'super_admin';
     const [loading, setLoading] = useState(true);
     const [years, setYears] = useState([]);
     const [currentYear, setCurrent] = useState(null);
@@ -70,26 +78,17 @@ const AcademicYear = ({ user, t = {} }) => {
 
     const [showCreate, setShowCreate] = useState(false);
     const [createForm, setCreateForm] = useState(emptyYearForm());
+    const [showTermsSetup, setShowTermsSetup] = useState(false);
+    const [termsForm, setTermsForm] = useState(emptyTermsForm());
 
     const [closeOpen, setCloseOpen] = useState(false);
     const [closePreview, setClosePreview] = useState(null);
-    const [overrides, setOverrides] = useState({});
     const [nextYearForm, setNextYearForm] = useState(emptyYearForm());
     const [confirmClose, setConfirmClose] = useState(false);
 
-    const [promotionsCount, setPromCount] = useState({ promoted: 0, graduated: 0, retained: 0 });
     const [history, setHistory] = useState([]);
     const [archiveSnapshot, setArchiveSnapshot] = useState(null);
     const [archiveTable, setArchiveTable] = useState('');
-    const [ladder, setLadder] = useState({
-        default: ['Level 3', 'Level 4', 'Level 5'],
-        ladders: {
-            'Software Development': ['Level 3', 'Level 4', 'Level 5'],
-            'Building and Construction': ['Level 3', 'Level 4', 'Level 5'],
-            'Automobile Technology': ['Level 3', 'Level 4a', 'Level 4b', 'Level 5a', 'Level 5b'],
-        },
-    });
-
     /* ─── Edit / Delete / Reopen / Term Detail state ──────────── */
     const [showEdit, setShowEdit] = useState(false);
     const [editForm, setEditForm] = useState(null);
@@ -126,54 +125,11 @@ const AcademicYear = ({ user, t = {} }) => {
         }
     };
 
-    const loadLadder = async () => {
-        try {
-            const r = await api.get('/academic-years/ladder');
-            if (r.data?.ladders) setLadder(r.data);
-        } catch (_) { /* keep fallback */ }
-    };
-
     useEffect(() => { loadAll(); /* eslint-disable-next-line */ }, []);
-
-    const ladderFor = (trade) => ladder.ladders?.[trade] || ladder.default;
-    const nextLevelFor = (trade, current) => {
-        const l = ladderFor(trade);
-        const i = l.indexOf(current);
-        if (i === -1 || i === l.length - 1) return null;
-        return l[i + 1];
-    };
-
-    const updateOverride = (studentId, patch) =>
-        setOverrides(prev => ({ ...prev, [studentId]: { ...prev[studentId], ...patch } }));
-
-    const resetOverrides = () => setOverrides({});
-
-    const computedRow = (row) => {
-        const ovr = overrides[row.student_id];
-        const action = ovr?.action || row.action;
-        let toLevel = row.to_level;
-        if (ovr) {
-            if (action === 'graduated') toLevel = null;
-            else if (action === 'retained') toLevel = row.from_level;
-            else if (action === 'promoted') toLevel = ovr.to_level || nextLevelFor(row.trade, row.from_level) || row.from_level;
-        }
-        return { action, toLevel };
-    };
-
-    const liveSummary = useMemo(() => {
-        if (!closePreview?.plan) return promotionsCount;
-        const s = { promoted: 0, graduated: 0, retained: 0 };
-        for (const row of closePreview.plan) {
-            const { action } = computedRow(row);
-            s[action] = (s[action] || 0) + 1;
-        }
-        return s;
-        // eslint-disable-next-line
-    }, [closePreview, overrides]);
 
     const switchYear = async (id) => {
         const selectedYear = years.find((year) => Number(year.id) === Number(id));
-        if (selectedYear?.status === 'closed'
+        if (!platformMode && selectedYear?.status === 'closed'
             && !window.confirm(`Are you sure you want to review the closed year ${selectedYear.name}?`)) return;
         setActiveId(id);
         setArchiveSnapshot(null);
@@ -182,7 +138,7 @@ const AcademicYear = ({ user, t = {} }) => {
             setLoading(true);
             const detail = await api.get(`/academic-years/${id}`);
             setYearDetail(normalizeYear(detail.data));
-            if (selectedYear?.status === 'closed') await loadArchiveReview(id);
+            if (!platformMode && selectedYear?.status === 'closed') await loadArchiveReview(id);
         } finally {
             setLoading(false);
         }
@@ -209,6 +165,7 @@ const AcademicYear = ({ user, t = {} }) => {
     /* ─── actions ─────────────────────────────────────────────── */
     const submitCreate = async () => {
         const payload = toApiYearForm(createForm);
+        if (currentYear) payload.setCurrent = false;
         if (!payload.name || !payload.startDate || !payload.endDate || payload.terms.length !== 3 || payload.terms.some((term) => !term.name || !term.startDate || !term.endDate)) {
             return alert('Enter the academic year dates and all three term dates.');
         }
@@ -239,7 +196,7 @@ const AcademicYear = ({ user, t = {} }) => {
             alert('Academic year set as current.');
             await loadAll();
         } catch (err) {
-            alert(err.response?.data?.message || 'Error occurred.');
+            alert(err.response?.data?.error || err.response?.data?.message || 'Unable to set the current academic year.');
         } finally {
             setBusy(false);
         }
@@ -254,7 +211,24 @@ const AcademicYear = ({ user, t = {} }) => {
             await switchYear(yearId);
             await loadAll();
         } catch (err) {
-            alert(err.response?.data?.message || 'Error occurred.');
+            alert(err.response?.data?.error || err.response?.data?.message || 'Unable to end this academic term.');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const saveTerms = async () => {
+        if (!yearDetail || termsForm.some((term) => !term.name.trim() || !term.start_date || !term.end_date)) {
+            return alert('Enter a name and start/end dates for all three terms.');
+        }
+        setBusy(true);
+        try {
+            const response = await api.post(`/academic-years/${yearDetail.id}/terms`, { terms: termsForm });
+            alert(response.data?.message || 'Three terms configured.');
+            setShowTermsSetup(false);
+            await loadAll();
+        } catch (err) {
+            alert(err.response?.data?.error || err.response?.data?.message || 'Unable to configure academic terms.');
         } finally {
             setBusy(false);
         }
@@ -262,12 +236,11 @@ const AcademicYear = ({ user, t = {} }) => {
 
     const openCloseDialog = async () => {
         if (!yearDetail) return;
+        if (!allTermsEnded) return alert('End Term 1, Term 2, and Term 3 in order before closing the system year.');
         setBusy(true);
         try {
             const r = await api.get(`/academic-years/${yearDetail.id}/preview-close`);
             setClosePreview(r.data);
-            setPromCount(r.data.summary);
-            setOverrides({});
             setConfirmClose(false);
             const m = (yearDetail.name || '').match(/(\d{4})/);
             const start = m ? parseInt(m[1], 10) + 1 : new Date().getFullYear() + 1;
@@ -295,9 +268,8 @@ const AcademicYear = ({ user, t = {} }) => {
         if (!confirmClose) {
             return alert('Please confirm closing the academic year.');
         }
-        if (!closePreview?.ready_to_close) {
-            const ok = window.confirm('Some terms are not ended. Continue with closing the year?');
-            if (!ok) return;
+        if (!allTermsEnded || !closePreview?.ready_to_close) {
+            return alert('End all three academic terms in order before closing the system year.');
         }
 
         if (years.some(y => y.name && y.name.toLowerCase() === nextYearForm.name.toLowerCase())) {
@@ -306,29 +278,18 @@ const AcademicYear = ({ user, t = {} }) => {
 
         setBusy(true);
         try {
-            const overridesArr = Object.entries(overrides)
-                .filter(([_, v]) => v && v.action)
-                .map(([sid, v]) => ({
-                    student_id: Number(sid),
-                    action: v.action,
-                    to_level: v.action === 'promoted' ? (v.to_level || null) : null,
-                }));
-
-            const payload = { confirm: true, overrides: overridesArr, next_year: nextYearForm };
+            const payload = { confirm: true, next_year: nextYearForm };
 
             const r = await api.post(`/academic-years/${yearDetail.id}/close`, payload);
-            alert(
-                `Year closed and archived (${r.data.archive?.recordCount || 0} records). Promoted=${r.data.promoted}, Graduated=${r.data.graduated}, Retained=${r.data.retained}`
-            );
+            alert(r.data?.message || `System academic year closed and archived (${r.data.archive?.recordCount || 0} records).`);
             setCloseOpen(false);
             setClosePreview(null);
-            setOverrides({});
             setConfirmClose(false);
             await loadAll();
             const currentResponse = await api.get('/academic-years/current');
             if (currentResponse.data?.id) await switchYear(currentResponse.data.id);
         } catch (err) {
-            alert(err.response?.data?.message || 'Error occurred.');
+            alert(err.response?.data?.error || err.response?.data?.message || 'Unable to close the system year.');
         } finally {
             setBusy(false);
         }
@@ -433,6 +394,7 @@ const AcademicYear = ({ user, t = {} }) => {
         () => yearDetail?.terms?.length === 3 && yearDetail.terms.every(t => t.status === 'ended'),
         [yearDetail]
     );
+    const nextTermToEnd = yearDetail?.terms?.find((term) => term.status !== 'ended')?.term_number;
 
     return (
         <div className="min-h-screen bg-gray-50">
@@ -444,7 +406,9 @@ const AcademicYear = ({ user, t = {} }) => {
                             <Calendar size={26} /> Academic Years
                         </h1>
                         <p className="inoni-page-heading-description">
-                            Manage academic years, terms, and student promotions
+                            {platformMode
+                                ? 'Set the shared system academic year and its terms'
+                                : 'Manage academic years, terms, and student promotions'}
                         </p>
                     </div>
                     <div className="flex gap-2">
@@ -454,9 +418,13 @@ const AcademicYear = ({ user, t = {} }) => {
                         >
                             <RefreshCcw size={16} /> Refresh
                         </button>
-                        {isAdminOrDirector && (
+                        {isAdminOrDirector && (!platformMode || !currentYear) && (
                             <button
-                                onClick={() => setShowCreate(true)}
+                                onClick={() => {
+                                    setCreateForm({ ...emptyYearForm(), set_current: !currentYear });
+                                    setShowCreate(true);
+                                }}
+                                disabled={loading}
                                 className="px-4 py-2 bg-white text-blue-700 rounded-xl font-bold flex items-center gap-2 hover:bg-blue-50"
                             >
                                 <Plus size={18} /> New Year
@@ -467,15 +435,19 @@ const AcademicYear = ({ user, t = {} }) => {
             </div>
 
             {/* Stats */}
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 p-6">
+            <div className={`grid grid-cols-1 gap-4 p-6 ${platformMode ? 'md:grid-cols-2' : 'md:grid-cols-4'}`}>
                 <StatCard icon={Calendar} label="Total Years" value={years.length} color="bg-blue-50 text-blue-700" />
                 <StatCard icon={PlayCircle} label="Current Year" value={currentYear?.name || '—'} color="bg-green-50 text-green-700" />
-                <StatCard icon={GraduationCap} label="Graduated"
-                    value={history.filter(h => h.action === 'graduated').length}
-                    color="bg-amber-50 text-amber-700" />
-                <StatCard icon={Sparkles} label="Promoted"
-                    value={history.filter(h => h.action === 'promoted').length}
-                    color="bg-blue-50 text-blue-700" />
+                {!platformMode && (
+                    <>
+                        <StatCard icon={GraduationCap} label="Graduated"
+                            value={history.filter(h => h.action === 'graduated').length}
+                            color="bg-amber-50 text-amber-700" />
+                        <StatCard icon={Sparkles} label="Promoted"
+                            value={history.filter(h => h.action === 'promoted').length}
+                            color="bg-blue-50 text-blue-700" />
+                    </>
+                )}
             </div>
 
             {/* Year tabs */}
@@ -503,8 +475,8 @@ const AcademicYear = ({ user, t = {} }) => {
             </div>
 
             {/* Year Detail */}
-            <div className="p-6 grid grid-cols-1 lg:grid-cols-3 gap-6">
-                <div className="lg:col-span-2 space-y-6">
+            <div className={`p-6 grid grid-cols-1 gap-6 ${platformMode ? '' : 'lg:grid-cols-3'}`}>
+                <div className={platformMode ? 'space-y-6' : 'lg:col-span-2 space-y-6'}>
                     {loading ? (
                         <div className="bg-white rounded-3xl p-12 text-center">
                             <Loader2 className="mx-auto animate-spin text-blue-500" size={36} />
@@ -531,7 +503,7 @@ const AcademicYear = ({ user, t = {} }) => {
                                         <span className={`px-3 py-1 rounded-full text-xs font-bold border ${STATUS_BADGE[yearDetail.status]}`}>
                                             {yearDetail.status}
                                         </span>
-                                        {yearDetail.status === 'closed' && isAdminOrDirector && (
+                                        {yearDetail.status === 'closed' && isAdminOrDirector && !platformMode && (
                                             <button onClick={openArchiveReview} disabled={busy}
                                                 className="px-3 py-1 rounded-full text-xs font-bold bg-cyan-100 text-cyan-800 hover:bg-cyan-200 flex items-center gap-1">
                                                 <Eye size={12} /> Review Closed Year
@@ -541,7 +513,7 @@ const AcademicYear = ({ user, t = {} }) => {
                                             <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-600 text-white">
                                                 Current
                                             </span>
-                                        ) : yearDetail.status !== 'closed' && isAdminOrDirector && (
+                                        ) : yearDetail.status !== 'closed' && isAdminOrDirector && !currentYear && (
                                             <button
                                                 onClick={() => setCurrentApi(yearDetail.id)}
                                                 disabled={busy}
@@ -551,7 +523,7 @@ const AcademicYear = ({ user, t = {} }) => {
                                             </button>
                                         )}
                                         {/* Edit / Delete / Reopen actions - only for authorized roles */}
-                                        {isAdminOrDirector && (
+                                        {isAdminOrDirector && !platformMode && (
                                             <>
                                                 <button onClick={startEdit} disabled={busy}
                                                     className="px-3 py-1 rounded-full text-xs font-bold bg-blue-100 text-blue-700 hover:bg-blue-200 flex items-center gap-1">
@@ -576,11 +548,25 @@ const AcademicYear = ({ user, t = {} }) => {
 
                                 {/* Terms timeline */}
                                 <div className="mt-6 space-y-3">
+                                    {platformMode && yearDetail.is_current && yearDetail.status === 'active' && !yearDetail.terms?.length && (
+                                        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
+                                            <p className="font-bold text-amber-900">No terms are configured for this year yet.</p>
+                                            <p className="mt-1 text-sm text-amber-800">Add Term 1, Term 2, and Term 3 to enable closing them one at a time.</p>
+                                            <button
+                                                type="button"
+                                                onClick={() => { setTermsForm(emptyTermsForm()); setShowTermsSetup(true); }}
+                                                disabled={busy}
+                                                className="mt-3 rounded-xl bg-amber-700 px-4 py-2 text-xs font-bold text-white hover:bg-amber-800 disabled:opacity-50"
+                                            >
+                                                Configure 3 Terms
+                                            </button>
+                                        </div>
+                                    )}
                                     {yearDetail.terms?.map(t => (
                                         <div
                                             key={t.id}
-                                            className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl border border-gray-200 hover:border-blue-200 transition cursor-pointer"
-                                            onClick={() => openTermDetail(t.id)}
+                                            className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl border border-gray-200 transition ${platformMode ? '' : 'hover:border-blue-200 cursor-pointer'}`}
+                                            onClick={platformMode ? undefined : () => openTermDetail(t.id)}
                                         >
                                             <div className="flex items-center gap-3">
                                                 <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold ${t.status === 'ended' ? 'bg-blue-100 text-blue-600'
@@ -600,13 +586,17 @@ const AcademicYear = ({ user, t = {} }) => {
                                                 <span className={`px-3 py-1 rounded-full text-xs font-bold border ${STATUS_BADGE[t.status]}`}>
                                                     {t.status}
                                                 </span>
-                                                <button
+                                                {!platformMode && <button
                                                     onClick={(e) => { e.stopPropagation(); openTermDetail(t.id); }}
                                                     className="px-3 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold flex items-center gap-1"
                                                 >
                                                     <Eye size={12} /> Details
-                                                </button>
-                                                {t.status !== 'ended' && yearDetail.status !== 'closed' && isAdminOrDirector && (
+                                                </button>}
+                                                {t.status !== 'ended'
+                                                    && yearDetail.status !== 'closed'
+                                                    && isAdminOrDirector
+                                                    && (!platformMode || Number(t.term_number) === Number(nextTermToEnd))
+                                                    && (
                                                     <button
                                                         onClick={(e) => { e.stopPropagation(); endTerm(yearDetail.id, t.id); }}
                                                         disabled={busy}
@@ -622,30 +612,30 @@ const AcademicYear = ({ user, t = {} }) => {
                             </div>
 
                             {/* Year close action */}
-                            {yearDetail.status !== 'closed' && canCloseYear && (
+                            {yearDetail.is_current && yearDetail.status === 'active' && canCloseYear && (
                                 <div className="mt-6 p-4 rounded-2xl border-2 border-dashed border-amber-200 bg-amber-50/50 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                                     <div className="flex items-start gap-3">
                                         <AlertTriangle className="text-amber-600 mt-1" size={22} />
                                         <div>
-                                            <p className="font-bold text-amber-900">Close Year & Promote Students</p>
+                                            <p className="font-bold text-amber-900">End the system year and activate the next</p>
                                             <p className="text-xs text-amber-800/80">
                                                 {allTermsEnded
-                                                    ? 'All terms are ended — ready to close.'
-                                                    : 'Ensure all terms are ended before closing.'}
+                                                    ? 'All three system terms have ended. Each school handles student and class transitions separately.'
+                                                    : 'End Term 1, then Term 2, then Term 3 before ending the system year.'}
                                             </p>
                                         </div>
                                     </div>
                                     <button
                                         onClick={openCloseDialog}
-                                        disabled={busy}
+                                        disabled={busy || !allTermsEnded}
                                         className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold flex items-center gap-2"
                                     >
-                                        <Lock size={16} /> Close Year
+                                        <Lock size={16} /> End System Year
                                     </button>
                                 </div>
                             )}
 
-                            {archiveSnapshot?.year?.id === yearDetail.id && (
+                            {!platformMode && archiveSnapshot?.year?.id === yearDetail.id && (
                                 <section className="rounded-2xl border border-cyan-200 bg-white p-5 shadow-sm">
                                     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cyan-100 pb-4">
                                         <div>
@@ -692,19 +682,18 @@ const AcademicYear = ({ user, t = {} }) => {
                                 </section>
                             )}
 
-                            {/* Promotions for this year */}
-                            <div className="bg-white rounded-3xl p-6 shadow-sm border border-gray-100">
+                            {!platformMode && <div className="bg-white rounded-3xl p-6 shadow-sm border border-gray-100">
                                 <h3 className="font-black text-gray-800 flex items-center gap-2 mb-4">
                                     <History size={20} /> Promotions Log
                                 </h3>
                                 <PromotionTable rows={yearDetail.promotions || []} />
-                            </div>
+                            </div>}
                         </>
                     )}
                 </div>
 
                 {/* Side: history + tips */}
-                <div className="space-y-6">
+                {!platformMode && <div className="space-y-6">
                     <div className="bg-white rounded-3xl p-6 shadow-sm border border-gray-100">
                         <h3 className="font-black text-gray-800 flex items-center gap-2 mb-3">
                             <FileText size={18} /> Recent History (all years)
@@ -731,11 +720,11 @@ const AcademicYear = ({ user, t = {} }) => {
                             )}
                         </div>
                     </div>
-                </div>
+                </div>}
             </div>
 
             {/* Term Detail Modal */}
-            {termDetailId && termDetail && (
+            {termDetailId && termDetail && !platformMode && (
                 <Modal title={`Term Details: ${termDetail.term?.name || 'Term'}`} onClose={() => { setTermDetailId(null); setTermDetail(null); }} size="xl">
                     <div className="space-y-6">
                         {/* Overview */}
@@ -969,7 +958,7 @@ const AcademicYear = ({ user, t = {} }) => {
             {/* Create Year Modal */}
             {showCreate && (
                 <Modal title="Create New Academic Year" onClose={() => setShowCreate(false)}>
-                    <YearForm form={createForm} setForm={setCreateForm} showSetCurrent />
+                    <YearForm form={createForm} setForm={setCreateForm} showSetCurrent={!currentYear} />
                     <div className="flex gap-3 mt-4">
                         <button onClick={() => setShowCreate(false)} className="flex-1 py-3 rounded-xl bg-gray-100 font-bold">Cancel</button>
                         <button onClick={submitCreate} disabled={busy} className="flex-1 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold flex items-center justify-center gap-2">
@@ -979,73 +968,85 @@ const AcademicYear = ({ user, t = {} }) => {
                 </Modal>
             )}
 
+            {showTermsSetup && yearDetail && (
+                <Modal title={`Configure terms for ${yearDetail.name}`} onClose={() => setShowTermsSetup(false)} size="xl">
+                    <p className="mb-4 text-sm text-gray-600">
+                        Set the dates for all three terms. They must be in order and within this academic year.
+                    </p>
+                    <div className="space-y-3">
+                        {termsForm.map((term, index) => (
+                            <div key={index} className="grid gap-3 rounded-xl border border-gray-200 p-3 md:grid-cols-3">
+                                <Field label={`Term ${index + 1} Name`}>
+                                    <input
+                                        className="w-full rounded-xl border px-3 py-2"
+                                        value={term.name}
+                                        onChange={(event) => setTermsForm((current) => current.map((item, itemIndex) => (
+                                            itemIndex === index ? { ...item, name: event.target.value } : item
+                                        )))}
+                                    />
+                                </Field>
+                                <Field label="Start date">
+                                    <input
+                                        type="date"
+                                        className="w-full rounded-xl border px-3 py-2"
+                                        value={term.start_date}
+                                        onChange={(event) => setTermsForm((current) => current.map((item, itemIndex) => (
+                                            itemIndex === index ? { ...item, start_date: event.target.value } : item
+                                        )))}
+                                    />
+                                </Field>
+                                <Field label="End date">
+                                    <input
+                                        type="date"
+                                        className="w-full rounded-xl border px-3 py-2"
+                                        value={term.end_date}
+                                        onChange={(event) => setTermsForm((current) => current.map((item, itemIndex) => (
+                                            itemIndex === index ? { ...item, end_date: event.target.value } : item
+                                        )))}
+                                    />
+                                </Field>
+                            </div>
+                        ))}
+                    </div>
+                    <div className="mt-5 flex gap-3">
+                        <button
+                            type="button"
+                            onClick={() => setShowTermsSetup(false)}
+                            className="flex-1 rounded-xl bg-gray-100 py-3 font-bold"
+                        >
+                            Cancel
+                        </button>
+                        <button
+                            type="button"
+                            onClick={saveTerms}
+                            disabled={busy}
+                            className="flex-1 rounded-xl bg-blue-600 py-3 font-bold text-white hover:bg-blue-700 disabled:opacity-50"
+                        >
+                            {busy ? 'Saving...' : 'Save Terms'}
+                        </button>
+                    </div>
+                </Modal>
+            )}
+
             {/* Close Year Modal */}
             {closeOpen && closePreview && yearDetail && (
-                <Modal title={`Close Academic Year: ${yearDetail.name}`} onClose={() => setCloseOpen(false)} size="xl">
+                <Modal title={`End System Academic Year: ${yearDetail.name}`} onClose={() => setCloseOpen(false)}>
                     <div className="space-y-4">
-                        {/* Summary */}
-                        <div className="grid grid-cols-3 gap-3">
-                            <SummaryPill label="Promoted" value={liveSummary.promoted} color="bg-green-100 text-green-700" />
-                            <SummaryPill label="Graduated" value={liveSummary.graduated} color="bg-amber-100 text-amber-700" />
-                            <SummaryPill label="Retained" value={liveSummary.retained} color="bg-gray-100 text-gray-700" />
-                        </div>
-
-                        {/* Warnings */}
                         {!closePreview.ready_to_close && (
                             <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-2">
                                 <AlertTriangle size={18} className="text-amber-600 mt-0.5" />
                                 <div className="text-sm text-amber-800">
                                     <p className="font-bold">Not all terms are ended</p>
-                                    <p>Some terms are still active. You can still close the year, but it's recommended to end all terms first.</p>
+                                    <p>{closePreview.terms?.ended || 0} of {closePreview.terms?.total || 0} terms are ended. End all three terms in order before closing the year.</p>
                                 </div>
                             </div>
                         )}
 
-                        {closePreview.pending_intake > 0 && (
-                            <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl flex items-start gap-2">
-                                <AlertTriangle size={18} className="text-blue-600 mt-0.5" />
-                                <div className="text-sm text-blue-800">
-                                    <p className="font-bold">{closePreview.pending_intake} approved applications pending enrollment</p>
-                                    <p>Consider enrolling them before closing the year.</p>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Cohort breakdown */}
-                        {closePreview.cohort_breakdown && Object.keys(closePreview.cohort_breakdown).length > 0 && (
-                            <div className="p-4 bg-gray-50 rounded-xl">
-                                <h4 className="font-bold text-gray-800 mb-2">Cohort Breakdown</h4>
-                                <div className="grid grid-cols-2 gap-2 text-xs">
-                                    {Object.entries(closePreview.cohort_breakdown).map(([key, count]) => (
-                                        <div key={key} className="flex justify-between p-2 bg-white rounded border">
-                                            <span className="text-gray-600">{key}</span>
-                                            <span className="font-bold">{count}</span>
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Promotion plan table with overrides */}
-                        <div className="border rounded-xl overflow-hidden max-h-96">
-                            <div className="bg-gray-50 px-4 py-2 border-b flex items-center justify-between sticky top-0">
-                                <h4 className="font-bold text-gray-800">Promotion Plan ({closePreview.plan?.length || 0} students)</h4>
-                                <button
-                                    onClick={resetOverrides}
-                                    className="text-xs px-3 py-1 bg-white border rounded-lg hover:bg-gray-50 flex items-center gap-1"
-                                >
-                                    <RefreshCcw size={12} /> Reset Overrides
-                                </button>
-                            </div>
-                            <div className="overflow-y-auto max-h-80">
-                                <BulkPromoteTable
-                                    rows={closePreview.plan || []}
-                                    overrides={overrides}
-                                    updateOverride={updateOverride}
-                                    ladderFor={ladderFor}
-                                    nextLevelFor={nextLevelFor}
-                                />
-                            </div>
+                        <div className="rounded-2xl border border-blue-200 bg-blue-50 p-4">
+                            <p className="font-bold text-blue-900">This only changes the shared system academic year.</p>
+                            <p className="mt-1 text-sm text-blue-800">
+                                Students, classes, and school finances will not be changed here. Each school manages its own year-end transitions.
+                            </p>
                         </div>
 
                         <div className="p-4 bg-blue-50 rounded-2xl mb-3">
@@ -1060,10 +1061,9 @@ const AcademicYear = ({ user, t = {} }) => {
                                 onChange={e => setConfirmClose(e.target.checked)}
                                 className="mt-1" />
                             <div>
-                                <div className="font-bold text-gray-800 text-sm">I confirm closing academic year {yearDetail.name}</div>
+                                <div className="font-bold text-gray-800 text-sm">I confirm ending system academic year {yearDetail.name}</div>
                                 <div className="text-xs text-gray-600">
-                                    This is a critical operation: all students will be promoted/graduated/retained according to the plan above,
-                                    and the year will be marked as closed in history.
+                                    The selected year will be marked as closed, and the next year will become current across the system.
                                 </div>
                             </div>
                         </label>
@@ -1073,7 +1073,7 @@ const AcademicYear = ({ user, t = {} }) => {
                                 className="flex-1 py-3 rounded-xl bg-gray-100 font-bold">Cancel</button>
                             <button onClick={submitClose} disabled={busy || !confirmClose}
                                 className="flex-1 py-3 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-white font-bold flex items-center justify-center gap-2">
-                                {busy && <Loader2 className="animate-spin" size={16} />} <Lock size={16} /> Close Year
+                                {busy && <Loader2 className="animate-spin" size={16} />} <Lock size={16} /> End Year & Activate Next
                             </button>
                         </div>
                     </div>
@@ -1085,13 +1085,6 @@ const AcademicYear = ({ user, t = {} }) => {
 
 /* ─── small components ───────────────────────────────────────── */
 const StatCard = ({ icon: Icon, label, value, color }) => <OverviewMetricCard label={label} value={value} icon={Icon} tone={color?.includes('emerald') ? 'emerald' : color?.includes('amber') ? 'amber' : 'blue'} />;
-
-const SummaryPill = ({ label, value, color }) => (
-    <div className={`rounded-xl p-3 font-bold text-center ${color}`}>
-        <div className="text-2xl">{value}</div>
-        <div className="text-xs">{label}</div>
-    </div>
-);
 
 const Modal = ({ title, onClose, children, size = 'md' }) => (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
@@ -1165,128 +1158,6 @@ const YearForm = ({ form, setForm, showSetCurrent }) => {
                     Set as current academic year
                 </label>
             )}
-        </div>
-    );
-};
-
-const BulkPromoteTable = ({ rows, overrides, updateOverride, ladderFor, nextLevelFor }) => {
-    const [search, setSearch] = useState('');
-    const filtered = useMemo(() => {
-        const q = search.trim().toLowerCase();
-        if (!q) return rows;
-        return rows.filter(r =>
-            (r.name || '').toLowerCase().includes(q) ||
-            (r.reg_number || '').toLowerCase().includes(q) ||
-            (r.trade || '').toLowerCase().includes(q) ||
-            (r.from_level || '').toLowerCase().includes(q)
-        );
-    }, [rows, search]);
-
-    if (!rows?.length) {
-        return (
-            <div className="text-center py-10 text-gray-400 text-sm">
-                No students found in this year.
-            </div>
-        );
-    }
-
-    return (
-        <div>
-            <div className="px-3 py-2 border-b bg-gray-50 sticky top-0 z-10">
-                <input
-                    type="text"
-                    value={search}
-                    onChange={e => setSearch(e.target.value)}
-                    placeholder="Search (name, reg, trade, level)..."
-                    className="w-full px-3 py-1.5 rounded-lg border text-sm"
-                />
-            </div>
-            <table className="w-full text-sm">
-                <thead className="bg-gray-50 text-gray-600 text-xs uppercase sticky top-[42px] z-10">
-                    <tr>
-                        <th className="px-3 py-2 text-left">Student</th>
-                        <th className="px-3 py-2 text-left">Trade · From</th>
-                        <th className="px-3 py-2 text-left">Action</th>
-                        <th className="px-3 py-2 text-left">Destination</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {filtered.map(r => {
-                        const ovr = overrides[r.student_id] || {};
-                        const action = ovr.action || r.action;
-                        const isTerminal = !nextLevelFor(r.trade, r.from_level);
-                        const dropLevels = ladderFor(r.trade);
-                        const toLevel = action === 'graduated'
-                            ? null
-                            : action === 'retained'
-                                ? r.from_level
-                                : (ovr.to_level || r.to_level || nextLevelFor(r.trade, r.from_level) || r.from_level);
-                        const overridden = !!ovr.action;
-                        return (
-                            <tr key={r.student_id} className={`border-t ${overridden ? 'bg-amber-50/40' : ''}`}>
-                                <td className="px-3 py-2">
-                                    <div className="font-bold text-gray-800">{r.name}</div>
-                                    <div className="text-xs text-gray-500">{r.reg_number}</div>
-                                </td>
-                                <td className="px-3 py-2 text-xs">
-                                    <div className="text-gray-700">{r.trade}</div>
-                                    <div className="text-gray-500">{r.from_level || '—'}</div>
-                                    {r.cohort && (
-                                        <div className="text-[10px] text-amber-700 mt-0.5">{r.cohort}</div>
-                                    )}
-                                </td>
-                                <td className="px-3 py-2">
-                                    <select
-                                        value={action}
-                                        onChange={e => {
-                                            const a = e.target.value;
-                                            if (a === 'promoted') {
-                                                updateOverride(r.student_id, {
-                                                    action: 'promoted',
-                                                    to_level: nextLevelFor(r.trade, r.from_level) || r.from_level,
-                                                });
-                                            } else {
-                                                updateOverride(r.student_id, { action: a, to_level: null });
-                                            }
-                                        }}
-                                        className={`px-2 py-1 rounded-lg border text-xs font-bold ${action === 'graduated' ? 'bg-amber-100 text-amber-800 border-amber-200'
-                                            : action === 'promoted' ? 'bg-green-100 text-green-800 border-green-200'
-                                                : 'bg-gray-100 text-gray-800 border-gray-200'
-                                            }`}
-                                    >
-                                        <option value="promoted">Promote</option>
-                                        <option value="retained">Retain</option>
-                                        <option value="graduated">Graduate</option>
-                                    </select>
-                                </td>
-                                <td className="px-3 py-2">
-                                    {action === 'promoted' ? (
-                                        <select
-                                            value={toLevel || ''}
-                                            onChange={e => updateOverride(r.student_id, { action: 'promoted', to_level: e.target.value })}
-                                            className="px-2 py-1 rounded-lg border text-xs"
-                                        >
-                                            {dropLevels
-                                                .filter(l => l !== r.from_level) // can't promote to same
-                                                .map(l => <option key={l} value={l}>{l}</option>)
-                                            }
-                                            {/* if from_level is terminal, allow same just in case */}
-                                            {isTerminal && <option value={r.from_level}>{r.from_level} (same)</option>}
-                                        </select>
-                                    ) : action === 'graduated' ? (
-                                        <span className="text-xs font-bold text-amber-700">→ History (graduated)</span>
-                                    ) : (
-                                        <span className="text-xs text-gray-600">Stays at {r.from_level || '—'}</span>
-                                    )}
-                                </td>
-                            </tr>
-                        );
-                    })}
-                    {filtered.length === 0 && (
-                        <tr><td colSpan={4} className="text-center py-6 text-gray-400 text-xs">No results found.</td></tr>
-                    )}
-                </tbody>
-            </table>
         </div>
     );
 };

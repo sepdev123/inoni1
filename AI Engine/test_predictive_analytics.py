@@ -270,6 +270,22 @@ class PredictiveAnalyticsTests(unittest.TestCase):
         self.assertEqual(answer, "Recovered answer.")
         self.assertEqual(len(attempts), 3)
 
+    def test_huggingface_402_is_reported_without_exposing_provider_payload(self):
+        model = HuggingFaceModelService(token="test-token")
+        provider_error = urllib.error.HTTPError(
+            model.router_url,
+            402,
+            "payment required",
+            {},
+            io.BytesIO(b'{"error":"Purchase pre-paid credits to continue."}'),
+        )
+
+        with patch("urllib.request.urlopen", side_effect=provider_error):
+            with self.assertRaisesRegex(RuntimeError, "no available credits") as error:
+                model.generate_text("Answer.", {})
+
+        self.assertNotIn("Purchase pre-paid credits", str(error.exception))
+
     def test_reference_passes_private_account_memory_separately_from_approved_sources(self):
         class CapturingModel:
             provider_name = "test"
@@ -463,6 +479,195 @@ class PredictiveAnalyticsTests(unittest.TestCase):
         self.assertEqual(response["answer"], "Local fallback answer.")
         self.assertEqual(response["provider"], "local")
         self.assertTrue(response["fallback_used"])
+
+    def test_reference_falls_back_to_approved_material_when_all_models_fail(self):
+        class FailingModel:
+            provider_name = "huggingface"
+
+            def status(self):
+                return {"available": True}
+
+            def generate_text(self, *args, **kwargs):
+                raise RuntimeError("Hugging Face rejected the token (HTTP 401).")
+
+        class UnavailableModel:
+            def status(self):
+                return {"available": False}
+
+        class EmptyKnowledge:
+            def search(self, *args, **kwargs):
+                return []
+
+        failing_model = FailingModel()
+        with patch.object(ai_main, "knowledge_service", EmptyKnowledge()), \
+                patch.object(ai_main, "generative_model_service", failing_model), \
+                patch.object(ai_main, "huggingface_model_service", failing_model), \
+                patch.object(ai_main, "local_model_service", UnavailableModel()):
+            response = ai_main.local_reference({
+                "prompt": "Explain addition.",
+                "provider": "huggingface",
+                "approved_context": [{
+                    "title": "Mathematics textbook",
+                    "subject": "Mathematics",
+                    "topic": "Addition",
+                    "text": "Addition combines two or more numbers to find their total.",
+                }],
+            })
+
+        self.assertEqual(response["provider"], "approved_sources")
+        self.assertIn("Addition combines two or more numbers", response["answer"])
+        self.assertTrue(response["source_grounded"])
+        self.assertTrue(response["fallback_used"])
+
+    def test_reference_returns_offline_guidance_when_huggingface_credits_are_exhausted(self):
+        class PaymentRequiredModel:
+            provider_name = "huggingface"
+
+            def status(self):
+                return {"available": True}
+
+            def generate_text(self, *args, **kwargs):
+                raise RuntimeError("Hugging Face Inference Providers has no available credits (HTTP 402).")
+
+        class UnavailableModel:
+            def status(self):
+                return {"available": False}
+
+        class EmptyKnowledge:
+            def search(self, *args, **kwargs):
+                return []
+
+        model = PaymentRequiredModel()
+        with patch.object(ai_main, "knowledge_service", EmptyKnowledge()), \
+                patch.object(ai_main, "generative_model_service", model), \
+                patch.object(ai_main, "huggingface_model_service", model), \
+                patch.object(ai_main, "local_model_service", UnavailableModel()):
+            response = ai_main.local_reference({
+                "prompt": "Explain how bicycle gears work.",
+                "provider": "huggingface",
+            })
+
+        self.assertEqual(response["provider"], "offline_guidance")
+        self.assertTrue(response["fallback_used"])
+        self.assertNotIn("HTTP 402", response["answer"])
+        self.assertNotIn("pre-paid credits", response["answer"])
+
+    def test_small_talk_responds_without_calling_an_ai_provider(self):
+        class ProviderMustNotRun:
+            def generate_text(self, *args, **kwargs):
+                raise AssertionError("Small talk should not wait for an AI provider.")
+
+        with patch.object(ai_main, "knowledge_service", type("EmptyKnowledge", (), {
+            "search": lambda self, *args, **kwargs: [],
+        })()), patch.object(ai_main, "generative_model_service", ProviderMustNotRun()):
+            responses = [
+                ai_main.local_reference({"prompt": prompt})
+                for prompt in ("Muraho!", "yes hello", "See you later")
+            ]
+
+        self.assertEqual([response["provider"] for response in responses], [
+            "offline_conversation",
+            "offline_conversation",
+            "offline_conversation",
+        ])
+        self.assertIn("Muraho", responses[0]["answer"])
+        self.assertIn("How are you", responses[1]["answer"])
+        self.assertIn("Goodbye", responses[2]["answer"])
+        self.assertTrue(all(response["fallback_used"] for response in responses))
+
+    def test_offline_conversation_handles_common_small_talk_and_memory(self):
+        from app.services.offline_conversation_service import offline_conversation_reply
+
+        self.assertIn("How are you", offline_conversation_reply("Hello") or "")
+        self.assertIn("soccer", offline_conversation_reply("I like soccer") or "")
+        self.assertIn("last thing you asked", offline_conversation_reply(
+            "What did we talk about?",
+            [{"question": "Can you help me study?", "answer": "Sure."}],
+        ) or "")
+
+    def test_offline_conversation_answers_from_local_knowledge_without_a_provider(self):
+        class ProviderMustNotRun:
+            def generate_text(self, *args, **kwargs):
+                raise AssertionError("Curated offline knowledge should not call a provider.")
+
+        with patch.object(ai_main, "knowledge_service", type("EmptyKnowledge", (), {
+            "search": lambda self, *args, **kwargs: [],
+        })()), patch.object(ai_main, "generative_model_service", ProviderMustNotRun()):
+            response = ai_main.local_reference({"prompt": "What is photosynthesis?"})
+
+        self.assertEqual(response["provider"], "offline_conversation")
+        self.assertIn("green plants use light energy", response["answer"])
+        self.assertEqual(response["sources"], [])
+
+    def test_offline_knowledge_matches_kinyarwanda_and_french_prompts(self):
+        from app.services.offline_conversation_service import offline_conversation_reply
+
+        self.assertIn("Gerageza kwiga", offline_conversation_reply("Nakwiga neza nte?") or "")
+        self.assertIn("Étudiez", offline_conversation_reply("Comment mieux étudier ?") or "")
+        self.assertIn("password", offline_conversation_reply("How can I stay safe online?") or "")
+        self.assertIn("Funga robine", offline_conversation_reply("Nakora iki ngo nizigame amazi?") or "")
+        self.assertIn("Use a marked crossing", offline_conversation_reply(
+            "How can I cross the road safely?"
+        ) or "")
+        self.assertIn("Guma ahantu", offline_conversation_reply("Nkoze iki nimbura abanjye?") or "")
+        self.assertIn("Consultez votre emploi du temps", offline_conversation_reply(
+            "Comment préparer mon sac d'école ?"
+        ) or "")
+
+    def test_assessment_uses_local_templates_when_ai_provider_fails(self):
+        class FailingModel:
+            def status(self):
+                return {"available": True}
+
+            def generate_json(self, *args, **kwargs):
+                raise RuntimeError("The configured provider is unavailable.")
+
+        result = AssessmentService(FailingModel()).generate_assessment({
+            "subject_name": "Mathematics",
+            "unit": "Unit 1",
+            "topic": "Addition",
+            "class_name": "P1",
+            "question_types": ["multiple_choice"],
+            "counts": {"multiple_choice": 1},
+        })
+
+        self.assertEqual(result.generation_provider, "local_templates")
+        self.assertEqual(result.total_questions, 1)
+
+    def test_image_requests_return_guidance_when_vision_provider_is_unavailable(self):
+        image_file = ai_main.UploadFile(
+            file=io.BytesIO(b"image"),
+            filename="lesson.png",
+            headers=Headers({"content-type": "image/png"}),
+        )
+
+        class EmptyKnowledge:
+            def search(self, *args, **kwargs):
+                return []
+
+        with patch.object(ai_main, "knowledge_service", EmptyKnowledge()), \
+                patch.object(ai_main, "read_uploaded_image", return_value=b"image"), \
+                patch.object(ai_main.huggingface_model_service, "status", return_value={"available": False}):
+            reference = asyncio.run(ai_main.image_reference(
+                prompt="Explain this exercise.",
+                file=image_file,
+                subject=None,
+                topic=None,
+                audience="general",
+            ))
+            assessment = asyncio.run(ai_main.generate_from_teacher_image(
+                request="Create 2 science questions about this picture.",
+                file=image_file,
+                subject="Science",
+                unit="",
+                class_name="",
+                difficulty="medium",
+            ))
+
+        self.assertTrue(reference["fallback_used"])
+        self.assertIn("type the visible question", reference["answer"])
+        self.assertTrue(assessment["fallback_used"])
+        self.assertNotIn("assessment", assessment)
 
     def test_book_images_resolve_legacy_absolute_paths_under_current_book_directory(self):
         with TemporaryDirectory() as directory:
@@ -916,6 +1121,20 @@ class PredictiveAnalyticsTests(unittest.TestCase):
             results = knowledge.search("fractions", verified_only=True)
 
         self.assertEqual([item["id"] for item in results], ["approved"])
+
+    def test_knowledge_search_ignores_small_talk_words(self):
+        with TemporaryDirectory() as directory:
+            knowledge = KnowledgeService(Path(directory))
+            knowledge.ingest([{
+                "id": "greetings",
+                "title": "English greetings",
+                "text": "Hello, how are you? See you later.",
+                "verified": True,
+            }])
+
+            results = knowledge.search("yes hello")
+
+        self.assertEqual(results, [])
 
     def test_knowledge_search_matches_level_class_aliases(self):
         with TemporaryDirectory() as directory:

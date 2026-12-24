@@ -37,7 +37,7 @@ async function processScheduledPayrolls(pool) {
         setting.medical_employee_rate AS "medicalEmployeeRate", setting.medical_employer_rate AS "medicalEmployerRate",
         setting.cbhi_enabled AS "cbhiEnabled", setting.cbhi_allowances AS "cbhiAllowances",
         setting.cbhi_employee_rate AS "cbhiEmployeeRate", setting.cbhi_employer_rate AS "cbhiEmployerRate",
-        setting.bank_name AS "bankName", setting.bank_account_name AS "bankAccountName",
+        setting.payout_rail AS "payoutRail", setting.bank_name AS "bankName", setting.bank_account_name AS "bankAccountName",
         setting.bank_account_last4 AS "bankAccountLast4", setting.bank_account_ciphertext AS "bankAccountCiphertext",
         setting.bank_account_iv AS "bankAccountIv", setting.bank_account_tag AS "bankAccountTag",
         staff_user.role
@@ -86,8 +86,9 @@ async function processScheduledPayrolls(pool) {
            taxable_income, paye_amount, pensionable_base, employee_pension, employer_pension,
            hazard_base, employer_occupational_hazards, maternity_base, employee_maternity, employer_maternity,
            medical_base, employee_medical, employer_medical, cbhi_base, employee_cbhi, employer_cbhi,
-           bank_name, bank_account_name, bank_account_last4, bank_account_ciphertext, bank_account_iv, bank_account_tag)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+           bank_name, bank_account_name, bank_account_last4, bank_account_ciphertext, bank_account_iv, bank_account_tag,
+           payout_rail)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
                     schedule.schoolId, created.insertId, employee.userId, employee.role,
                     money(salary), money(allowances), money(savings), money(deduction), money(gross),
                     money(gross - savings - deduction - statutoryDeductions - platformFee), money(platformFee),
@@ -98,7 +99,7 @@ async function processScheduledPayrolls(pool) {
                     money(statutory.medicalBase), money(statutory.employeeMedical), money(statutory.employerMedical),
                     money(statutory.cbhiBase), money(statutory.employeeCbhi), money(statutory.employerCbhi), employee.bankName,
                     employee.bankAccountName, employee.bankAccountLast4, employee.bankAccountCiphertext,
-                    employee.bankAccountIv, employee.bankAccountTag,
+                    employee.bankAccountIv, employee.bankAccountTag, employee.payoutRail || 'bk',
                 ]);
                 await saveStatutoryLedger(connection, schedule.schoolId, created.insertId, employee.userId, statutory);
                 totalStaff += 1;

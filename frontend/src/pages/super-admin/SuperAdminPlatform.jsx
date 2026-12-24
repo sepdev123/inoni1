@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, ArrowRightLeft, Banknote, Bell, BookOpen, Building2, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, CircleDollarSign, ClipboardCheck, CreditCard, Eye, FileBarChart2, FileText, GraduationCap, HardDrive, History, LayoutDashboard, Layers3, LogOut, Mail, MapPin, Menu, Newspaper, Pencil, PieChart, Phone, Plus, RefreshCw, RotateCcw, Search, Settings2, Shield, SlidersHorizontal, UserRound, Users, X } from 'lucide-react';
 import BrandLogo from '../../components/BrandLogo';
-import MetricCard from '../../components/MetricCard';
+import OverviewMetricCard from '../../components/OverviewMetricCard';
 import ChartPair from '../../components/ChartPair';
 import api from '../../lib/api';
 import { SDMS_CATEGORIES } from '../../data/sdmsStructure';
@@ -13,6 +13,7 @@ const FinancePaymentCategoryChangePage = lazy(() => import('../FinancePaymentCat
 const StorageMonitoringPage = lazy(() => import('./StorageMonitoringPage'));
 const SchoolSettlementManagementPage = lazy(() => import('./SchoolSettlementManagementPage'));
 const PrivateFilesWorkspace = lazy(() => import('../PrivateFilesWorkspace'));
+const AcademicYearPage = lazy(() => import('../AcademicYearPage'));
 
 const sections = [
   ['dashboard', 'Dashboard', LayoutDashboard],
@@ -238,7 +239,7 @@ export default function SuperAdminPlatform({ user, onLogout }) {
           {section === 'dashboard' && <DashboardSection onSection={navigateSection} />}
           {section === 'schools' && <SchoolsSection />}
           {section === 'applications' && <SchoolsSection applicationsOnly />}
-          {section === 'academic-years' && <AcademicYearsSection />}
+          {section === 'academic-years' && <Suspense fallback={<PaymentSectionLoading />}><AcademicYearPage user={user} platformMode /></Suspense>}
           {section === 'sdms-dashboard' && <SdmsDashboardSection />}
           {section === 'sdms-edit' && <SdmsManagementSection mode="edit" />}
           {section === 'sdms-schools' && <SdmsManagementSection mode="schools" />}
@@ -294,7 +295,6 @@ function PublicationsSection() {
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-cyan-700">Published content</p>
           <h2 className="mt-1 text-2xl font-black text-slate-900">Publications</h2>
-          <p className="mt-1 text-sm text-slate-500">Public notices and documents are listed here separately from private files.</p>
         </div>
         <label className="flex h-11 min-w-60 items-center gap-2 rounded-xl border border-slate-200 px-3 text-slate-500">
           <Search size={16} />
@@ -381,10 +381,10 @@ function SdmsDashboardSection() {
         ['Education categories', data.catalog.length, Layers3, 'violet'],
         ['Active configured classes', data.categories.reduce((sum, item) => sum + Number(item.classes || 0), 0), GraduationCap, 'emerald'],
         ['Students represented', data.categories.reduce((sum, item) => sum + Number(item.students || 0), 0), Users, 'amber'],
-      ].map(([label, value, Icon, tone]) => <MetricCard key={label} label={label} value={loading ? '—' : number(value)} icon={Icon} tone={tone} dashboardVariant />)}
+      ].map(([label, value, Icon, tone]) => <OverviewMetricCard key={label} label={label} value={loading ? '—' : number(value)} icon={Icon} tone={tone} loading={loading} />)}
     </section>
     <section>
-      <div className="mb-3"><h3 className="font-display text-lg font-bold">Category coverage</h3><p className="mt-1 text-xs text-slate-500">Each ring shows the share of schools represented in that education category.</p></div>
+      <div className="mb-3"><h3 className="font-display text-lg font-bold">Category coverage</h3></div>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{data.catalog.map((category) => {
         const stats = categoryStats.get(category.categoryCode) || {};
         const count = Number(stats.schools || 0);
@@ -432,14 +432,14 @@ function PlatformSalarySection({ section }) {
 
   const maxSchool = Math.max(1, ...(data.bySchool || []).map((item) => Number(item.total || 0)));
   return <div className="space-y-5">
-    <header className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 pb-4"><div><p className="text-[10px] font-bold uppercase tracking-[0.18em] text-cyan-700">Platform Salary</p><h2 className="mt-1 font-display text-2xl font-bold">{commissionView ? 'Platform commission' : 'Salary overview'}</h2><p className="mt-1 text-xs text-slate-500">Payroll activity and FKAMS platform commission across schools.</p></div><button type="button" onClick={() => void load()} disabled={loading} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold"><RefreshCw size={14} className={loading ? 'animate-spin' : ''} />Refresh</button></header>
+    <header className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 pb-4"><div><p className="text-[10px] font-bold uppercase tracking-[0.18em] text-cyan-700">Platform Salary</p><h2 className="mt-1 font-display text-2xl font-bold">{commissionView ? 'Platform commission' : 'Salary overview'}</h2></div><button type="button" onClick={() => void load()} disabled={loading} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold"><RefreshCw size={14} className={loading ? 'animate-spin' : ''} />Refresh</button></header>
     {error && <ErrorBox message={error} onRetry={() => void load()} />}
     {notice && <Notice message={notice} />}
     <section className="grid gap-3 sm:grid-cols-3">{[
       ['Collected today', data.totals?.today, 'emerald'],
       ['Collected this week', data.totals?.week, 'cyan'],
       ['Collected this month', data.totals?.month, 'amber'],
-    ].map(([label, value, tone]) => <MetricCard key={label} label={label} value={`${number(value || 0)} RWF`} tone={tone} dashboardVariant />)}</section>
+    ].map(([label, value, tone]) => <OverviewMetricCard key={label} label={label} value={`${number(value || 0)} RWF`} tone={tone} loading={loading} />)}</section>
     {commissionView && <SalaryPanel title="Commission rate"><form onSubmit={saveCommission} className="flex flex-wrap items-end gap-3"><label className="min-w-52 text-xs font-semibold text-slate-600">Fee per employee paid<input type="number" min="0" step="1" required value={amount} onChange={(event) => setAmount(event.target.value)} className="mt-1 block w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm" /></label><button disabled={busy} className="rounded-lg bg-teal-800 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50">{busy ? 'Saving…' : 'Save commission'}</button><span className="text-xs text-slate-500">Default: 500 RWF. Commission is stored separately from staff net pay.</span></form></SalaryPanel>}
     <SalaryPanel title="Schools with highest collected commission"><div className="space-y-4">{(data.bySchool || []).map((school) => <div key={school.schoolId}><div className="mb-1 flex justify-between gap-3 text-xs"><span className="font-semibold text-slate-700">{school.schoolName}</span><span className="text-slate-500">{number(school.total)} RWF · {school.paidRuns} paid runs</span></div><div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-teal-600" style={{ width: `${Math.max(3, (Number(school.total || 0) / maxSchool) * 100)}%` }} /></div></div>)}{!data.bySchool?.length && <EmptyState title="No salary commission collected" body="Commission totals appear when paid payroll runs contain platform fees." />}</div></SalaryPanel>
     {commissionView && <SalaryPanel title="Commission change history"><div className="overflow-x-auto"><table className="w-full min-w-[420px] text-left text-xs"><thead className="bg-slate-50 text-slate-500"><tr><th className="p-3">Changed</th><th className="p-3">Previous fee</th><th className="p-3">New fee</th><th className="p-3">Changed by</th></tr></thead><tbody>{(data.history || []).map((row) => <tr key={row.id} className="border-t border-slate-100"><td className="p-3">{dateTime(row.createdAt)}</td><td className="p-3">{number(row.previousAmount)} RWF</td><td className="p-3 font-bold">{number(row.nextAmount)} RWF</td><td className="p-3">{row.changedBy || '—'}</td></tr>)}</tbody></table>{!data.history?.length && <p className="py-5 text-center text-xs text-slate-500">No commission changes recorded.</p>}</div></SalaryPanel>}
@@ -464,7 +464,7 @@ function RankingChart({ chart, index, loading }) {
   const max = Math.max(1, ...chart.rows.map((item) => item.value));
   const palette = ['bg-cyan-600', 'bg-emerald-500', 'bg-violet-500'];
   return <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-    <div className="mb-4 flex items-start gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-cyan-50 text-cyan-800">{index === 0 ? <PieChart size={18} /> : index === 1 ? <Users size={18} /> : <BookOpen size={18} />}</span><div><h3 className="font-display text-sm font-bold">{chart.title}</h3><p className="mt-1 text-xs text-slate-500">{chart.description}</p></div></div>
+    <div className="mb-4 flex items-start gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-cyan-50 text-cyan-800">{index === 0 ? <PieChart size={18} /> : index === 1 ? <Users size={18} /> : <BookOpen size={18} />}</span><div><h3 className="font-display text-sm font-bold">{chart.title}</h3></div></div>
     {loading ? <Loading /> : chart.rows.length ? <div className="space-y-4">{chart.rows.slice(0, 10).map((item) => <div key={item.name} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5">
       <div className="flex min-w-0 items-center gap-2"><DonutMeter value={item.value} total={max} color={index === 1 ? '#10b981' : index === 2 ? '#8b5cf6' : '#0891b2'} label={item.name} /><span className="truncate text-xs font-semibold text-slate-700">{item.name}</span></div>
       <span className="text-[11px] font-bold text-slate-500">{item.detail}</span>
@@ -657,6 +657,7 @@ function FinanceSection({ category }) {
   const [schoolPage, setSchoolPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [providerDetailsPayment, setProviderDetailsPayment] = useState(null);
   const requestId = useRef(0);
 
   const load = useCallback(async () => {
@@ -689,6 +690,18 @@ function FinanceSection({ category }) {
   const refresh = () => { setLoading(true); setError(''); void load(); };
   const changePage = (nextPage) => { setLoading(true); setError(''); setPage(nextPage); };
   const changeSchoolPage = (nextPage) => { setLoading(true); setError(''); setSchoolPage(nextPage); };
+  const cancelAttempt = async (payment) => {
+    if (!String(payment.id).startsWith('mobile:') || !['pending', 'review_required'].includes(payment.status)) return;
+    const reason = window.prompt('Reason for cancelling this mobile payment attempt?') || '';
+    if (!reason.trim()) return;
+    try {
+      await api.patch(`/platform-admin/finance/payments/${encodeURIComponent(payment.id)}/cancel`, { reason: reason.trim() });
+      setLoading(true);
+      await load();
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || 'Unable to cancel this mobile payment attempt.');
+    }
+  };
 
   const heading = category ? financeCategoryLabels[category] : 'Finance overview';
   const totals = summary?.totals || {};
@@ -698,45 +711,54 @@ function FinanceSection({ category }) {
 
   return <div className="space-y-6">
     <div className="flex flex-wrap items-end justify-between gap-3">
-      <div><p className="text-xs font-bold uppercase tracking-wider text-cyan-800">Cross-school collections</p><h2 className="mt-2 font-display text-2xl font-black">{heading}</h2><p className="mt-1 text-sm text-slate-500">Payments by school, category, student, payer and recording or cancellation activity.</p></div>
+      <div><h2 className="font-display text-2xl font-black">{heading}</h2></div>
       <button type="button" onClick={refresh} disabled={loading} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold hover:border-cyan-500 disabled:opacity-60"><RefreshCw size={15} className={loading ? 'animate-spin' : ''} />Refresh</button>
     </div>
     {error && <ErrorBox message={error} onRetry={refresh} />}
 
     <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
       {[
-        ['Collected today', totals.todayPaid, 'cyan', false],
+        ['Collected today', totals.todayPaid, 'blue', false],
         ['Collected this week', totals.weekPaid, 'emerald', false],
         ['Total collected', totals.allTimePaid, 'violet', false],
         ['Pending checkouts', totals.pending, 'amber', true],
         ['Cancelled / removed', totals.cancelled, 'rose', true],
-      ].map(([label, value, tone, isCount]) => <MetricCard key={label} label={label} value={loading ? '—' : `${number(value)}${isCount ? '' : ' RWF'}`} tone={tone} dashboardVariant />)}
+      ].map(([label, value, tone, isCount]) => <OverviewMetricCard
+        key={label}
+        label={label}
+        value={loading ? '—' : `${number(value)}${isCount ? '' : ' RWF'}`}
+        tone={tone}
+        loading={loading}
+      />)}
     </section>
 
     <div className="grid gap-5 xl:grid-cols-[1.2fr_.8fr]">
       <section className="rounded-2xl border border-slate-200 bg-white p-5">
         <SectionHeading title="Collections by category" />
-        {loading ? <Loading /> : <div className="mt-4 grid gap-2 sm:grid-cols-2">
+        {loading ? <Loading /> : <div className="mt-4 grid gap-3 sm:grid-cols-2">
           {Object.entries(financeCategoryLabels).filter(([key]) => !category || key === category).map(([key, label]) => {
             const row = summary?.categories?.find((item) => item.category === key);
-            return <div key={key} className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-4 py-3"><div><p className="text-xs font-bold text-slate-700">{label}</p><p className="mt-1 text-[10px] text-slate-500">{number(row?.paidCount)} completed payments</p></div><strong className="text-sm text-slate-900">{number(row?.paidAmount)} RWF</strong></div>;
+            return <OverviewMetricCard
+              key={key}
+              label={label}
+              value={`${number(row?.paidAmount)} RWF`}
+              detail={`${number(row?.paidCount)} completed payments`}
+              tone="blue"
+            />;
           })}
         </div>}
       </section>
       <section className="rounded-2xl border border-slate-200 bg-white p-5">
         <SectionHeading title="Payment channels" />
         {loading ? <Loading /> : <div className="mt-4 space-y-2">
-          <ChannelSummary label="Web · Africa’s Talking" data={channelTotals.get('web')} />
-          <ChannelSummary label="Manually recorded at school" data={channelTotals.get('manual')} />
-          <ChannelSummary label="USSD · Africa’s Talking" data={channelTotals.get('ussd')} />
-          <div className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 ${summary?.ussdConfigured ? 'border-sky-200 bg-sky-50' : 'border-dashed border-amber-300 bg-amber-50'}`}><div><p className={`text-xs font-bold ${summary?.ussdConfigured ? 'text-sky-900' : 'text-amber-900'}`}>USSD</p><p className={`mt-1 text-[10px] ${summary?.ussdConfigured ? 'text-sky-800' : 'text-amber-800'}`}>{summary?.ussdConfigured ? 'Africa’s Talking USSD callback is configured.' : 'Set the USSD callback token and service code in backend/.env.'}</p></div><span className="rounded-full bg-white px-2.5 py-1 text-[10px] font-bold text-slate-700">{summary?.ussdConfigured ? 'Configured' : 'Not configured'}</span></div>
+          <ChannelSummary label="KitovuPay" data={channelTotals.get('web')} />
         </div>}
       </section>
     </div>
 
     <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-100 p-5">
-        <div><h3 className="font-display text-lg font-bold">School collection totals</h3><p className="mt-1 text-xs text-slate-500">Every school, with today, this week and all-time totals.</p></div>
+        <div><h3 className="font-display text-lg font-bold">School collection totals</h3></div>
         <form onSubmit={(event) => { event.preventDefault(); setLoading(true); setError(''); setSchoolSearch(schoolSearchInput.trim()); setSchoolPage(1); }} className="flex gap-2">
           <label className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input aria-label="Search schools in finance report" value={schoolSearchInput} onChange={(event) => setSchoolSearchInput(event.target.value)} placeholder="Find a school" className="rounded-xl border border-slate-200 py-2.5 pl-9 pr-3 text-xs" /></label>
           <button type="submit" className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700">Search</button>
@@ -754,7 +776,7 @@ function FinanceSection({ category }) {
     </section>
 
     <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
-      <div className="border-b border-slate-100 p-5"><h3 className="font-display text-lg font-bold">Payment activity</h3><p className="mt-1 text-xs text-slate-500">Includes completed collections, active checkout attempts and cancellation records. Only completed payments count toward totals.</p></div>
+      <div className="border-b border-slate-100 p-5"><h3 className="font-display text-lg font-bold">Payment activity</h3></div>
       <form onSubmit={(event) => { event.preventDefault(); setLoading(true); setError(''); setPage(1); setAppliedFilters({ ...filters }); }} className="grid gap-2 border-b border-slate-100 bg-slate-50/70 p-4 sm:grid-cols-2 lg:grid-cols-8">
         <select aria-label="Payment status" value={filters.status} onChange={(event) => setFilters((current) => ({ ...current, status: event.target.value }))} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs"><option value="">All statuses</option><option value="paid">Paid</option><option value="pending">Pending</option><option value="failed">Failed</option><option value="cancelled">Cancelled</option><option value="review_required">Needs review</option></select>
         <select aria-label="Payment channel" value={filters.channel} onChange={(event) => setFilters((current) => ({ ...current, channel: event.target.value }))} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs"><option value="">All channels</option><option value="web">Web / Mobile Money</option><option value="manual">Manual</option><option value="ussd">USSD</option></select>
@@ -768,179 +790,68 @@ function FinanceSection({ category }) {
       <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-xs text-slate-500"><span>{number(payments.total)} records · {number(payments.filteredPaid)} RWF paid in this result</span><span>USSD total: {number(channelTotals.get('ussd')?.paidAmount)} RWF</span></div>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[1350px] text-left text-xs">
-          <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-3">Date</th><th className="px-3 py-3">School</th><th className="px-3 py-3">Category</th><th className="px-3 py-3">Student</th><th className="px-3 py-3">Payer / linked parent</th><th className="px-3 py-3">Amount</th><th className="px-3 py-3">Channel</th><th className="px-3 py-3">Status</th><th className="px-3 py-3">Recorded by</th><th className="px-3 py-3">Cancelled by</th><th className="px-3 py-3">Reference / provider status</th></tr></thead>
+          <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-3">Date</th><th className="px-3 py-3">School</th><th className="px-3 py-3">Category</th><th className="px-3 py-3">Student name</th><th className="px-3 py-3">Admission number</th><th className="px-3 py-3">Payer</th><th className="px-3 py-3">Channel used</th><th className="px-3 py-3">Payment number</th><th className="px-3 py-3">Amount</th><th className="px-3 py-3">Status</th><th className="px-3 py-3">Recorded by</th><th className="px-3 py-3">Cancelled by</th><th className="px-3 py-3">Reference / provider status</th></tr></thead>
           <tbody className="divide-y divide-slate-100">{payments.payments.map((payment) => <tr key={payment.id} className="align-top hover:bg-slate-50">
             <td className="whitespace-nowrap px-3 py-3 text-slate-600">{dateTime(payment.occurredAt)}</td>
             <td className="px-3 py-3"><p className="font-bold">{payment.schoolName || 'School unavailable'}</p><p className="mt-1 text-[10px] text-slate-500">ID {payment.schoolId}</p></td>
             <td className="px-3 py-3">{financeCategoryLabels[payment.category] || payment.category}</td>
-            <td className="px-3 py-3"><p className="font-semibold">{payment.studentName || 'Student unavailable'}</p><p className="mt-1 text-[10px] text-slate-500">{payment.admissionNumber || '—'}</p></td>
-            <td className="px-3 py-3"><p>{payment.payerName || 'Not recorded'}</p><p className="mt-1 text-[10px] text-slate-500">{payment.payerPhone || 'Payer identity not captured'}</p></td>
+            <td className="px-3 py-3 font-semibold">{payment.studentName || 'Student unavailable'}</td>
+            <td className="px-3 py-3">{payment.admissionNumber || '—'}</td>
+            <td className="px-3 py-3">{payment.payerName || 'Not recorded'}</td>
+            <td className="px-3 py-3">{payment.channel === 'web' ? 'Web · Mobile Money' : payment.channel === 'ussd' ? 'USSD' : payment.channel === 'manual' ? 'Manual' : payment.channel || '—'}</td>
+            <td className="whitespace-nowrap px-3 py-3">{payment.payerPhone || '—'}</td>
             <td className="whitespace-nowrap px-3 py-3 font-bold">{number(payment.amount)} {payment.currency}</td>
-            <td className="px-3 py-3">{payment.channel === 'web' ? 'Web · Mobile Money' : payment.channel === 'ussd' ? 'USSD' : 'Manual'}</td>
-            <td className="px-3 py-3"><StatusBadge status={payment.status} /></td>
+            <td className="px-3 py-3"><StatusBadge status={payment.status} />{String(payment.id).startsWith('mobile:') && ['pending', 'review_required'].includes(payment.status) && <button type="button" onClick={() => cancelAttempt(payment)} className="mt-2 block rounded-lg border border-rose-200 px-2 py-1 text-[10px] font-bold text-rose-700">Cancel attempt</button>}</td>
             <td className="px-3 py-3">{payment.recordedBy || 'Not captured'}</td>
             <td className="px-3 py-3">{payment.cancelledBy || '—'}</td>
-            <td className="px-3 py-3"><p>{payment.reference || '—'}</p>{payment.providerStatus && <p className="mt-1 text-[10px] text-slate-500">{payment.providerStatus}</p>}</td>
+            <td className="px-3 py-3">
+              <button
+                type="button"
+                onClick={() => setProviderDetailsPayment(payment)}
+                aria-label={`View reference and provider status for ${payment.reference || payment.id}`}
+                title="View reference and provider status"
+                className="grid h-8 w-8 place-items-center rounded-lg border border-cyan-200 bg-cyan-50 text-cyan-800 transition hover:bg-cyan-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-600"
+              >
+                <Eye size={16} />
+              </button>
+            </td>
           </tr>)}
-            {!loading && !payments.payments.length && <tr><td colSpan="11" className="px-4 py-10 text-center text-xs text-slate-500">No payment activity matches these filters.</td></tr>}
+            {!loading && !payments.payments.length && <tr><td colSpan="13" className="px-4 py-10 text-center text-xs text-slate-500">No payment activity matches these filters.</td></tr>}
           </tbody>
         </table>
       </div>
       <Pagination page={payments.page} pageCount={pageCount} total={payments.total} onPage={changePage} />
     </section>
+    {providerDetailsPayment && <div className="fixed inset-0 z-[80] grid place-items-center bg-slate-950/50 p-4" role="dialog" aria-modal="true" aria-labelledby="provider-details-title" onMouseDown={(event) => { if (event.target === event.currentTarget) setProviderDetailsPayment(null); }}>
+      <div className="w-full max-w-lg rounded-2xl bg-white shadow-xl">
+        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+          <h3 id="provider-details-title" className="font-display text-base font-bold text-slate-900">Reference / provider status</h3>
+          <button type="button" onClick={() => setProviderDetailsPayment(null)} aria-label="Close provider details" className="grid h-8 w-8 place-items-center rounded-lg text-slate-500 hover:bg-slate-100"><X size={17} /></button>
+        </div>
+        <dl className="grid gap-4 px-5 py-5 text-xs">
+          <div><dt className="font-bold uppercase tracking-wide text-slate-400">Reference</dt><dd className="mt-1 break-all font-semibold text-slate-800">{providerDetailsPayment.reference || '—'}</dd></div>
+          <div><dt className="font-bold uppercase tracking-wide text-slate-400">Provider external ID</dt><dd className="mt-1 break-all font-semibold text-slate-800">{providerDetailsPayment.providerExternalId || '—'}</dd></div>
+          <div><dt className="font-bold uppercase tracking-wide text-slate-400">Provider status</dt><dd className="mt-1 font-semibold text-slate-800">{providerDetailsPayment.providerStatus || '—'}</dd></div>
+          {providerDetailsPayment.providerDescription && <div><dt className="font-bold uppercase tracking-wide text-slate-400">Provider description</dt><dd className="mt-1 leading-5 text-slate-700">{providerDetailsPayment.providerDescription}</dd></div>}
+        </dl>
+      </div>
+    </div>}
   </div>;
 }
 
 function ChannelSummary({ label, data }) {
-  return <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-4 py-3"><div><p className="text-xs font-bold text-slate-700">{label}</p><p className="mt-1 text-[10px] text-slate-500">{number(data?.paidCount)} paid · {number(data?.pending)} pending</p></div><strong className="text-sm text-slate-900">{number(data?.paidAmount)} RWF</strong></div>;
+  return <OverviewMetricCard
+    label={label}
+    value={`${number(data?.paidAmount)} RWF`}
+    detail={`${number(data?.paidCount)} paid · ${number(data?.pending)} pending`}
+    tone="blue"
+  />;
 }
 
 function Pagination({ page, pageCount, total, onPage }) {
   return <div className="flex items-center justify-between gap-3 border-t border-slate-100 px-4 py-3">
     <span className="text-[10px] text-slate-500">Page {page} of {pageCount} · {number(total)} total</span>
     <div className="flex gap-2"><button type="button" disabled={page <= 1} onClick={() => onPage(page - 1)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold disabled:opacity-40">Previous</button><button type="button" disabled={page >= pageCount} onClick={() => onPage(page + 1)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold disabled:opacity-40">Next</button></div>
-  </div>;
-}
-
-function AcademicYearsSection() {
-  const currentYear = new Date().getFullYear();
-  const [years, setYears] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState('');
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-  const [showCreate, setShowCreate] = useState(false);
-  const [form, setForm] = useState({
-    name: `${currentYear}-${currentYear + 1}`,
-    startDate: `${currentYear}-09-01`,
-    endDate: `${currentYear + 1}-07-31`,
-    setCurrent: false,
-    terms: [
-      { name: 'Term 1', startDate: `${currentYear}-09-01`, endDate: `${currentYear}-12-15` },
-      { name: 'Term 2', startDate: `${currentYear + 1}-01-10`, endDate: `${currentYear + 1}-03-30` },
-      { name: 'Term 3', startDate: `${currentYear + 1}-04-15`, endDate: `${currentYear + 1}-07-31` },
-    ],
-  });
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const response = await api.get('/platform-admin/academic-years');
-      setYears(Array.isArray(response.data?.years) ? response.data.years : []);
-    } catch (requestError) {
-      setError(requestError.response?.data?.error || 'Unable to load academic years.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
-
-  const setCurrent = async (year) => {
-    if (!window.confirm(`Set ${year.name} as the current academic year for the whole system?`)) return;
-    setBusy(`year-${year.id}`);
-    setError('');
-    setNotice('');
-    try {
-      const response = await api.post(`/platform-admin/academic-years/${year.id}/set-current`);
-      setNotice(response.data.message);
-      await load();
-    } catch (requestError) {
-      setError(requestError.response?.data?.error || 'Unable to set the current academic year.');
-    } finally {
-      setBusy('');
-    }
-  };
-
-  const endAllTerms = async (year) => {
-    if (!window.confirm(`End all terms for ${year.name} system-wide?`)) return;
-    setBusy(`terms-${year.id}`);
-    setError('');
-    setNotice('');
-    try {
-      const response = await api.post(`/platform-admin/academic-years/${year.id}/terms/end-all`);
-      setNotice(response.data.message);
-      await load();
-    } catch (requestError) {
-      setError(requestError.response?.data?.error || 'Unable to end the academic terms.');
-    } finally {
-      setBusy('');
-    }
-  };
-
-  const endTerm = async (year, term) => {
-    if (!window.confirm(`End ${term.name} for ${year.name} system-wide?`)) return;
-    setBusy(`term-${term.id}`);
-    setError('');
-    setNotice('');
-    try {
-      await api.post(`/platform-admin/academic-years/${year.id}/terms/${term.id}/end`);
-      setNotice(`${term.name} was ended system-wide.`);
-      await load();
-    } catch (requestError) {
-      setError(requestError.response?.data?.error || 'Unable to end this term.');
-    } finally {
-      setBusy('');
-    }
-  };
-
-  const createYear = async (event) => {
-    event.preventDefault();
-    setBusy('create');
-    setError('');
-    setNotice('');
-    try {
-      const response = await api.post('/platform-admin/academic-years', form);
-      setNotice(response.data.message);
-      setShowCreate(false);
-      await load();
-    } catch (requestError) {
-      setError(requestError.response?.data?.error || 'Unable to create the academic year.');
-    } finally {
-      setBusy('');
-    }
-  };
-
-  const updateTerm = (index, field, value) => setForm((current) => ({
-    ...current,
-    terms: current.terms.map((term, termIndex) => termIndex === index ? { ...term, [field]: value } : term),
-  }));
-
-  return <div className="space-y-5">
-    <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#17333d] via-[#175365] to-[#168594] px-6 py-7 text-white shadow-lg sm:px-8">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div><p className="text-xs font-extrabold uppercase tracking-[0.2em] text-teal-200">System calendar</p><h2 className="mt-2 text-3xl font-bold">Academic years & terms</h2><p className="mt-2 text-sm text-slate-200">Control the current academic year and end terms across the whole platform.</p></div>
-        <button type="button" onClick={() => setShowCreate(true)} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-bold text-[#175365]"><Plus size={17} />Create academic year</button>
-      </div>
-    </section>
-    {notice && <Notice message={notice} />}
-    {error && <ErrorBox message={error} onRetry={load} />}
-    <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-      {loading ? <Loading /> : !years.length ? <EmptyState title="No academic years" body="Create the first academic year for the platform." /> : <div className="divide-y divide-slate-100">
-        {years.map((year) => {
-          const allEnded = Array.isArray(year.terms) && year.terms.length === 3 && year.terms.every((term) => term.status === 'ended');
-          return <article key={year.id} className="p-5">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div><div className="flex items-center gap-2"><h3 className="text-base font-bold text-slate-800">{year.name}</h3>{year.isCurrent && <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-[10px] font-extrabold uppercase text-emerald-700">Current system year</span>}<StatusBadge status={year.status} /></div><p className="mt-1 text-xs text-slate-500">{String(year.startDate).slice(0, 10)} – {String(year.endDate).slice(0, 10)}</p></div>
-              <div className="flex flex-wrap gap-2">
-                {!year.isCurrent && <button type="button" disabled={busy === `year-${year.id}`} onClick={() => setCurrent(year)} className="rounded-xl border border-cyan-200 bg-cyan-50 px-3 py-2 text-xs font-bold text-cyan-800 disabled:opacity-50">{busy === `year-${year.id}` ? 'Saving…' : 'Set as current year'}</button>}
-                <button type="button" disabled={allEnded || busy === `terms-${year.id}`} onClick={() => endAllTerms(year)} className="rounded-xl bg-rose-600 px-3 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-40">{busy === `terms-${year.id}` ? 'Ending…' : allEnded ? 'All terms ended' : 'End all terms'}</button>
-              </div>
-            </div>
-            <div className="mt-4 grid gap-3 md:grid-cols-3">{(year.terms || []).map((term) => <div key={term.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3"><div className="flex items-start justify-between gap-2"><div><p className="text-xs font-bold text-slate-800">{term.name}</p><p className="mt-1 text-[10px] text-slate-500">{String(term.startDate).slice(0, 10)} – {String(term.endDate).slice(0, 10)}</p></div><StatusBadge status={term.status} /></div>{term.status !== 'ended' && <button type="button" disabled={busy === `term-${term.id}`} onClick={() => endTerm(year, term)} className="mt-3 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[10px] font-bold text-slate-700 disabled:opacity-50">{busy === `term-${term.id}` ? 'Ending…' : 'End term'}</button>}</div>)}</div>
-          </article>;
-        })}
-      </div>}
-    </section>
-    {showCreate && <Modal title="Create academic year" onClose={() => setShowCreate(false)} wide>
-      <form onSubmit={createYear} className="space-y-4">
-        <div className="grid gap-3 sm:grid-cols-3"><label className="text-xs font-bold text-slate-700">Year name<input value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} className="mt-1 h-10 w-full rounded-xl border border-slate-200 px-3" /></label><label className="text-xs font-bold text-slate-700">Start date<input type="date" value={form.startDate} onChange={(event) => setForm((current) => ({ ...current, startDate: event.target.value }))} className="mt-1 h-10 w-full rounded-xl border border-slate-200 px-3" /></label><label className="text-xs font-bold text-slate-700">End date<input type="date" value={form.endDate} onChange={(event) => setForm((current) => ({ ...current, endDate: event.target.value }))} className="mt-1 h-10 w-full rounded-xl border border-slate-200 px-3" /></label></div>
-        <div className="grid gap-3 md:grid-cols-3">{form.terms.map((term, index) => <fieldset key={index} className="rounded-xl border border-slate-200 p-3"><legend className="px-1 text-[10px] font-bold text-slate-500">TERM {index + 1}</legend><input value={term.name} onChange={(event) => updateTerm(index, 'name', event.target.value)} className="h-9 w-full rounded-lg border border-slate-200 px-3 text-xs" /><div className="mt-2 grid grid-cols-2 gap-2"><input type="date" value={term.startDate} onChange={(event) => updateTerm(index, 'startDate', event.target.value)} className="h-9 min-w-0 rounded-lg border border-slate-200 px-2 text-[10px]" /><input type="date" value={term.endDate} onChange={(event) => updateTerm(index, 'endDate', event.target.value)} className="h-9 min-w-0 rounded-lg border border-slate-200 px-2 text-[10px]" /></div></fieldset>)}</div>
-        <label className="flex items-center gap-2 text-xs font-semibold text-slate-700"><input type="checkbox" checked={form.setCurrent} onChange={(event) => setForm((current) => ({ ...current, setCurrent: event.target.checked }))} />Set as the current system academic year immediately</label>
-        <div className="flex justify-end gap-2"><button type="button" onClick={() => setShowCreate(false)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-bold">Cancel</button><button type="submit" disabled={busy === 'create'} className="rounded-xl bg-cyan-700 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50">{busy === 'create' ? 'Creating…' : 'Create year'}</button></div>
-      </form>
-    </Modal>}
   </div>;
 }
 
@@ -1004,7 +915,7 @@ function DashboardSection({ onSection }) {
     </section>
     {error && <ErrorBox message={error} onRetry={load} />}
     <section aria-label="Platform overview metrics" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{metrics.map(([label, value, Icon, tone, target]) => (
-      <MetricCard
+      <OverviewMetricCard
         key={label}
         icon={Icon}
         label={label}
@@ -1013,7 +924,6 @@ function DashboardSection({ onSection }) {
         loading={loading}
         onClick={() => onSection(target)}
         ariaLabel={`${label}: ${loading ? 'loading' : number(value)}. Open ${target === 'applications' ? 'school applications' : target}.`}
-        dashboardVariant
       />
     ))}</section>
     <div className="grid gap-5 xl:grid-cols-2">
@@ -1504,7 +1414,7 @@ function SdmsAddRemoveSection() {
     <div className="grid gap-5 xl:grid-cols-2">
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <h3 className="font-display text-base font-bold">Global categories</h3>
-        <p className="mt-1 text-xs leading-5 text-slate-500">A category you add here is available when assigning classes to every school.</p>
+        
         <form onSubmit={addCategory} className="mt-4 flex flex-wrap gap-2">
           <input required maxLength={100} value={categoryName} onChange={(event) => setCategoryName(event.target.value)} placeholder="New category name" aria-label="New category name" className="min-h-10 min-w-0 flex-1 rounded-xl border border-slate-200 px-3 text-xs outline-none focus:border-cyan-600" />
           <button type="submit" disabled={busy || !categoryName.trim()} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-cyan-800 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-900 disabled:opacity-50"><Plus size={14} />Add category</button>
@@ -1529,7 +1439,7 @@ function SdmsAddRemoveSection() {
 
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <h3 className="font-display text-base font-bold">{editingClassId ? 'Edit class details' : 'Add class to a school'}</h3>
-        <p className="mt-1 text-xs leading-5 text-slate-500">{editingClassId ? 'Update the class name, category, program or level.' : 'Choose a global category and enter the class, program and level details.'}</p>
+        
         <label className="mt-4 grid gap-1.5 text-[10px] font-bold text-slate-600">Find school
           <input value={schoolSearch} onChange={(event) => setSchoolSearch(event.target.value)} placeholder="Search by school name or code" className="min-h-10 rounded-xl border border-slate-200 px-3 text-xs font-normal outline-none focus:border-cyan-600" />
         </label>
@@ -1608,7 +1518,7 @@ function PendingSdmsApprovals() {
   }
 
   return <section className="rounded-2xl border border-amber-200 bg-white p-5 shadow-sm">
-    <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-display text-lg font-bold">Pending class suffix approvals</h2><p className="mt-1 text-xs text-slate-500">New room groups stay unavailable until a Super Admin approves them.</p></div><button type="button" onClick={load} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600">Refresh</button></div>
+    <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-display text-lg font-bold">Pending class suffix approvals</h2></div><button type="button" onClick={load} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600">Refresh</button></div>
     {error && <p role="alert" className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</p>}
     {notice && <p role="status" className="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-700">{notice}</p>}
     <div className="mt-4 divide-y divide-slate-100">{classes.map((item) => <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div><b className="text-sm">{item.className}</b><p className="mt-1 text-xs text-slate-500">{item.schoolName} · {item.categoryName}{item.programName ? ` · ${item.programName}` : ''}</p></div><button type="button" disabled={busyId === item.id} onClick={() => approve(item)} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{busyId === item.id ? 'Approving...' : 'Approve'}</button></div>)}
@@ -1822,7 +1732,7 @@ function UsersSection() {
       setBusyAdd(false);
     }
   }
-  return <div className="space-y-5"><div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wider text-cyan-800">Platform directory</p><h2 className="mt-2 font-display text-2xl font-black">All users</h2><p className="mt-1 text-sm text-slate-500">Add people to a school and assign their platform role.</p></div><button type="button" onClick={() => setShowAdd(true)} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-cyan-700 px-4 py-2.5 text-xs font-bold text-white"><Plus size={16} />Add person to school</button></div>
+  return <div className="space-y-5"><div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wider text-cyan-800">Platform directory</p><h2 className="mt-2 font-display text-2xl font-black">All users</h2></div><button type="button" onClick={() => setShowAdd(true)} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-cyan-700 px-4 py-2.5 text-xs font-bold text-white"><Plus size={16} />Add person to school</button></div>
     {error && <ErrorBox message={error} onRetry={load} />}{notice && <Notice message={notice} />}
     <div className="flex flex-wrap gap-3 rounded-2xl border border-slate-200 bg-white p-4"><label className="relative min-w-56 flex-1"><Search size={15} className="absolute left-3 top-3 text-slate-400" /><input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Search name, email or username" className="w-full rounded-xl border border-slate-200 py-2.5 pl-9 pr-3 text-xs outline-none focus:border-cyan-600" /></label><select value={role} onChange={(event) => { setRole(event.target.value); setPage(1); }} className="rounded-xl border border-slate-200 px-3 py-2.5 text-xs"><option value="">All school roles</option>{roles.map((item) => <option key={item} value={item}>{item.replace('_', ' ')}</option>)}</select><select value={schoolId} onChange={(event) => { setSchoolId(event.target.value); setPage(1); }} className="max-w-56 rounded-xl border border-slate-200 px-3 py-2.5 text-xs"><option value="">All schools</option>{schools.map((school) => <option key={school.id} value={school.id}>{school.schoolName}</option>)}</select><select aria-label="Users rows per page" value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }} className="rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-semibold text-slate-600"><option value={5}>5 rows</option><option value={10}>10 rows</option><option value={20}>20 rows</option></select></div>
     <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">{loading ? <Loading /> : data.users.length ? <div className="overflow-x-auto"><table className="w-full min-w-[800px] text-left text-xs"><thead className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500"><tr>{['User', 'Role', 'School', 'Added', 'Status', 'Action'].map((heading) => <th key={heading} className="px-4 py-3">{heading}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{data.users.map((person) => <tr key={person.id}><td className="px-4 py-3"><button type="button" onClick={() => setSelectedUser(person)} className="text-left font-bold hover:text-cyan-700">{person.fullName}</button><span className="mt-1 block text-[10px] text-slate-400">{person.email} · {person.username}</span></td><td className="px-4 py-3 capitalize">{roleDisplayName(person.role)}</td><td className="px-4 py-3">{person.schoolName || '—'}</td><td className="px-4 py-3">{dateTime(person.createdAt)}</td><td className="px-4 py-3"><StatusBadge status={person.isActive ? 'active' : 'inactive'} /></td><td className="px-4 py-3"><button type="button" onClick={() => toggleStatus(person)} className={`rounded-lg px-3 py-1.5 font-bold ${person.isActive ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700'}`}>{person.isActive ? 'Deactivate' : 'Activate'}</button></td></tr>)}</tbody></table></div> : <EmptyState title="No users found" body="Try another search or role filter." />}{!loading && data.total > data.pageSize && <Paginator page={page} pageSize={data.pageSize} total={data.total} onChange={setPage} />}</div>
@@ -1879,7 +1789,7 @@ function ReportsSection() {
         ['Active', data.summary.active, 'emerald'],
         ['Pending', data.summary.pending, 'amber'],
         ['Inactive', data.summary.inactive, 'rose'],
-      ].map(([label, value, tone]) => <MetricCard key={label} label={label} value={number(value)} tone={tone} dashboardVariant />)}</div>
+      ].map(([label, value, tone]) => <OverviewMetricCard key={label} label={label} value={number(value)} tone={tone} loading={loading} />)}</div>
       <div className="grid gap-5 lg:grid-cols-2"><DistributionCard title="Schools by province" rows={data.schoolsByProvince} /><DistributionCard title="Schools by district" rows={data.schoolsByDistrict} /><DistributionCard title="Users by role" rows={data.usersByRole.map((row) => ({ ...row, name: roleDisplayName(row.role) }))} /><DistributionCard title="School registrations (last 12 months)" rows={data.registrationTrend.map((row) => ({ ...row, name: new Date(row.month).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }) }))} /></div>
     </>}
   </div>;
@@ -1936,7 +1846,7 @@ function AuditSection() {
     finally { setLoading(false); }
   }
   useEffect(() => { load(); }, [page, pageSize, search]);
-  return <div className="space-y-5"><div><p className="text-xs font-bold uppercase tracking-wider text-cyan-800">Read-only record</p><h2 className="mt-2 font-display text-2xl font-black">Administrative audit logs</h2><p className="mt-1 text-sm text-slate-500">Records platform administration actions and profile access.</p></div>{error && <ErrorBox message={error} onRetry={load} />}<div className="flex flex-wrap gap-3 rounded-2xl border border-slate-200 bg-white p-4"><label className="relative min-w-56 flex-1"><Search size={15} className="absolute left-3 top-3 text-slate-400" /><input aria-label="Search action, actor, resource or school" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Search action, actor, resource or school" className="w-full rounded-xl border border-slate-200 py-2.5 pl-9 pr-3 text-xs outline-none focus:border-cyan-600" /></label><select aria-label="Audit rows per page" value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }} className="rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-semibold text-slate-600"><option value={5}>5 rows</option><option value={10}>10 rows</option><option value={20}>20 rows</option></select></div><div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">{loading ? <Loading /> : data.entries.length ? <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-xs"><thead className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500"><tr>{['When', 'Actor', 'Action', 'Resource', 'School', 'Details'].map((item) => <th key={item} className="px-4 py-3">{item}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{data.entries.map((entry) => <tr key={entry.id}><td className="px-4 py-3">{dateTime(entry.createdAt)}</td><td className="px-4 py-3">{entry.actorName || `User ${entry.actorId || 'removed'}`}</td><td className="px-4 py-3 font-bold">{entry.action}</td><td className="px-4 py-3">{entry.resourceType} {entry.resourceId || ''}</td><td className="px-4 py-3">{entry.schoolName || '—'}</td><td className="max-w-64 truncate px-4 py-3 text-slate-500">{JSON.stringify(entry.metadata || {})}</td></tr>)}</tbody></table></div> : <EmptyState title={search ? 'No matching audit records found' : 'No administrative activity yet'} body={search ? 'Try another search.' : 'Changes made in this platform panel will be recorded here.'} />}{!loading && data.total > data.pageSize && <Paginator page={page} pageSize={data.pageSize} total={data.total} onChange={setPage} />}</div></div>;
+  return <div className="space-y-5"><div><p className="text-xs font-bold uppercase tracking-wider text-cyan-800">Read-only record</p><h2 className="mt-2 font-display text-2xl font-black">Administrative audit logs</h2></div>{error && <ErrorBox message={error} onRetry={load} />}<div className="flex flex-wrap gap-3 rounded-2xl border border-slate-200 bg-white p-4"><label className="relative min-w-56 flex-1"><Search size={15} className="absolute left-3 top-3 text-slate-400" /><input aria-label="Search action, actor, resource or school" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Search action, actor, resource or school" className="w-full rounded-xl border border-slate-200 py-2.5 pl-9 pr-3 text-xs outline-none focus:border-cyan-600" /></label><select aria-label="Audit rows per page" value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }} className="rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-semibold text-slate-600"><option value={5}>5 rows</option><option value={10}>10 rows</option><option value={20}>20 rows</option></select></div><div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">{loading ? <Loading /> : data.entries.length ? <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-xs"><thead className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500"><tr>{['When', 'Actor', 'Action', 'Resource', 'School', 'Details'].map((item) => <th key={item} className="px-4 py-3">{item}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{data.entries.map((entry) => <tr key={entry.id}><td className="px-4 py-3">{dateTime(entry.createdAt)}</td><td className="px-4 py-3">{entry.actorName || `User ${entry.actorId || 'removed'}`}</td><td className="px-4 py-3 font-bold">{entry.action}</td><td className="px-4 py-3">{entry.resourceType} {entry.resourceId || ''}</td><td className="px-4 py-3">{entry.schoolName || '—'}</td><td className="max-w-64 truncate px-4 py-3 text-slate-500">{JSON.stringify(entry.metadata || {})}</td></tr>)}</tbody></table></div> : <EmptyState title={search ? 'No matching audit records found' : 'No administrative activity yet'} />}{!loading && data.total > data.pageSize && <Paginator page={page} pageSize={data.pageSize} total={data.total} onChange={setPage} />}</div></div>;
 }
 
 function SettingsSection() {
@@ -1956,7 +1866,7 @@ function SettingsSection() {
     catch (requestError) { setError(requestError.response?.data?.error || 'Unable to save platform settings.'); }
     finally { setBusy(false); }
   }
-  return <div className="max-w-3xl space-y-5"><div><p className="text-xs font-bold uppercase tracking-wider text-cyan-800">Platform-wide only</p><h2 className="mt-2 font-display text-2xl font-black">System settings</h2><p className="mt-1 text-sm text-slate-500">These settings do not overwrite individual school profiles.</p></div>{error && <ErrorBox message={error} />}{notice && <Notice message={notice} />}{loading ? <Loading /> : <form onSubmit={submit} className="grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 sm:grid-cols-2">{[['platformName', 'Platform name'], ['contactEmail', 'Contact email'], ['contactPhone', 'Contact phone'], ['address', 'Platform address'], ['defaultLanguage', 'Default language'], ['timeZone', 'Time zone'], ['dateFormat', 'Date format']].map(([key, label]) => <label key={key} className="grid gap-1.5 text-[11px] font-bold text-slate-600">{label}<input type={key === 'contactEmail' ? 'email' : 'text'} value={form[key]} onChange={(event) => setForm((current) => ({ ...current, [key]: event.target.value }))} className="rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-normal outline-none focus:border-cyan-600" /></label>)}<label className="flex items-center gap-3 rounded-xl bg-amber-50 p-3 text-xs font-bold text-amber-900 sm:col-span-2"><input type="checkbox" checked={Boolean(form.maintenanceMode)} onChange={(event) => setForm((current) => ({ ...current, maintenanceMode: event.target.checked }))} />Maintenance mode setting (informational; it does not block school access)</label><div className="sm:col-span-2"><button disabled={busy} className="rounded-xl bg-[#0e728b] px-5 py-3 text-xs font-bold text-white disabled:opacity-60">{busy ? 'Saving...' : 'Save platform settings'}</button></div></form>}</div>;
+  return <div className="max-w-3xl space-y-5"><div><p className="text-xs font-bold uppercase tracking-wider text-cyan-800">Platform-wide only</p><h2 className="mt-2 font-display text-2xl font-black">System settings</h2></div>{error && <ErrorBox message={error} />}{notice && <Notice message={notice} />}{loading ? <Loading /> : <form onSubmit={submit} className="grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 sm:grid-cols-2">{[['platformName', 'Platform name'], ['contactEmail', 'Contact email'], ['contactPhone', 'Contact phone'], ['address', 'Platform address'], ['defaultLanguage', 'Default language'], ['timeZone', 'Time zone'], ['dateFormat', 'Date format']].map(([key, label]) => <label key={key} className="grid gap-1.5 text-[11px] font-bold text-slate-600">{label}<input type={key === 'contactEmail' ? 'email' : 'text'} value={form[key]} onChange={(event) => setForm((current) => ({ ...current, [key]: event.target.value }))} className="rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-normal outline-none focus:border-cyan-600" /></label>)}<label className="flex items-center gap-3 rounded-xl bg-amber-50 p-3 text-xs font-bold text-amber-900 sm:col-span-2"><input type="checkbox" checked={Boolean(form.maintenanceMode)} onChange={(event) => setForm((current) => ({ ...current, maintenanceMode: event.target.checked }))} />Maintenance mode setting (informational; it does not block school access)</label><div className="sm:col-span-2"><button disabled={busy} className="rounded-xl bg-[#0e728b] px-5 py-3 text-xs font-bold text-white disabled:opacity-60">{busy ? 'Saving...' : 'Save platform settings'}</button></div></form>}</div>;
 }
 
 function DistributionCard({ title, rows = [], loading = false, hideEmptyBody = false }) {

@@ -13,7 +13,6 @@ function buildBrandedEmailHtml(content, { schoolName = 'Forever King Academy' } 
   return `<!doctype html><html><body style="margin:0;padding:24px 12px;background:#eef5f7;font-family:Arial,sans-serif;color:#17333d">
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:640px;margin:0 auto;background:#fff;border:1px solid #dbe7eb;border-radius:16px;overflow:hidden">
       <tr><td align="center" style="padding:24px 20px 20px;background:#17333d">
-        <img src="cid:fkams-message-photo" width="112" height="112" alt="School representative" style="display:block;width:112px;height:112px;border:4px solid #bcebe3;border-radius:56px;object-fit:cover">
         <img src="cid:inoni-brand-logo" width="180" alt="INONI" style="display:block;width:180px;max-width:100%;height:auto;margin:16px auto 10px;padding:5px 9px;border-radius:10px;background:#fff">
         <p style="margin:0;color:#a9e7df;font-size:12px;font-weight:700;letter-spacing:1.2px">INONI EDUCATION SYSTEM</p>
         <p style="margin:6px 0 0;color:#fff;font-size:18px;font-weight:700;letter-spacing:.4px">${safeSchoolName}</p>

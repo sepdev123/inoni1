@@ -400,11 +400,14 @@ function AppContent() {
 	const moneyTrackingRoles = ['school_admin', 'school_director', 'accountant'];
 	const libraryRoles = [...adminRoles, 'dos', 'teacher', 'student', 'parent', 'accountant', 'librarian'];
 	const pocketMoneyRoles = [...adminRoles, 'accountant', 'parent', 'student'];
-	const payrollViewRoles = ['school_admin', 'school_director', 'accountant', 'dos', 'doc', 'doctor', 'teacher', 'librarian', 'security_guard'];
+	const payrollViewRoles = ['school_admin', 'school_director', 'accountant', 'dos', 'doc', 'doctor', 'teacher', 'librarian', 'security_guard', 'director_of_discipline'];
+	const payrollPageAllowed = payrollViewRoles.includes(user.role)
+		&& (user.role !== 'director_of_discipline' || page === 'salary-payslips');
 	const effectiveRole = adminRoles.includes(user.role) ? 'school_admin' : user.role;
 	const dashboards = {
 		school_admin: <AdminDashboardPage t={t} user={user} onNavigate={setPage} />,
 		dos: <DosDashboardPage t={t} onNavigate={setPage} />,
+		director_of_discipline: <RoleWorkspacePage role={user.role} user={user} t={t} onNavigate={navigate} />,
 		doctor: <RoleWorkspacePage role={user.role} user={user} t={t} onNavigate={navigate} />,
 		teacher: <TeacherDashboardPage t={t} onNavigate={setPage} />,
 		student: <StudentDashboardPage t={t} onNavigate={setPage} />,
@@ -415,13 +418,29 @@ function AppContent() {
 	};
 
 	const healthPage = page === 'students-health' || page.startsWith('health-');
+	const disciplineDirectorAllowedPage = page === 'overview'
+		|| page === 'students'
+		|| page === 'discipline'
+		|| page === 'permission'
+		|| page === 'permission-overview'
+		|| page === 'permission-students'
+		|| page === 'teacher_attendance'
+		|| page === 'settings'
+		|| page === 'salary-payslips'
+		|| isAttendancePage;
 	const content = healthPage && user.role !== 'doctor'
 		? <section role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-rose-800">
 			<h1 className="text-lg font-bold">Health records are restricted</h1>
 			<p className="mt-2 text-sm">Only the authorized Doctor / health worker for this school can access Students Health.</p>
 			<button type="button" onClick={() => navigate('overview')} className="mt-4 rounded-lg bg-rose-800 px-4 py-2 text-sm font-semibold text-white">Go to overview</button>
 		</section>
-		: user.role === 'doctor' && !['overview', 'students', 'permission', 'private-files'].includes(page) && !page.startsWith('salary-') && !healthPage
+		: user.role === 'director_of_discipline' && !disciplineDirectorAllowedPage
+			? <section role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-amber-900">
+				<h1 className="text-lg font-bold">Access restricted</h1>
+				<p className="mt-2 text-sm">This role can access student profiles, student and department attendance, discipline, student permissions, and personal payslips.</p>
+				<button type="button" onClick={() => navigate('overview')} className="mt-4 rounded-lg bg-amber-800 px-4 py-2 text-sm font-semibold text-white">Go to overview</button>
+			</section>
+			: user.role === 'doctor' && !['overview', 'students', 'permission', 'private-files'].includes(page) && !page.startsWith('salary-') && !healthPage
 			? <section role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-amber-900">
 				<h1 className="text-lg font-bold">Access restricted</h1>
 				<p className="mt-2 text-sm">Doctors and health workers can access the overview, student directory, medical permissions, and Students Health module only.</p>
@@ -439,7 +458,7 @@ function AppContent() {
 							? <SchoolStoragePage user={user} onBack={() => navigate('overview')} />
 							: page === 'school-settlement-account' && ['school_admin', 'school_director', 'accountant'].includes(user.role)
 								? <SchoolSettlementAccountsPage user={user} />
-								: (page === 'salary' || page.startsWith('salary-')) && payrollViewRoles.includes(user.role)
+								: (page === 'salary' || page.startsWith('salary-')) && payrollPageAllowed
 									? <SalaryDashboardPage user={user} activePage={page} onNavigate={navigate} />
 									: page === 'private-files'
 										? <PrivateFilesWorkspace user={user} />
@@ -458,7 +477,7 @@ function AppContent() {
 																: page === 'notices' && ['school_admin', 'super_admin', 'school_director', 'dos', 'doc', 'teacher', 'parent', 'student', 'accountant', 'librarian'].includes(user.role)
 																	? <SchoolCommunicationsPage user={user} onBack={() => navigate('overview')} />
 																	: page === 'registration'
-																		? <RegistrationPage onBack={() => navigate('overview')} />
+																		? <RegistrationPage user={user} onBack={() => navigate('overview')} />
 																		: ['ai-engine', 'ai-engine-build-assessment', 'ai-engine-predictive'].includes(page) && ['school_admin', 'super_admin', 'school_director', 'dos', 'doc', 'teacher', 'accountant', 'parent', 'student', 'librarian', 'security_guard'].includes(user.role)
 																			? <AIEnginePage user={user} activePage={page} onBack={() => navigate('overview')} onNavigate={navigate} />
 																			: page === 'profile' && user.role === 'student'
@@ -469,11 +488,15 @@ function AppContent() {
 																						? <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-700">Doctors and health workers cannot access student attendance.</div>
 																						: isAttendancePage
 																							? <AttendancePage user={user} t={t} activePage={page} onBack={() => navigate('overview')} />
-																							: page === 'permission'
-																								? <PermissionPage user={user} t={t} onBack={() => navigate('overview')} />
+																							: page === 'permission-overview' || page === 'permission-students'
+																								? user.role === 'director_of_discipline'
+																									? <PermissionPage user={user} t={t} language={language} activePage={page} onBack={() => navigate('permission')} />
+																									: <section role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-800">Student permission review is restricted to the Director of Discipline.</section>
+																								: page === 'permission'
+																									? <PermissionPage user={user} t={t} language={language} activePage={page} onBack={() => navigate('overview')} />
 																								: (page === 'security-guard' || page === 'security') && ['school_admin', 'super_admin', 'school_director', 'dos', 'doc', 'security_guard'].includes(user.role)
 																									? <SecurityGuardPage user={user} language={language} onBack={() => navigate('overview')} />
-																									: page === 'teacher_attendance' && ['school_admin', 'super_admin', 'school_director', 'dos', 'doc', 'teacher', 'accountant', 'librarian'].includes(user.role)
+																									: page === 'teacher_attendance' && ['school_admin', 'super_admin', 'school_director', 'dos', 'doc', 'teacher', 'accountant', 'librarian', 'director_of_discipline'].includes(user.role)
 																										? <DepartmentAttendanceOnLocation user={user} onBack={() => navigate('overview')} />
 																										: page === 'upload-test' && ['school_admin', 'super_admin', 'school_director', 'dos', 'teacher'].includes(user.role)
 																											? <UploadTestPage t={t} onBack={() => navigate('overview')} />

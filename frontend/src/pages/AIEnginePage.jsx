@@ -5,7 +5,7 @@ import BookIllustration from '../components/BookIllustration';
 import PredictiveInsightsSection from './PredictiveInsightsSection';
 
 const AI_ENGINE_URL = import.meta.env.VITE_AI_ENGINE_URL || 'http://localhost:8001';
-const REQUEST_TIMEOUT_MS = 4000;
+const REQUEST_TIMEOUT_MS = 12000;
 const GENERATION_TIMEOUT_MS = 120000;
 const questionTypes = [
     ['multiple_choice', 'Multiple choice', 6],
@@ -93,7 +93,9 @@ export default function AIEnginePage({ user, activePage = 'ai-engine', onBack, o
             setError('');
         } catch (requestError) {
             setStatus('offline');
-            setError(requestError.name === 'AbortError' ? 'AI Engine did not respond within 4 seconds. Start the Python service on port 8001, then retry.' : requestError.message || 'AI Engine is unavailable. Start the Python service on port 8001.');
+            setError(requestError.name === 'AbortError'
+                ? 'AI Engine did not respond within 12 seconds. Run AI Engine/start_ai_engine.cmd or start the Python service on port 8001, then retry.'
+                : requestError.message || 'AI Engine is unavailable. Run AI Engine/start_ai_engine.cmd or start the Python service on port 8001.');
         } finally {
             window.clearTimeout(timeout);
         }
@@ -319,6 +321,10 @@ export default function AIEnginePage({ user, activePage = 'ai-engine', onBack, o
             if (isAssessmentRequest) {
                 const generatedAssessment = data?.assessment;
                 if (!generatedAssessment || !Array.isArray(generatedAssessment.questions)) {
+                    if (imageAssessmentRequest && data.fallback_used && data.answer) {
+                        setChatMessages((current) => [...current, { role: 'assistant', text: data.answer }]);
+                        return;
+                    }
                     throw new Error('AI Engine did not return a valid assessment. Please check the service and try again.');
                 }
                 setAssessment(generatedAssessment);
@@ -365,7 +371,15 @@ export default function AIEnginePage({ user, activePage = 'ai-engine', onBack, o
             const evidence = Array.isArray(data.sources) && data.sources.length
                 ? data.sources.map((item) => item.title || 'Approved source').join(', ')
                 : data.fallback_used
-                    ? 'Temporary Hugging Face issue; answered by local model'
+                    ? data.provider === 'approved_sources'
+                        ? 'Approved source excerpts (AI provider unavailable)'
+                        : data.provider === 'learned_context'
+                            ? 'Earlier unverified AI answer (provider unavailable)'
+                            : data.provider === 'offline_guidance'
+                                ? 'Offline guidance; no verified answer available'
+                                : data.provider === 'offline_conversation'
+                                    ? 'Offline conversation; no AI provider needed'
+                                : 'Fallback AI provider'
                 : data.provider === 'huggingface'
                         ? 'General knowledge; not checked against approved curriculum'
                         : 'General AI knowledge; not checked against approved curriculum';

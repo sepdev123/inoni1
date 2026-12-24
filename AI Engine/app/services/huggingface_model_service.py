@@ -178,6 +178,11 @@ class HuggingFaceModelService:
                 raise RuntimeError(
                     "Hugging Face rejected the token (HTTP 401). Check that it is active and has Inference Providers permission."
                 ) from error
+            if error.code == 402:
+                raise RuntimeError(
+                    "Hugging Face Inference Providers has no available credits (HTTP 402). "
+                    "The assistant will use local knowledge or approved school material where available."
+                ) from error
             if error.code == 403:
                 raise RuntimeError(
                     f"Hugging Face denied this request (HTTP 403). Check token permissions, provider billing, "

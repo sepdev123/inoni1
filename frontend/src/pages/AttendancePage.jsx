@@ -10,7 +10,7 @@ import AttendanceReportPage from './attendance/AttendanceReportPage';
 const steps = ['Open Attendance', 'Choose class and date', 'Student list', 'Attendance report'];
 
 export default function AttendancePage({ user, t, activePage = 'attendance', onBack }) {
-    const canMark = ['school_admin', 'school_director', 'dos', 'teacher'].includes(user?.role);
+    const canMark = ['school_admin', 'school_director', 'dos', 'teacher', 'director_of_discipline'].includes(user?.role);
     const view = activePage === 'attendance' ? 'attendance-overview' : activePage;
     const headings = {
         'attendance-overview': ['Attendance overview', 'Track attendance and monitor student progress.'],
@@ -164,7 +164,7 @@ function AttendanceMonthlyReport({ user, view }) {
         <div className="flex flex-col gap-4 rounded-2xl bg-cyan-50/70 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
             <div><p className="text-xs font-bold uppercase tracking-[0.16em] text-cyan-800">Attendance</p><h2 className="mt-1 font-display text-2xl font-bold text-[#17333d]">{sectionTitle}</h2><p className="mt-1 text-sm text-slate-600">{monthLabel} · {roleLabel}</p></div>
             <div className="flex flex-col gap-3 sm:flex-row">
-                {(user?.role === 'parent' || ['school_admin', 'school_director', 'dos', 'doc', 'teacher'].includes(user?.role)) && <label className="grid gap-1 text-xs font-bold text-slate-600">Student<select aria-label="Filter by student" value={selectedStudent} onChange={(event) => setSelectedStudent(event.target.value)} className="min-w-52 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-cyan-600 focus:ring-4 focus:ring-cyan-600/10"><option value="">{user?.role === 'parent' ? 'All linked children' : 'All students'}</option>{students.map((student) => <option key={student.id} value={student.id}>{student.fullName} · {student.className}</option>)}</select></label>}
+                {(user?.role === 'parent' || ['school_admin', 'school_director', 'dos', 'doc', 'teacher', 'director_of_discipline'].includes(user?.role)) && <label className="grid gap-1 text-xs font-bold text-slate-600">Student<select aria-label="Filter by student" value={selectedStudent} onChange={(event) => setSelectedStudent(event.target.value)} className="min-w-52 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-cyan-600 focus:ring-4 focus:ring-cyan-600/10"><option value="">{user?.role === 'parent' ? 'All linked children' : 'All students'}</option>{students.map((student) => <option key={student.id} value={student.id}>{student.fullName} · {student.className}</option>)}</select></label>}
                 <label className="grid gap-1 text-xs font-bold text-slate-600">Month<input aria-label="Attendance month" type="month" value={month} onChange={(event) => { setLoading(true); setError(''); setMonth(event.target.value); }} className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-cyan-600 focus:ring-4 focus:ring-cyan-600/10" /></label>
             </div>
         </div>

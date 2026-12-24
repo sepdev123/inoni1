@@ -19,6 +19,7 @@ This folder contains a Python-based AI assessment and analytics engine for the F
 - `data/curriculum_dataset.json` - initial curriculum-grounded question bank and learning outcomes
 - `data/advanced_question_bank.json` - type-specific questions by subject, topic, and difficulty
 - `data/knowledge_base.json` - approved imported reference material (created after ingestion)
+- `data/offline_conversation_knowledge.json` - locally authored facts and guidance for provider-free replies
 - `data/books/` - archived uploaded books (kept out of Git)
 - `data/books_index.json` - uploaded-book metadata and page counts
 - `requirements.txt` - Python dependencies
@@ -36,6 +37,8 @@ python -m venv .venv
 ```
 
 Before starting Uvicorn, check `http://127.0.0.1:8001/health`. If it responds, the AI Engine is already running; do not start a second copy. Keep the existing server terminal open while using the frontend or uploading books.
+
+On Windows, double-click `start_ai_engine.cmd` to start the service using the existing `.venv`. It checks that `/health` reports offline conversation support before reusing a running service, and waits for a newly started service to become ready. If an older service is still responding on port `8001`, stop only that confirmed stale AI Engine process and run the script again. It does not install packages or download models.
 
 If you are using PowerShell, the activation line can also be:
 
@@ -150,7 +153,7 @@ HF_VISION_MODEL=Qwen/Qwen3-VL-8B-Instruct
 HF_TIMEOUT_SECONDS=90
 ```
 
-Restart the AI Engine after changing `.env`. When `HF_TOKEN` is configured, the engine uses Hugging Face for generative assessments and Teacher Q&A. Transient Hugging Face text inference failures (server errors, timeouts, or network errors) are retried up to twice; for text Q&A only, an available local Ollama model is then used as a clearly identified fallback. If no local model is available, the request reports the Hugging Face error. Authentication, quota, and other client errors are not retried. Image questions continue to use Hugging Face only. Attach a JPEG, PNG, or WebP image in Teacher Q&A and ask it to read, explain, or solve the exercise. Uploaded images are validated, resized, and sent to the configured vision model; they are not saved by this endpoint. Hugging Face model access and provider availability depend on the account and model.
+Restart the AI Engine after changing `.env`. Greetings, thanks, jokes, preferences, common small talk, selected facts, and everyday life guidance are handled from the source files without calling a provider or training a model. Edit `data/offline_conversation_knowledge.json` to add supported facts and phrases; answers are rule-matched, not generated, so only topics included in that file can be answered this way. When `HF_TOKEN` is configured, the engine uses Hugging Face for generative assessments and Teacher Q&A. If a knowledge question's provider fails, it tries another configured model; if no model is available, it returns relevant approved material or clearly labelled offline guidance instead of a provider error. Assessment generation falls back to its local curriculum templates and identifies them as `local_templates`. When semantic marking is unavailable, exact answers may still be marked automatically, while rubric-based answers are held for teacher review. Image questions require Hugging Face vision; if that provider is unavailable, the assistant asks the user to type the visible question rather than pretending it inspected the image. Attach a JPEG, PNG, or WebP image in Teacher Q&A and ask it to read, explain, or solve the exercise. Uploaded images are validated, resized, and sent to the configured vision model; they are not saved by this endpoint. Hugging Face model access and provider availability depend on the account and model.
 
 Prompts, approved excerpts from uploaded books, and images submitted to Teacher Q&A or image-based assessment generation are sent to Hugging Face when this provider is enabled. Teacher-uploaded assessment images are kept in the AI Engine's local book-image store so the question image remains available when a test is created. Do not include sensitive student details in prompts or images. Attendance, cashflow, student analytics, and their underlying records remain on this server. The frontend displays which provider is active. Hugging Face answers and generated questions require teacher review and are not automatically considered verified.
 
@@ -158,7 +161,7 @@ The AI Learning Assistant is available to students and parents as a Q&A-only exp
 
 ### Teacher review for new answers
 
-Text Q&A uses approved curriculum and teacher-approved school answers first. When no approved source matches, the configured AI answers from general knowledge instead of returning a “no content” response. Safe, non-personal question/answer pairs are stored automatically as **learned** items scoped to that school, without waiting for teacher review. Similar later questions may receive the earlier AI answer as an explicitly unverified hint; approved curriculum always takes priority. Automatically learned answers are never marked approved, are not promoted into curriculum, are not shared across schools, and are capped at the latest 500 per school. Personal/sensitive prompts are excluded from this shared school learning store but remain subject to the private account-memory behavior below. Teachers can still review older pending items using **Review AI answers**. This is school-scoped retrieval, not model-weight fine-tuning; automatically learned AI answers can be wrong.
+Text Q&A uses approved curriculum and teacher-approved school answers first. When no approved source matches, the configured AI answers from general knowledge instead of returning a “no content” response. If providers fail, it tries another configured model, then uses relevant approved or explicitly unverified learned material where available; without either, it returns safe offline guidance rather than a provider error. Safe, non-personal question/answer pairs are stored automatically as **learned** items scoped to that school, without waiting for teacher review. Similar later questions may receive the earlier AI answer as an explicitly unverified hint; approved curriculum always takes priority. Automatically learned answers are never marked approved, are not promoted into curriculum, are not shared across schools, and are capped at the latest 500 per school. Personal/sensitive prompts are excluded from this shared school learning store but remain subject to the private account-memory behavior below. Teachers can still review older pending items using **Review AI answers**. This is school-scoped retrieval, not model-weight fine-tuning; automatically learned AI answers can be wrong.
 
 The Q&A assistant also keeps a private account memory of prompts and answers, including generated assessments and image-question text answers. Explicit statements such as “my name is Pacifique” and volunteered school, grade/class, or location details can be stored as account facts so the same signed-in user can receive personalized examples and ask “what is my name?” later. Relevant conversation context is sent only with that account's subsequent Q&A request; it is kept separate from approved curriculum evidence and is never shared with another account. If Hugging Face is the active provider, relevant memory is sent to Hugging Face together with the new question. The **Forget my AI memory** control deletes that account's saved Q&A history, remembered facts, and current tutoring step. The backend retains at most the latest 500 interactions per account.
 
@@ -352,7 +355,7 @@ powershell -Command "Invoke-RestMethod 'http://localhost:8001/api/knowledge/sear
 powershell -Command "$body = @{ provider = 'local'; prompt = 'Explain the discriminant in quadratic equations'; subject = 'Mathematics'; topic = 'Algebra' } | ConvertTo-Json; Invoke-RestMethod -Method Post -Uri http://localhost:8001/api/ai/reference -ContentType 'application/json' -Body $body | ConvertTo-Json -Depth 10"
 ```
 
-The reference endpoint uses only locally approved curriculum sources and the local Ollama model. Requests selecting an external provider are rejected.
+The reference endpoint prefers the configured AI provider, falls back to another available local provider, and uses approved source material or safe offline guidance if no model responds.
 
 ### Train from a question-and-answer document
 

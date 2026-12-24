@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import logging
 import json
-import re
 import random
+import re
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -10,6 +11,7 @@ from app.models import AssessmentGenerationResult, QuestionModel
 from app.services.local_model_service import LocalModelService
 
 BOOKS_DIR = Path(__file__).resolve().parents[2] / "data" / "books"
+logger = logging.getLogger(__name__)
 
 
 class AssessmentService:
@@ -89,8 +91,11 @@ class AssessmentService:
 
         generation_provider = "local_templates"
         if questions and self.model_service and self.model_service.status().get("available"):
-            questions = self._generate_with_local_model(questions, request)
-            generation_provider = getattr(self.model_service, "provider_name", "local_model")
+            try:
+                questions = self._generate_with_local_model(questions, request)
+                generation_provider = getattr(self.model_service, "provider_name", "local_model")
+            except RuntimeError as error:
+                logger.warning("AI assessment generation failed; using curriculum templates: %s", error)
 
         total_points = sum(question.points for question in questions)
         return AssessmentGenerationResult(

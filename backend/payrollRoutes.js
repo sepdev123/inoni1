@@ -3,12 +3,16 @@ const express = require('express');
 const PDFDocument = require('pdfkit');
 const sanitizeHtml = require('sanitize-html');
 const { amountCents, rateBasisPoints, calculatePayrollStatutory } = require('./payrollTax');
+const { kitovuPost, kitovuCallbackUrl, kitovuTransactionStatus } = require('./kitovuProvider');
 
 const MANAGERS = new Set(['school_admin', 'school_director']);
+const PAYOUT_RAILS = new Set(['bk', 'mtn', 'airtel']);
+const UAT_PENDING_STATUSES = new Set(['submitting', 'pending', 'review_required']);
 const PAYROLL_ROLES = new Set([
     'school_admin', 'school_director', 'accountant', 'dos', 'doc', 'doctor',
-    'teacher', 'librarian', 'security_guard',
+    'teacher', 'librarian', 'security_guard', 'director_of_discipline',
 ]);
+const PAYROLL_RECLAMATION_ROLES = [...PAYROLL_ROLES].filter((role) => role !== 'director_of_discipline');
 
 function money(value) {
     const cents = Number(value || 0);
@@ -32,6 +36,64 @@ function scheduledPaymentDate(value, periodMonth) {
     const parsed = new Date(`${date}T00:00:00Z`);
     if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) return null;
     return date.slice(0, 7) === String(periodMonth).slice(0, 7) ? date : null;
+}
+
+function normalizePayoutAccount(value, payoutRail) {
+    const account = String(value || '').trim().replace(/[\s()-]/g, '');
+    if (payoutRail === 'bk') return /^[A-Za-z0-9-]{6,34}$/.test(account) ? account : null;
+    if (!['mtn', 'airtel'].includes(payoutRail)) return null;
+    const digits = account.replace(/^\+/, '');
+    const normalized = /^0\d{9}$/.test(digits)
+        ? `250${digits.slice(1)}`
+        : /^\d{12}$/.test(digits) && digits.startsWith('250')
+            ? digits
+            : null;
+    return normalized && /^250[1-9]\d{8}$/.test(normalized) ? normalized : null;
+}
+
+function isKitovuUatConfigured() {
+    if (!process.env.KITOVUPAY_API_KEY || !process.env.KITOVUPAY_API_SECRET) return false;
+    try {
+        const gateway = new URL(process.env.KITOVUPAY_GATEWAY_BASE_URL);
+        return gateway.origin === 'https://gateway.uat.kitovupay.com'
+            && gateway.pathname === '/' && !gateway.search && !gateway.hash
+            && !gateway.username && !gateway.password;
+    } catch {
+        return false;
+    }
+}
+
+function payrollUatCallbackUrl() {
+    if (!isKitovuUatConfigured()) {
+        throw Object.assign(new Error('KitovuPay payroll payouts are restricted to the configured UAT gateway.'), { statusCode: 503 });
+    }
+    const callback = new URL(kitovuCallbackUrl());
+    if (callback.protocol !== 'https:') {
+        throw Object.assign(new Error('Configure an HTTPS KitovuPay callback URL before sending UAT payroll requests.'), { statusCode: 503 });
+    }
+    callback.pathname = '/api/payroll/kitovu-callback';
+    callback.hash = '';
+    return callback.toString();
+}
+
+function providerStatusData(response) {
+    return response?.data?.data || response?.data || {};
+}
+
+function providerPayrollStatus(value) {
+    const status = String(value || '').trim().toUpperCase();
+    if (['APPROVED', 'SUCCESS', 'SUCCESSFUL', 'COMPLETED'].includes(status)) return 'approved_uat';
+    if (['REJECTED', 'FAILED', 'CANCELLED', 'CANCELED'].includes(status)) return 'failed';
+    if (['PENDING', 'QUEUED', 'PROCESSING', 'SUBMITTING'].includes(status)) return 'pending';
+    return 'review_required';
+}
+
+function matchesSecret(candidate, expected) {
+    if (typeof candidate !== 'string' || typeof expected !== 'string' || !expected) return false;
+    const candidateBuffer = Buffer.from(candidate);
+    const expectedBuffer = Buffer.from(expected);
+    return candidateBuffer.length === expectedBuffer.length
+        && crypto.timingSafeEqual(candidateBuffer, expectedBuffer);
 }
 
 function statutoryAmounts(statutory) {
@@ -95,7 +157,10 @@ function csvCell(value) {
     return `"${safe.replaceAll('"', '""')}"`;
 }
 
-function createPayrollRouter({ pool, requireAuth, authorize, getEffectiveSchoolId }) {
+function createPayrollRouter({
+    pool, requireAuth, authorize, getEffectiveSchoolId, runWithSchoolContext = (_context, callback) => callback(),
+    kitovuPostImpl = kitovuPost, kitovuStatusImpl = kitovuTransactionStatus,
+}) {
     const router = express.Router();
     const canManage = (role) => MANAGERS.has(role);
     const canOperate = (role) => role === 'accountant';
@@ -171,6 +236,7 @@ function createPayrollRouter({ pool, requireAuth, authorize, getEffectiveSchoolI
       setting.cbhi_enabled AS "cbhiEnabled", setting.cbhi_allowances AS "cbhiAllowances",
       setting.cbhi_employee_rate AS "cbhiEmployeeRate", setting.cbhi_employer_rate AS "cbhiEmployerRate",
       setting.payment_frequency AS "paymentFrequency", setting.payment_day AS "paymentDay",
+      setting.payout_rail AS "payoutRail",
       setting.bank_name AS "bankName", setting.bank_account_name AS "bankAccountName",
       setting.bank_account_last4 AS "bankAccountLast4", (setting.id IS NOT NULL) AS "salaryConfigured"
       FROM users user LEFT JOIN payroll_salary_settings setting
@@ -212,23 +278,31 @@ function createPayrollRouter({ pool, requireAuth, authorize, getEffectiveSchoolI
         });
         const paymentDay = Number(req.body?.paymentDay || 1);
         const frequency = String(req.body?.paymentFrequency || 'monthly');
+        const payoutRail = String(req.body?.payoutRail || 'bk').trim().toLowerCase();
         if (baseCents === null || allowanceCents === null || savingsCents === null || deductionCents === null
             || !statutory
             || [statutoryConfig.medicalEmployeeRate, statutoryConfig.medicalEmployerRate,
                 statutoryConfig.cbhiEmployeeRate, statutoryConfig.cbhiEmployerRate]
                 .some((rate) => rateBasisPoints(rate) === null)
             || !Number.isInteger(paymentDay) || paymentDay < 1 || paymentDay > 28
-            || frequency !== 'monthly') {
+            || frequency !== 'monthly' || !PAYOUT_RAILS.has(payoutRail)) {
             return res.status(400).json({ error: 'Enter valid salary, statutory bases/rates, deductions, payment frequency, and day. Statutory allowance bases cannot exceed total allowances.' });
         }
         if (savingsCents + deductionCents > baseCents + allowanceCents) {
             return res.status(400).json({ error: 'Savings and manual deductions cannot exceed gross pay.' });
         }
-        const bankAccount = String(req.body?.bankAccountNumber || '').replace(/\s/g, '');
-        const bankName = String(req.body?.bankName || '').trim().slice(0, 100) || null;
+        const rawBankAccount = String(req.body?.bankAccountNumber || '');
+        const bankAccount = rawBankAccount.trim() ? normalizePayoutAccount(rawBankAccount, payoutRail) : '';
+        const bankName = payoutRail === 'mtn'
+            ? 'MTN Mobile Money'
+            : payoutRail === 'airtel'
+                ? 'Airtel Money'
+                : String(req.body?.bankName || '').trim().slice(0, 100) || null;
         const bankAccountName = String(req.body?.bankAccountName || '').trim().slice(0, 160) || null;
-        if (bankAccount && (!/^[A-Za-z0-9-]{6,34}$/.test(bankAccount) || !bankName || !bankAccountName)) {
-            return res.status(400).json({ error: 'Enter the bank, account holder and a valid account number.' });
+        if (rawBankAccount.trim() && (!bankAccount || !bankAccountName || (payoutRail === 'bk' && !bankName))) {
+            return res.status(400).json({ error: payoutRail === 'bk'
+                ? 'Enter the bank, account holder and a valid Bank of Kigali account number.'
+                : 'Enter the account holder and a valid Rwanda Mobile Money phone number.' });
         }
         let encrypted = { ciphertext: null, iv: null, tag: null };
         try { if (bankAccount) encrypted = encryptAccount(bankAccount); }
@@ -243,6 +317,15 @@ function createPayrollRouter({ pool, requireAuth, authorize, getEffectiveSchoolI
                 await connection.rollback();
                 return res.status(404).json({ error: 'Active staff member not found in this school.' });
             }
+            const [[existingSettings]] = await connection.query(`SELECT payout_rail AS "payoutRail",
+          bank_account_ciphertext AS "bankAccountCiphertext"
+        FROM payroll_salary_settings WHERE school_id = ? AND user_id = ? FOR UPDATE`, [schoolId, userId]);
+            if (existingSettings?.bankAccountCiphertext
+                && existingSettings.payoutRail !== payoutRail
+                && !bankAccount) {
+                await connection.rollback();
+                return res.status(400).json({ error: 'Re-enter the payout account when changing its payout rail.' });
+            }
             await connection.query(`INSERT INTO payroll_salary_settings
         (school_id, user_id, base_salary, allowances, savings_enabled, savings_amount,
          manual_deduction, deduction_reason, payment_frequency, payment_day, bank_account_last4,
@@ -250,8 +333,8 @@ function createPayrollRouter({ pool, requireAuth, authorize, getEffectiveSchoolI
          taxable_allowances, tax_relief, pensionable_allowances, hazard_allowances,
          maternity_enabled, maternity_allowances, medical_enabled, medical_allowances,
          medical_employee_rate, medical_employer_rate, cbhi_enabled, cbhi_allowances,
-         cbhi_employee_rate, cbhi_employer_rate, updated_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         cbhi_employee_rate, cbhi_employer_rate, updated_by, payout_rail)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (school_id, user_id) DO UPDATE SET
           base_salary = EXCLUDED.base_salary, allowances = EXCLUDED.allowances,
           savings_enabled = EXCLUDED.savings_enabled, savings_amount = EXCLUDED.savings_amount,
@@ -269,6 +352,7 @@ function createPayrollRouter({ pool, requireAuth, authorize, getEffectiveSchoolI
           medical_employee_rate = EXCLUDED.medical_employee_rate, medical_employer_rate = EXCLUDED.medical_employer_rate,
           cbhi_enabled = EXCLUDED.cbhi_enabled, cbhi_allowances = EXCLUDED.cbhi_allowances,
           cbhi_employee_rate = EXCLUDED.cbhi_employee_rate, cbhi_employer_rate = EXCLUDED.cbhi_employer_rate,
+          payout_rail = EXCLUDED.payout_rail,
           updated_by = EXCLUDED.updated_by, updated_at = CURRENT_TIMESTAMP`, [
                 schoolId, userId, money(baseCents), money(allowanceCents), Boolean(req.body?.savingsEnabled), money(savingsCents),
                 money(deductionCents), String(req.body?.deductionReason || '').trim().slice(0, 240) || null,
@@ -280,7 +364,7 @@ function createPayrollRouter({ pool, requireAuth, authorize, getEffectiveSchoolI
                 statutoryConfig.medicalEnabled, money(amountCents(statutoryConfig.medicalAllowances)),
                 String(statutoryConfig.medicalEmployeeRate), String(statutoryConfig.medicalEmployerRate),
                 statutoryConfig.cbhiEnabled, money(amountCents(statutoryConfig.cbhiAllowances)),
-                String(statutoryConfig.cbhiEmployeeRate), String(statutoryConfig.cbhiEmployerRate), req.user.sub,
+                String(statutoryConfig.cbhiEmployeeRate), String(statutoryConfig.cbhiEmployerRate), req.user.sub, payoutRail,
             ]);
             await addAudit(connection, req, schoolId, 'salary_settings_updated', 'staff', userId, {
                 baseSalary: money(baseCents), allowances: money(allowanceCents), savingsAmount: money(savingsCents),
@@ -297,12 +381,15 @@ function createPayrollRouter({ pool, requireAuth, authorize, getEffectiveSchoolI
     router.get('/runs', requireAuth, authorize(...PAYROLL_ROLES), async (req, res) => {
         const schoolId = getSchool(req, res);
         if (!schoolId) return;
-        const params = [schoolId];
+        const params = [];
         let employeeClause = '';
+        let employeeJoinClause = '';
         if (!canManage(req.user.role) && !canOperate(req.user.role)) {
-            employeeClause = ' AND EXISTS (SELECT 1 FROM payroll_run_items item WHERE item.run_id = run.id AND item.user_id = ?)';
+            employeeJoinClause = ' AND item.user_id = ?';
+            employeeClause = ' AND item.user_id IS NOT NULL';
             params.push(req.user.sub);
         }
+        params.push(schoolId);
         const [runs] = await pool.query(`SELECT run.id, run.period_month AS "periodMonth",
             run.scheduled_payment_date AS "scheduledPaymentDate", run.status,
       run.requested_at AS "requestedAt", run.approved_at AS "approvedAt", run.paid_at AS "paidAt",
@@ -311,7 +398,7 @@ function createPayrollRouter({ pool, requireAuth, authorize, getEffectiveSchoolI
       COALESCE(SUM(item.platform_fee), 0) AS "platformFeeTotal",
       COALESCE(SUM(item.paye_amount), 0) AS "payeTotal",
       COALESCE(SUM(item.employer_pension + item.employer_occupational_hazards + item.employer_maternity + item.employer_medical + item.employer_cbhi), 0) AS "employerContributionsTotal"
-      FROM payroll_runs run LEFT JOIN payroll_run_items item ON item.run_id = run.id AND item.school_id = run.school_id
+      FROM payroll_runs run LEFT JOIN payroll_run_items item ON item.run_id = run.id AND item.school_id = run.school_id${employeeJoinClause}
       WHERE run.school_id = ?${employeeClause}
       GROUP BY run.id ORDER BY run.period_month DESC LIMIT 24`, params);
         res.json({ runs });
@@ -344,10 +431,19 @@ function createPayrollRouter({ pool, requireAuth, authorize, getEffectiveSchoolI
       item.employer_pension AS "employerPension", item.employer_occupational_hazards AS "employerOccupationalHazards",
       item.employer_maternity AS "employerMaternity", item.employer_medical AS "employerMedical",
       item.employer_cbhi AS "employerCbhi",
+      item.payout_rail AS "payoutRail", payout."payoutStatus", payout."providerStatus",
+      payout."payoutFailureReason", payout."payoutSubmittedAt",
       item.bank_account_name AS "bankAccountName", item.bank_account_last4 AS "bankAccountLast4",
       item.bank_account_ciphertext AS "bankAccountCiphertext", item.bank_account_iv AS "bankAccountIv",
       item.bank_account_tag AS "bankAccountTag"
       FROM payroll_run_items item JOIN users user ON user.id = item.user_id AND user.school_id = item.school_id
+      LEFT JOIN LATERAL (
+        SELECT payout.status AS "payoutStatus", payout.provider_status AS "providerStatus",
+          payout.failure_reason AS "payoutFailureReason", payout.submitted_at AS "payoutSubmittedAt"
+        FROM payroll_run_item_payouts payout
+        WHERE payout.run_item_id = item.id AND payout.school_id = item.school_id
+        ORDER BY payout.id DESC LIMIT 1
+      ) payout ON TRUE
       WHERE item.run_id = ? AND item.school_id = ?${employeeClause} ORDER BY user.role, user.full_name`, params);
         const visibleItems = items.map((item) => {
             const { bankAccountCiphertext, bankAccountIv, bankAccountTag, ...visible } = item;
@@ -429,20 +525,24 @@ function createPayrollRouter({ pool, requireAuth, authorize, getEffectiveSchoolI
           FROM payroll_runs WHERE id = ? AND school_id = ? LIMIT 1`, [runId, schoolId]);
         if (!run || run.status !== 'approved') return res.status(run ? 409 : 404).json({ error: run ? 'Only approved payroll can be exported.' : 'Payroll run not found.' });
         const [items] = await pool.query(`SELECT user.full_name AS "fullName", item.role,
-          item.bank_name AS "bankName", item.bank_account_name AS "bankAccountName",
+          item.payout_rail AS "payoutRail", item.bank_name AS "bankName", item.bank_account_name AS "bankAccountName",
           item.bank_account_ciphertext AS "bankAccountCiphertext", item.bank_account_iv AS "bankAccountIv",
           item.bank_account_tag AS "bankAccountTag", item.net_amount AS "netAmount"
           FROM payroll_run_items item JOIN users user ON user.id = item.user_id AND user.school_id = item.school_id
           WHERE item.run_id = ? AND item.school_id = ? ORDER BY user.role, user.full_name`, [runId, schoolId]);
         if (!items.length || items.some((item) => !item.bankAccountCiphertext)) {
-            return res.status(409).json({ error: 'Every payroll recipient needs a saved bank account before export.' });
+            return res.status(409).json({ error: 'Every payroll recipient needs a saved payout account before export.' });
         }
-        const rows = [['Employee', 'Role', 'Bank', 'Account holder', 'Account number', 'Net amount', 'Currency']];
+        if (items.some((item) => item.payoutRail !== 'bk')) {
+            return res.status(409).json({ error: 'The bank payment export only supports payroll runs where every recipient uses Bank of Kigali.' });
+        }
+        const rows = [['Employee', 'Role', 'Payout rail', 'Bank', 'Account holder', 'Account number', 'Net amount', 'Currency']];
         try {
             for (const item of items) {
                 rows.push([
                     item.fullName,
                     item.role.replaceAll('_', ' '),
+                    item.payoutRail,
                     item.bankName,
                     item.bankAccountName,
                     decryptAccount(item.bankAccountCiphertext, item.bankAccountIv, item.bankAccountTag),
@@ -564,7 +664,7 @@ function createPayrollRouter({ pool, requireAuth, authorize, getEffectiveSchoolI
       setting.medical_employee_rate AS "medicalEmployeeRate", setting.medical_employer_rate AS "medicalEmployerRate",
       setting.cbhi_enabled AS "cbhiEnabled", setting.cbhi_allowances AS "cbhiAllowances",
       setting.cbhi_employee_rate AS "cbhiEmployeeRate", setting.cbhi_employer_rate AS "cbhiEmployerRate",
-      setting.bank_name AS "bankName", setting.bank_account_name AS "bankAccountName",
+      setting.payout_rail AS "payoutRail", setting.bank_name AS "bankName", setting.bank_account_name AS "bankAccountName",
       setting.bank_account_last4 AS "bankAccountLast4", setting.bank_account_ciphertext AS "bankAccountCiphertext",
       setting.bank_account_iv AS "bankAccountIv", setting.bank_account_tag AS "bankAccountTag"
       FROM payroll_salary_settings setting JOIN users user ON user.id = setting.user_id AND user.school_id = setting.school_id
@@ -628,13 +728,14 @@ function createPayrollRouter({ pool, requireAuth, authorize, getEffectiveSchoolI
            taxable_income, paye_amount, pensionable_base, employee_pension, employer_pension,
            hazard_base, employer_occupational_hazards, maternity_base, employee_maternity, employer_maternity,
            medical_base, employee_medical, employer_medical, cbhi_base, employee_cbhi, employer_cbhi,
-           bank_name, bank_account_name, bank_account_last4, bank_account_ciphertext, bank_account_iv, bank_account_tag)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+           bank_name, bank_account_name, bank_account_last4, bank_account_ciphertext, bank_account_iv, bank_account_tag,
+           payout_rail)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
                     schoolId, created.insertId, staff.userId, staff.role, money(salary), money(allowances), money(savings),
                     money(deduction), money(gross), money(gross - savings - deduction - statutoryDeductions - platformFeeCents),
                     money(platformFeeCents), JSON.stringify(statutory.config), ...statutoryAmounts(statutory),
                     staff.bankName, staff.bankAccountName, staff.bankAccountLast4,
-                    staff.bankAccountCiphertext, staff.bankAccountIv, staff.bankAccountTag,
+                    staff.bankAccountCiphertext, staff.bankAccountIv, staff.bankAccountTag, staff.payoutRail || 'bk',
                 ]);
                 await saveStatutoryLedger(connection, schoolId, created.insertId, staff.userId, statutory);
             }
@@ -700,6 +801,295 @@ function createPayrollRouter({ pool, requireAuth, authorize, getEffectiveSchoolI
         finally { connection.release(); }
     });
 
+    router.post('/runs/:runId/items/:itemId/uat-payout', requireAuth, authorize('accountant'), async (req, res) => {
+        const schoolId = getSchool(req, res);
+        if (!schoolId) return;
+        const runId = integerId(req.params.runId);
+        const itemId = integerId(req.params.itemId);
+        if (!runId || !itemId) return res.status(400).json({ error: 'Choose a valid payroll run and staff member.' });
+        if (!isKitovuUatConfigured()) {
+            return res.status(503).json({ error: 'UAT salary payouts require the KitovuPay UAT gateway and credentials.' });
+        }
+        let callbackUrl;
+        try { callbackUrl = payrollUatCallbackUrl(); }
+        catch (error) { return res.status(error.statusCode || 503).json({ error: error.message }); }
+
+        const connection = await pool.getConnection();
+        let attempt;
+        let recipientAccount;
+        let payout;
+        try {
+            await connection.beginTransaction();
+            const [[run]] = await connection.query(`SELECT id, status,
+          scheduled_payment_date > CURRENT_DATE AS "paymentDateNotReached"
+        FROM payroll_runs WHERE id = ? AND school_id = ? FOR UPDATE`, [runId, schoolId]);
+            if (!run || run.status !== 'approved') {
+                await connection.rollback();
+                return res.status(run ? 409 : 404).json({ error: run ? 'Only approved payroll can start a UAT payout.' : 'Payroll run not found.' });
+            }
+            if (run.paymentDateNotReached) {
+                await connection.rollback();
+                return res.status(409).json({ error: 'The scheduled pay date has not arrived yet.' });
+            }
+            const [[item]] = await connection.query(`SELECT id, net_amount AS "netAmount",
+          payout_rail AS "payoutRail", bank_name AS "bankName",
+          bank_account_name AS "bankAccountName", bank_account_ciphertext AS "bankAccountCiphertext",
+          bank_account_iv AS "bankAccountIv", bank_account_tag AS "bankAccountTag"
+        FROM payroll_run_items
+        WHERE id = ? AND run_id = ? AND school_id = ? FOR UPDATE`, [itemId, runId, schoolId]);
+            if (!item) {
+                await connection.rollback();
+                return res.status(404).json({ error: 'Payroll staff item not found.' });
+            }
+            if (!PAYOUT_RAILS.has(item.payoutRail) || !item.bankAccountCiphertext || !item.bankAccountName) {
+                await connection.rollback();
+                return res.status(409).json({ error: 'Set a valid payout rail, account holder and payout account for this staff member first.' });
+            }
+            if (item.payoutRail === 'bk' && !/(bank of kigali|\bbk\b)/i.test(String(item.bankName || ''))) {
+                await connection.rollback();
+                return res.status(409).json({ error: 'KitovuPay UAT payroll disbursement currently supports Bank of Kigali accounts only for bank payouts.' });
+            }
+            try { recipientAccount = decryptAccount(item.bankAccountCiphertext, item.bankAccountIv, item.bankAccountTag); }
+            catch {
+                await connection.rollback();
+                return res.status(503).json({ error: 'Unable to decrypt this staff payout account. Verify PAYROLL_BANK_ENCRYPTION_KEY before submitting.' });
+            }
+            if (normalizePayoutAccount(recipientAccount, item.payoutRail) !== recipientAccount) {
+                await connection.rollback();
+                return res.status(409).json({ error: 'This staff payout account does not match the saved payout rail. Update the staff payout details before continuing.' });
+            }
+            const [[previousAttempt]] = await connection.query(`SELECT status
+          FROM payroll_run_item_payouts WHERE run_item_id = ? ORDER BY id DESC LIMIT 1 FOR UPDATE`, [itemId]);
+            if (previousAttempt && (UAT_PENDING_STATUSES.has(previousAttempt.status) || previousAttempt.status === 'approved_uat')) {
+                await connection.rollback();
+                return res.status(409).json({
+                    error: previousAttempt.status === 'approved_uat'
+                        ? 'KitovuPay UAT already approved a test payout for this staff item. UAT approval does not mean salary was paid.'
+                        : 'A UAT payout request is already in progress. Check its status before trying again.',
+                });
+            }
+            const externalId = String(crypto.randomInt(1000000, 10000000));
+            const [inserted, rows] = await connection.query(`INSERT INTO payroll_run_item_payouts
+          (school_id, run_id, run_item_id, external_id, payout_rail, amount, recipient_last4, submitted_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        RETURNING id, external_id AS "externalId", payout_rail AS "payoutRail",
+          amount, recipient_last4 AS "recipientLast4", status`, [
+                schoolId, runId, itemId, externalId, item.payoutRail, item.netAmount,
+                recipientAccount.slice(-4), req.user.sub,
+            ]);
+            if (!inserted.affectedRows || !rows[0]) throw new Error('Unable to reserve the payroll UAT payout attempt.');
+            attempt = rows[0];
+            payout = {
+                id: itemId,
+                netAmount: Number(item.netAmount),
+                payoutRail: item.payoutRail,
+                bankName: item.bankName,
+                bankAccountName: item.bankAccountName,
+            };
+            await addAudit(connection, req, schoolId, 'payroll_uat_payout_submitting', 'payroll_run', runId, {
+                itemId, payoutId: attempt.id, payoutRail: item.payoutRail, amount: Number(item.netAmount),
+            });
+            await connection.commit();
+        } catch (error) {
+            try { await connection.rollback(); } catch (rollbackError) {
+                console.error('Unable to roll back payroll UAT payout reservation:', rollbackError);
+            }
+            if (error.code === '23505') return res.status(409).json({ error: 'This UAT payout request has already been submitted.' });
+            console.error(`POST /api/payroll/runs/${runId}/items/${itemId}/uat-payout failed:`, error);
+            return res.status(503).json({ error: 'Unable to reserve the payroll UAT payout.' });
+        } finally {
+            connection.release();
+        }
+
+        const isMobile = ['mtn', 'airtel'].includes(payout.payoutRail);
+        const providerBody = {
+            amount: payout.netAmount,
+            payment_rail: payout.payoutRail,
+            recipient_account_issuer: isMobile ? payout.payoutRail : 'BANK OF KIGALI',
+            recipient_account_name: payout.bankAccountName,
+            recipient_account_number: recipientAccount,
+            description: 'Inoni payroll UAT test',
+            callbackUrl,
+            externalId: attempt.externalId,
+        };
+        try {
+            const providerResult = await kitovuPostImpl('/merchant-transaction/merchant/disbursement/mobile_money', providerBody);
+            if (!providerResult.ok) {
+                const rejected = providerResult.status >= 400 && providerResult.status < 500;
+                await pool.query(`UPDATE payroll_run_item_payouts
+            SET status = ?, provider_status = ?, failure_reason = ?, updated_at = CURRENT_TIMESTAMP,
+              completed_at = CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE NULL END
+            WHERE id = ? AND school_id = ?`, [
+                    rejected ? 'failed' : 'pending', `HTTP ${providerResult.status}`,
+                    rejected ? 'KitovuPay UAT rejected this payout request.' : 'KitovuPay UAT response is inconclusive; check status before retrying.',
+                    rejected, attempt.id, schoolId,
+                ]);
+                return res.status(502).json({
+                    error: rejected
+                        ? 'KitovuPay UAT rejected the salary payout request.'
+                        : 'KitovuPay UAT did not confirm the payout request. Check its status before retrying.',
+                    payoutStatus: rejected ? 'failed' : 'pending',
+                });
+            }
+            const responseData = providerStatusData(providerResult);
+            const providerTransactionId = responseData.transactionId || responseData.reference_id || null;
+            await pool.query(`UPDATE payroll_run_item_payouts
+          SET status = 'pending', provider_transaction_id = ?, provider_status = ?,
+            updated_at = CURRENT_TIMESTAMP
+          WHERE id = ? AND school_id = ?`, [
+                providerTransactionId, String(responseData.status || 'Queued').slice(0, 60), attempt.id, schoolId,
+            ]);
+            return res.status(202).json({
+                payoutId: attempt.id,
+                status: 'pending',
+                amount: payout.netAmount,
+                currency: 'RWF',
+                message: 'KitovuPay UAT accepted the payout request. Check its UAT status; this does not record a real salary payment.',
+            });
+        } catch (error) {
+            console.error(`KitovuPay UAT payroll payout ${attempt.externalId} was not confirmed:`, error.code || error.cause?.code || error.message);
+            await pool.query(`UPDATE payroll_run_item_payouts
+          SET status = 'pending', provider_status = 'NETWORK UNKNOWN',
+            failure_reason = 'KitovuPay UAT response was not confirmed; check status before retrying.',
+            updated_at = CURRENT_TIMESTAMP
+          WHERE id = ? AND school_id = ?`, [attempt.id, schoolId]);
+            return res.status(502).json({
+                error: 'KitovuPay UAT response was not confirmed. Check this payout status before retrying.',
+                payoutStatus: 'pending',
+            });
+        }
+    });
+
+    router.get('/runs/:runId/items/:itemId/uat-payout-status', requireAuth, authorize('accountant'), async (req, res) => {
+        const schoolId = getSchool(req, res);
+        if (!schoolId) return;
+        const runId = integerId(req.params.runId);
+        const itemId = integerId(req.params.itemId);
+        if (!runId || !itemId) return res.status(400).json({ error: 'Choose a valid payroll run and staff member.' });
+        if (!isKitovuUatConfigured()) return res.status(503).json({ error: 'KitovuPay UAT status checks are not configured.' });
+        const [[attempt]] = await pool.query(`SELECT id, external_id AS "externalId", amount,
+          status, provider_status AS "providerStatus", failure_reason AS "failureReason"
+        FROM payroll_run_item_payouts
+        WHERE run_id = ? AND run_item_id = ? AND school_id = ?
+        ORDER BY id DESC LIMIT 1`, [runId, itemId, schoolId]);
+        if (!attempt) return res.status(404).json({ error: 'No KitovuPay UAT payout attempt exists for this staff item.' });
+        if (attempt.status === 'approved_uat' || attempt.status === 'failed') {
+            return res.json({
+                status: attempt.status,
+                amount: Number(attempt.amount),
+                currency: 'RWF',
+                providerStatus: attempt.providerStatus,
+                message: attempt.status === 'approved_uat'
+                    ? 'KitovuPay UAT approved the test payout. The payroll run is not marked paid.'
+                    : attempt.failureReason || 'KitovuPay UAT reports that the payout failed.',
+            });
+        }
+        let providerResult;
+        try { providerResult = await kitovuStatusImpl(attempt.externalId); }
+        catch (error) {
+            console.error(`Unable to query KitovuPay UAT payroll payout ${attempt.externalId}:`, error.code || error.cause?.code || error.message);
+            return res.status(502).json({ error: 'Unable to check KitovuPay UAT payout status. Do not retry the payout yet.' });
+        }
+        if (!providerResult.ok) return res.status(502).json({ error: 'KitovuPay UAT status is unavailable. Do not retry the payout yet.' });
+        const responseData = providerStatusData(providerResult);
+        const providerStatus = String(responseData.status || 'UNKNOWN').slice(0, 60);
+        const status = providerPayrollStatus(providerStatus);
+        const failureReason = status === 'review_required'
+            ? 'KitovuPay UAT returned an unrecognized status. Verify the payout with the provider before retrying.'
+            : status === 'failed'
+                ? `KitovuPay UAT reports ${providerStatus}.`
+                : null;
+        await pool.query(`UPDATE payroll_run_item_payouts
+        SET status = ?, provider_status = ?, provider_transaction_id = COALESCE(?, provider_transaction_id),
+          failure_reason = ?, completed_at = CASE WHEN ? IN ('approved_uat', 'failed', 'review_required')
+            THEN CURRENT_TIMESTAMP ELSE NULL END,
+          updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND school_id = ?`, [
+            status, providerStatus, responseData.reference_id || responseData.transactionId || null,
+            failureReason, status, attempt.id, schoolId,
+        ]);
+        if (status !== 'pending') {
+            await pool.query(`INSERT INTO payroll_audit_events
+          (school_id, actor_id, event_type, record_type, record_id, details)
+        VALUES (?, ?, ?, 'payroll_run', ?, ?::jsonb)`, [
+                schoolId, req.user.sub, `payroll_uat_payout_${status}`, runId,
+                JSON.stringify({ itemId, payoutId: attempt.id, amount: Number(attempt.amount), providerStatus }),
+            ]);
+        }
+        return res.json({
+            status,
+            amount: Number(attempt.amount),
+            currency: 'RWF',
+            providerStatus,
+            message: status === 'approved_uat'
+                ? 'KitovuPay UAT approved the test payout. The payroll run is not marked paid.'
+                : status === 'pending'
+                    ? 'Payout is still pending with KitovuPay UAT. Do not submit another request.'
+                    : failureReason,
+        });
+    });
+
+    router.post('/kitovu-callback', async (req, res) => {
+        const callbackSecret = process.env.KITOVUPAY_CALLBACK_SECRET;
+        const externalId = String(req.body?.externalId || '').trim();
+        if (!callbackSecret || callbackSecret.length < 32 || !matchesSecret(String(req.query.token || ''), callbackSecret)) {
+            return res.status(401).json({ error: 'Invalid KitovuPay payroll callback token.' });
+        }
+        if (!externalId || !/^[A-Za-z0-9-]{1,20}$/.test(externalId)) {
+            return res.status(400).json({ error: 'A valid KitovuPay payout identifier is required.' });
+        }
+        if (!isKitovuUatConfigured()) return res.status(503).json({ error: 'KitovuPay payroll callbacks are restricted to UAT.' });
+        let providerResult;
+        try { providerResult = await kitovuStatusImpl(externalId); }
+        catch (error) {
+            console.error(`Unable to reconcile KitovuPay payroll callback ${externalId}:`, error.code || error.cause?.code || error.message);
+            return res.status(502).json({ error: 'KitovuPay payout status could not be reconciled.' });
+        }
+        if (!providerResult.ok) return res.status(502).json({ error: 'KitovuPay payout status is unavailable.' });
+        const responseData = providerStatusData(providerResult);
+        const providerStatus = String(responseData.status || '').slice(0, 60);
+        const status = providerPayrollStatus(providerStatus);
+        const [[attempt]] = await runWithSchoolContext({ platformAdmin: true }, () => pool.query(`SELECT id,
+          run_id AS "runId", run_item_id AS "itemId", school_id AS "schoolId",
+          amount, status AS "previousStatus"
+        FROM payroll_run_item_payouts WHERE external_id = ? LIMIT 1`, [externalId]));
+        if (!attempt) return res.status(404).json({ error: 'KitovuPay payroll payout was not found.' });
+        const callbackAmount = req.body?.amount ?? req.body?.value;
+        let amountMismatch = false;
+        if (callbackAmount !== undefined && callbackAmount !== null && callbackAmount !== '') {
+            const parsedAmount = amountCents(String(callbackAmount).replace(/,/g, '').match(/\d+(?:\.\d{1,2})?/)?.[0]);
+            amountMismatch = parsedAmount === null || parsedAmount !== amountCents(attempt.amount);
+        }
+        const callbackCurrency = String(req.body?.currencyCode || req.body?.currency || '').trim().toUpperCase();
+        const callbackMismatch = amountMismatch || (callbackCurrency && callbackCurrency !== 'RWF');
+        const finalStatus = callbackMismatch ? 'review_required' : status;
+        const failureReason = callbackMismatch
+            ? 'KitovuPay UAT callback amount or currency did not match the reserved payroll payout.'
+            : finalStatus === 'review_required'
+                ? 'KitovuPay UAT returned an unrecognized payout status.'
+                : finalStatus === 'failed'
+                    ? `KitovuPay UAT reports ${providerStatus}.`
+                    : null;
+        await runWithSchoolContext({ schoolId: Number(attempt.schoolId), platformAdmin: true }, async () => {
+            await pool.query(`UPDATE payroll_run_item_payouts
+          SET status = ?, provider_status = ?, provider_transaction_id = COALESCE(?, provider_transaction_id),
+            failure_reason = ?, completed_at = CASE WHEN ? IN ('approved_uat', 'failed', 'review_required')
+              THEN CURRENT_TIMESTAMP ELSE NULL END,
+            updated_at = CURRENT_TIMESTAMP
+          WHERE id = ? AND school_id = ?`, [
+                finalStatus, providerStatus, responseData.reference_id || responseData.transactionId || null,
+                failureReason, finalStatus, attempt.id, attempt.schoolId,
+            ]);
+            await pool.query(`INSERT INTO payroll_audit_events
+          (school_id, event_type, record_type, record_id, details)
+        VALUES (?, ?, 'payroll_run', ?, ?::jsonb)`, [
+                attempt.schoolId, `payroll_uat_payout_${finalStatus}`, attempt.runId,
+                JSON.stringify({ itemId: attempt.itemId, payoutId: attempt.id, amount: Number(attempt.amount), providerStatus }),
+            ]);
+        });
+        return res.status(200).json({ received: true, payoutStatus: finalStatus });
+    });
+
     router.post('/runs/:id/pay', requireAuth, authorize('accountant'), async (req, res) => {
         const schoolId = getSchool(req, res);
         if (!schoolId) return;
@@ -722,13 +1112,20 @@ function createPayrollRouter({ pool, requireAuth, authorize, getEffectiveSchoolI
         WHERE run_id = ? AND school_id = ? AND bank_account_ciphertext IS NULL`, [runId, schoolId]);
             if (Number(missingBank?.count || 0) > 0) {
                 await connection.rollback();
-                return res.status(409).json({ error: 'Set a bank account for every staff member before recording salary payment.' });
+                return res.status(409).json({ error: 'Set a payout account for every staff member before recording salary payment.' });
+            }
+            const [[activeUatPayouts]] = await connection.query(`SELECT COUNT(*) AS count
+        FROM payroll_run_item_payouts
+        WHERE run_id = ? AND school_id = ? AND status IN ('submitting', 'pending', 'review_required')`, [runId, schoolId]);
+            if (Number(activeUatPayouts?.count || 0) > 0) {
+                await connection.rollback();
+                return res.status(409).json({ error: 'A KitovuPay UAT payout is still unresolved. Check its provider status before recording any separate bank payment.' });
             }
             await connection.query(`UPDATE payroll_runs SET status = 'paid', paid_by = ?, paid_at = CURRENT_TIMESTAMP,
         payment_reference = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND school_id = ?`, [req.user.sub, reference, runId, schoolId]);
             await addAudit(connection, req, schoolId, 'payroll_run_paid', 'payroll_run', runId, { paymentReference: reference });
             await connection.commit();
-            res.json({ message: 'Payment recorded. Bank transfer was not sent by FKAMS.' });
+            res.json({ message: 'Payment recorded. FKAMS did not send the transfer.' });
         } catch (error) {
             await connection.rollback();
             if (error.code === '23505') return res.status(409).json({ error: 'That payment reference has already been used.' });
@@ -736,7 +1133,7 @@ function createPayrollRouter({ pool, requireAuth, authorize, getEffectiveSchoolI
         } finally { connection.release(); }
     });
 
-    router.get('/reclamations', requireAuth, authorize(...PAYROLL_ROLES), async (req, res) => {
+    router.get('/reclamations', requireAuth, authorize(...PAYROLL_RECLAMATION_ROLES), async (req, res) => {
         const schoolId = getSchool(req, res);
         if (!schoolId) return;
         const params = [schoolId];
@@ -752,7 +1149,7 @@ function createPayrollRouter({ pool, requireAuth, authorize, getEffectiveSchoolI
         res.json({ reclamations });
     });
 
-    router.post('/reclamations', requireAuth, authorize(...PAYROLL_ROLES), async (req, res) => {
+    router.post('/reclamations', requireAuth, authorize(...PAYROLL_RECLAMATION_ROLES), async (req, res) => {
         const schoolId = getSchool(req, res);
         if (!schoolId) return;
         const title = String(req.body?.title || '').trim();

@@ -182,6 +182,7 @@ CREATE TABLE applications (
   academic_year VARCHAR(20) NULL,
   status VARCHAR(40) NOT NULL DEFAULT 'pending',
   approved_at TIMESTAMP NULL,
+  rejected_at TIMESTAMPTZ NULL,
   reviewer_comment TEXT NULL,
   approved_student_id INT  NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,

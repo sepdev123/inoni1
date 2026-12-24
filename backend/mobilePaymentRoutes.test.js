@@ -61,20 +61,20 @@ test('mobile payment router registers storage checkout and OTP-protected payment
   assert.ok(registeredRoutes.includes('/storage/transactions/:id'));
 });
 
-test('storage checkout requests the chosen partial amount from Africa’s Talking', async (t) => {
+test('storage checkout requests the chosen partial amount from KitovuPay', async (t) => {
   const env = {
-    AFRICASTALKING_USERNAME: process.env.AFRICASTALKING_USERNAME,
-    AFRICASTALKING_API_KEY: process.env.AFRICASTALKING_API_KEY,
-    AFRICASTALKING_PRODUCT_NAME: process.env.AFRICASTALKING_PRODUCT_NAME,
-    AFRICASTALKING_CALLBACK_SECRET: process.env.AFRICASTALKING_CALLBACK_SECRET,
-    AFRICASTALKING_CALLBACK_URL: process.env.AFRICASTALKING_CALLBACK_URL,
+    KITOVUPAY_API_KEY: process.env.KITOVUPAY_API_KEY,
+    KITOVUPAY_API_SECRET: process.env.KITOVUPAY_API_SECRET,
+    KITOVUPAY_GATEWAY_BASE_URL: process.env.KITOVUPAY_GATEWAY_BASE_URL,
+    KITOVUPAY_CALLBACK_URL: process.env.KITOVUPAY_CALLBACK_URL,
+    KITOVUPAY_CALLBACK_SECRET: process.env.KITOVUPAY_CALLBACK_SECRET,
   };
   Object.assign(process.env, {
-    AFRICASTALKING_USERNAME: 'live-test',
-    AFRICASTALKING_API_KEY: 'test-api-key',
-    AFRICASTALKING_PRODUCT_NAME: 'storage-test-product',
-    AFRICASTALKING_CALLBACK_SECRET: 'test-callback-secret',
-    AFRICASTALKING_CALLBACK_URL: 'https://example.com/callback?token=test-callback-secret',
+    KITOVUPAY_API_KEY: 'test-api-key',
+    KITOVUPAY_API_SECRET: 'test-api-secret',
+    KITOVUPAY_GATEWAY_BASE_URL: 'https://gateway.uat.kitovupay.com',
+    KITOVUPAY_CALLBACK_URL: 'https://example.com/api/kitovupay/callback',
+    KITOVUPAY_CALLBACK_SECRET: 'test-kitovu-callback-secret-that-is-long',
   });
   t.after(() => {
     for (const [key, value] of Object.entries(env)) {
@@ -103,7 +103,7 @@ test('storage checkout requests the chosen partial amount from Africa’s Talkin
       if (sql.includes('INSERT INTO mobile_payment_transactions')) {
         assert.equal(values[1], 4);
         assert.equal(values[4], 'storage');
-        assert.equal(values[9], 18);
+        assert.equal(values[10], 18);
       }
       return [[], {}];
     },
@@ -128,9 +128,8 @@ test('storage checkout requests the chosen partial amount from Africa’s Talkin
 
   assert.equal(response.statusCode, 202);
   assert.equal(response.body.amount, 1500);
-  assert.equal(providerRequest.amount, '1500');
-  assert.equal(providerRequest.metadata.category, 'storage');
-  assert.equal(providerRequest.metadata.storageInvoiceId, '18');
+  assert.equal(providerRequest.amount, 1500);
+  assert.equal(providerRequest.externalId.length, 6);
 });
 
 test('mobile payment router exposes the USSD pocket money balance helper', async () => {
@@ -200,17 +199,17 @@ test('parent payment balance includes an unpaid carry-forward from the previous 
 
 test('public school checkout sends the chosen amount even when it exceeds the current balance', async (t) => {
   const env = {
-    AFRICASTALKING_USERNAME: process.env.AFRICASTALKING_USERNAME,
-    AFRICASTALKING_API_KEY: process.env.AFRICASTALKING_API_KEY,
-    AFRICASTALKING_PRODUCT_NAME: process.env.AFRICASTALKING_PRODUCT_NAME,
-    AFRICASTALKING_CALLBACK_SECRET: process.env.AFRICASTALKING_CALLBACK_SECRET,
-    AFRICASTALKING_CALLBACK_URL: process.env.AFRICASTALKING_CALLBACK_URL,
+    KITOVUPAY_API_KEY: process.env.KITOVUPAY_API_KEY,
+    KITOVUPAY_API_SECRET: process.env.KITOVUPAY_API_SECRET,
+    KITOVUPAY_GATEWAY_BASE_URL: process.env.KITOVUPAY_GATEWAY_BASE_URL,
+    KITOVUPAY_CALLBACK_URL: process.env.KITOVUPAY_CALLBACK_URL,
+    KITOVUPAY_CALLBACK_SECRET: process.env.KITOVUPAY_CALLBACK_SECRET,
   };
-  process.env.AFRICASTALKING_USERNAME = 'live-test';
-  process.env.AFRICASTALKING_API_KEY = 'test-api-key';
-  process.env.AFRICASTALKING_PRODUCT_NAME = 'test-product';
-  process.env.AFRICASTALKING_CALLBACK_SECRET = 'test-callback-secret';
-  process.env.AFRICASTALKING_CALLBACK_URL = 'https://example.com/callback?token=test-callback-secret';
+  process.env.KITOVUPAY_API_KEY = 'test-api-key';
+  process.env.KITOVUPAY_API_SECRET = 'test-api-secret';
+  process.env.KITOVUPAY_GATEWAY_BASE_URL = 'https://gateway.uat.kitovupay.com';
+  process.env.KITOVUPAY_CALLBACK_URL = 'https://example.com/api/kitovupay/callback';
+  process.env.KITOVUPAY_CALLBACK_SECRET = 'test-kitovu-callback-secret-that-is-long';
   t.after(() => {
     for (const [key, value] of Object.entries(env)) {
       if (value === undefined) delete process.env[key];
@@ -272,5 +271,5 @@ test('public school checkout sends the chosen amount even when it exceeds the cu
 
   assert.equal(response.statusCode, 202);
   assert.equal(response.body.amount, 2500);
-  assert.equal(providerAmount, '2500');
+  assert.equal(providerAmount, 2500);
 });

@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const dns = require('node:dns').promises;
 const express = require('express');
 const { balanceQuery } = require('./academicYearFinance');
+const { kitovuPost, kitovuCallbackUrl, kitovuTransactionStatus } = require('./kitovuProvider');
 
 const PRODUCTS = {
   'school-fees': {
@@ -314,22 +315,21 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
     res, schoolId, parentId, student, category, phoneNumber, amount,
     channel = 'web', storageInvoiceId = null, documentOwnerId = null,
   }) {
-    const username = process.env.AFRICASTALKING_USERNAME || 'sandbox';
-    const apiKey = process.env.AFRICASTALKING_API_KEY;
-    const productName = process.env.AFRICASTALKING_PRODUCT_NAME;
-    const callbackUrl = process.env.AFRICASTALKING_CALLBACK_URL;
-    const callbackSecret = process.env.AFRICASTALKING_CALLBACK_SECRET;
-    if (!apiKey || !productName || !callbackUrl || !callbackSecret) {
-      return res.status(503).json({ error: 'Mobile payments are not configured. Contact the Headteacher.' });
-    }
-    let parsedCallbackUrl;
+    const apiKey = process.env.KITOVUPAY_API_KEY;
+    let callbackUrl;
     try {
-      parsedCallbackUrl = new URL(callbackUrl);
-    } catch {
-      return res.status(503).json({ error: 'The mobile payment callback URL is invalid.' });
+      callbackUrl = kitovuCallbackUrl();
+    } catch (error) {
+      return res.status(503).json({ error: 'KitovuPay callback security configuration is missing.' });
     }
-    if (parsedCallbackUrl.protocol !== 'https:' || !matchesSecret(parsedCallbackUrl.searchParams.get('token'), callbackSecret)) {
-      return res.status(503).json({ error: 'Configure an HTTPS callback URL containing the callback secret token.' });
+    if (!apiKey || !process.env.KITOVUPAY_API_SECRET || !process.env.KITOVUPAY_GATEWAY_BASE_URL) {
+      return res.status(503).json({ error: 'KitovuPay mobile payments are not configured. Contact the Headteacher.' });
+    }
+    try {
+      const parsedCallbackUrl = new URL(callbackUrl);
+      if (parsedCallbackUrl.protocol !== 'https:') throw new Error('HTTPS required');
+    } catch {
+      return res.status(503).json({ error: 'Configure a valid HTTPS KitovuPay callback URL.' });
     }
 
     const [pendingTransactions] = await pool.query(`
@@ -376,30 +376,22 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
       return respondWithExistingCheckout(pendingTransactions[0]);
     }
 
-    const apiUrl = username === 'sandbox'
-      ? 'https://payments.sandbox.africastalking.com/mobile/checkout/request'
-      : 'https://payments.africastalking.com/mobile/checkout/request';
-    if (username === 'sandbox') {
-      try {
-        await dns.lookup('payments.sandbox.africastalking.com');
-      } catch (error) {
-        if (!['ENOTFOUND', 'EAI_AGAIN', 'ENODATA'].includes(error.code)) throw error;
-        console.error(`[Mobile payments] Sandbox checkout unavailable: DNS lookup failed (${error.code}); no checkout was created.`);
-        return res.status(503).json({
-          error: 'Africa’s Talking sandbox is not reachable because its payment hostname cannot be resolved. No payment was started. Try again when the sandbox DNS is available.',
-        });
-      }
-    }
-
     const paymentId = crypto.randomUUID();
     const statusToken = parentId == null ? crypto.randomBytes(32).toString('hex') : null;
+    const externalId = String(crypto.randomInt(100000, 1000000));
+    const normalizedPhone = normalizePhoneNumber(phoneNumber);
+    const localDigits = normalizedPhone ? normalizedPhone.replace(/\D/g, '').slice(-9) : '';
+    const paymentRail = ['73', '74', '75', '76', '77'].includes(localDigits.slice(0, 2)) ? 'airtel' : 'mtn';
+    const senderAccountNumber = paymentRail === 'airtel' ? localDigits : `250${localDigits}`;
     try {
       await pool.query(`
         INSERT INTO mobile_payment_transactions
           (id, school_id, parent_id, student_id, category, amount, currency,
-           phone_number, status, public_status_token_hash, initiated_at, channel, storage_invoice_id, document_owner_id)
-        VALUES (?::UUID, ?, ?, ?, ?, ?, 'RWF', ?, 'pending', ?, CURRENT_TIMESTAMP, ?, ?, ?)`,
-        [paymentId, schoolId, parentId, student?.id ?? null, category, amount, phoneNumber, statusToken ? statusTokenHash(statusToken) : null, channel, storageInvoiceId, documentOwnerId]);
+           phone_number, status, public_status_token_hash, provider_external_id,
+           initiated_at, channel, storage_invoice_id, document_owner_id)
+        VALUES (?::UUID, ?, ?, ?, ?, ?, 'RWF', ?, 'pending', ?, ?, CURRENT_TIMESTAMP, ?, ?, ?)`,
+        [paymentId, schoolId, parentId, student?.id ?? null, category, amount, phoneNumber,
+          statusToken ? statusTokenHash(statusToken) : null, externalId, channel, storageInvoiceId, documentOwnerId]);
     } catch (error) {
       if (error.code === '23505') {
         const [conflictingTransactions] = await pool.query(`
@@ -418,33 +410,24 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
       throw error;
     }
 
-    let response;
+    let providerResult;
     try {
-      response = await fetch(apiUrl, {
-        method: 'POST',
-        headers: { Accept: 'application/json', 'Content-Type': 'application/json', apiKey },
-        body: JSON.stringify({
-          username,
-          productName,
-          phoneNumber,
-          currencyCode: 'RWF',
-          amount: String(amount),
-          metadata: {
-            mobilePaymentId: paymentId,
-            category,
-            ...(student ? { studentId: String(student.id) } : {}),
-            ...(storageInvoiceId ? { storageInvoiceId: String(storageInvoiceId) } : {}),
-            ...(documentOwnerId ? { documentOwnerId: String(documentOwnerId) } : {}),
-          },
-        }),
-        signal: AbortSignal.timeout(20000),
+      providerResult = await kitovuPost('/merchant-transaction/merchant/collection/mobile_money', {
+        amount: Number(amount),
+        payment_rail: paymentRail,
+        sender_account_issuer: paymentRail,
+        sender_account_name: 'Inoni payment',
+        sender_account_number: senderAccountNumber,
+        description: 'Inoni school payment',
+        callbackUrl,
+        externalId,
       });
     } catch (providerError) {
       const errorCode = providerError.cause?.code || providerError.code || 'unknown';
       const providerWasNotReached = ['ENOTFOUND', 'EAI_AGAIN'].includes(errorCode);
       const description = providerWasNotReached
-        ? 'The server could not resolve the Africa’s Talking payment endpoint. No payment request was sent. Check the server’s DNS/internet connection, then try again.'
-        : 'The payment provider could not confirm the request. Its result is unknown; check the transaction status before trying again.';
+        ? 'The server could not reach KitovuPay. No payment request was sent.'
+        : 'KitovuPay could not confirm the request. Its result is unknown; check the transaction status before trying again.';
       console.error(`[Mobile payments] Checkout request ${paymentId} could not be confirmed (network code ${errorCode}): ${providerError.message}`);
       if (providerWasNotReached) {
         await pool.query(`
@@ -464,32 +447,13 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
         ...(providerWasNotReached ? { description } : { error: description }),
       });
     }
-    let responseBody;
-    try {
-      responseBody = await response.text();
-    } catch (bodyError) {
-      console.error(`[Mobile payments] Could not read provider response for ${paymentId} (HTTP ${response.status}): ${bodyError.message}`);
-      const description = 'Africa’s Talking returned an unreadable response. The payment result is unconfirmed; contact the school before retrying.';
-      await pool.query(`
-        UPDATE mobile_payment_transactions
-        SET provider_status = ?, provider_description = ?, updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?::UUID AND school_id = ? AND status = 'pending'`,
-        [`HTTP ${response.status} unreadable response`, description, paymentId, schoolId]);
-      return res.status(502).json({
-        transactionId: paymentId,
-        status: 'review_required',
-        amount,
-        currency: 'RWF',
-        ...(statusToken ? { statusToken } : {}),
-        description,
-      });
-    }
-    let responseData = null;
-    try {
-      responseData = JSON.parse(responseBody);
-    } catch {
-      // Some provider errors are plain text rather than JSON.
-    }
+    const response = {
+      ok: providerResult.ok,
+      status: providerResult.status,
+      async text() { return providerResult.text; },
+    };
+    const responseBody = providerResult.text;
+    const responseData = providerResult.data;
     if (!response.ok) {
       const rejected = response.status >= 400 && response.status < 500;
       const plainTextResponse = typeof responseData === 'string'
@@ -509,8 +473,8 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
           .slice(0, 300)
         : '';
       const description = rejected
-        ? `Africa’s Talking rejected the checkout request (HTTP ${response.status})${safeProviderReason ? `: ${safeProviderReason}` : '. Check the payment environment, API credentials, product name, and request details.'}`
-        : `Africa’s Talking returned HTTP ${response.status}; the payment result is unconfirmed. Contact the school before retrying.`;
+        ? `KitovuPay rejected the checkout request (HTTP ${response.status})${safeProviderReason ? `: ${safeProviderReason}` : '. Check the payment environment, API credentials, wallet, and request details.'}`
+        : `KitovuPay returned HTTP ${response.status}; the payment result is unconfirmed. Contact the school before retrying.`;
       if (rejected) console.error(`[Mobile payments] Provider rejected checkout ${paymentId} (HTTP ${response.status})${safeProviderReason ? `: ${safeProviderReason}` : `; no provider error detail was returned (content-type ${response.headers.get('content-type') || 'unknown'}, ${responseBody.length} response characters).`}`);
       await pool.query(`
         UPDATE mobile_payment_transactions
@@ -522,7 +486,7 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
         : { transactionId: paymentId, status: 'review_required', amount, currency: 'RWF', ...(statusToken ? { statusToken } : {}), description });
     }
     if (!responseData?.transactionId) {
-      const description = `Africa’s Talking returned an invalid checkout response (HTTP ${response.status}). The payment result is unconfirmed; contact the school before retrying.`;
+      const description = `KitovuPay returned an invalid checkout response (HTTP ${response.status}). The payment result is unconfirmed; contact the school before retrying.`;
       console.error(`[Mobile payments] Invalid checkout response for ${paymentId}: HTTP ${response.status}, content-type ${response.headers.get('content-type') || 'unknown'}.`);
       await pool.query(`
         UPDATE mobile_payment_transactions
@@ -832,9 +796,66 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
   });
 
   router.post('/callback', async (req, res) => {
+    const isKitovuCallback = Boolean(req.body?.externalId && req.body?.status);
+    if (isKitovuCallback) {
+      const kitovuCallback = req.body;
+      const externalId = String(kitovuCallback.externalId);
+      const callbackSecret = process.env.KITOVUPAY_CALLBACK_SECRET;
+      if (!callbackSecret || callbackSecret.length < 32
+        || !matchesSecret(String(req.query.token || ''), callbackSecret)) {
+        return res.status(401).json({ error: 'Invalid KitovuPay callback token.' });
+      }
+      let providerStatus;
+      try {
+        providerStatus = await kitovuTransactionStatus(externalId);
+      } catch (error) {
+        console.error(`[Mobile payments] Unable to reconcile KitovuPay callback ${externalId}:`, error);
+        return res.status(502).json({ error: 'KitovuPay transaction status could not be reconciled.' });
+      }
+      if (!providerStatus.ok) {
+        return res.status(502).json({ error: 'KitovuPay transaction status is unavailable.' });
+      }
+      const reconciledStatus = String(providerStatus.data?.status || '').toUpperCase();
+      if (!['PENDING', 'APPROVED', 'REJECTED', 'FAILED', 'CANCELLED', 'SUCCESS', 'SUCCESSFUL', 'COMPLETED']
+        .includes(reconciledStatus)) {
+        return res.status(400).json({ error: 'KitovuPay returned an unknown transaction status.' });
+      }
+      if (String(kitovuCallback.transactionId || '') &&
+        providerStatus.data?.reference_id &&
+        String(providerStatus.data.reference_id) !== String(kitovuCallback.transactionId)) {
+        return res.status(400).json({ error: 'KitovuPay callback transaction identifier mismatch.' });
+      }
+      const callbackStatus = String(kitovuCallback.status || '').toUpperCase();
+      const callbackIsSuccess = ['APPROVED', 'SUCCESS', 'SUCCESSFUL', 'COMPLETED'].includes(callbackStatus);
+      const reconciledIsSuccess = ['APPROVED', 'SUCCESS', 'SUCCESSFUL', 'COMPLETED'].includes(reconciledStatus);
+      const callbackIsFailure = ['REJECTED', 'FAILED', 'CANCELLED', 'CANCELED'].includes(callbackStatus);
+      const reconciledIsFailure = ['REJECTED', 'FAILED', 'CANCELLED', 'CANCELED'].includes(reconciledStatus);
+      if (callbackStatus && callbackIsSuccess !== reconciledIsSuccess
+        || callbackStatus && callbackIsFailure !== reconciledIsFailure) {
+        return res.status(400).json({ error: 'KitovuPay callback status mismatch.' });
+      }
+      const [matches] = await runWithSchoolContext({ platformAdmin: true }, () => pool.query(`
+        SELECT id, school_id AS schoolId, parent_id AS parentId, category,
+          document_owner_id AS documentOwnerId
+        FROM mobile_payment_transactions
+        WHERE provider_external_id = ?
+        LIMIT 1`, [externalId]));
+      if (!matches.length) return res.status(404).json({ error: 'Payment transaction not found.' });
+      const payment = matches[0];
+      req.body = {
+        transactionId: kitovuCallback.transactionId,
+        status: reconciledStatus,
+        amount: kitovuCallback.amount,
+        currencyCode: 'RWF',
+        message: kitovuCallback.message,
+        externalId,
+      };
+      req.kitovuPayment = payment;
+    } else {
     const callbackSecret = process.env.AFRICASTALKING_CALLBACK_SECRET;
     if (!callbackSecret) return res.status(503).json({ error: 'Payment callback is not configured.' });
     if (!matchesSecret(req.query.token, callbackSecret)) return res.status(401).json({ error: 'Invalid callback token.' });
+    }
 
     const callback = req.body || {};
     if (isUssdRequest(callback)) {
@@ -843,7 +864,16 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
         error: 'This is a USSD request, not a mobile payment callback. Set the Africa’s Talking USSD callback URL to /api/ussd with the USSD token.',
       });
     }
-    const details = callbackDetails(callback);
+    const details = req.kitovuPayment
+      ? {
+        providerTransactionId: callback.transactionId || '',
+        metadataPaymentId: '',
+        status: callback.status,
+        value: String(callback.amount ?? ''),
+        currencyCode: 'RWF',
+        description: callback.message,
+      }
+      : callbackDetails(callback);
     const providerTransactionId = details.providerTransactionId;
     const metadataPaymentId = details.metadataPaymentId;
     if (!providerTransactionId && !metadataPaymentId) {
@@ -851,7 +881,7 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
       return res.status(400).json({ error: 'The callback does not identify a payment transaction.' });
     }
 
-    const [matches] = await runWithSchoolContext({ platformAdmin: true }, () => pool.query(`
+    const [matches] = req.kitovuPayment ? [ [req.kitovuPayment] ] : await runWithSchoolContext({ platformAdmin: true }, () => pool.query(`
       SELECT id, school_id AS schoolId, parent_id AS parentId, category,
         document_owner_id AS documentOwnerId
       FROM mobile_payment_transactions
@@ -893,7 +923,7 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
         }
 
         const providerStatus = details.status.toLowerCase();
-        if (!['success', 'successful', 'completed'].includes(providerStatus)) {
+        if (!['approved', 'success', 'successful', 'completed', 'success'].includes(providerStatus)) {
           if (['failed', 'failure', 'rejected', 'cancelled', 'canceled', 'declined'].includes(providerStatus)) {
             await connection.query(`
               UPDATE mobile_payment_transactions
