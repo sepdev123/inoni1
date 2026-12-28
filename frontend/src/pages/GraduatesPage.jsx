@@ -44,8 +44,8 @@ const Graduates = () => {
 
     const printRef = useRef(null);
 
-    const load = async () => {
-        setLoading(true);
+    const load = async (showLoading = true) => {
+        if (showLoading) setLoading(true);
         try {
             const params = new URLSearchParams();
             if (yearId) params.set('year_id', yearId);
@@ -61,7 +61,7 @@ const Graduates = () => {
         }
     };
 
-    useEffect(() => { load(); /* eslint-disable-next-line */ }, []);
+    useEffect(() => { void Promise.resolve().then(() => load(false)); /* eslint-disable-next-line */ }, []);
     useEffect(() => {
         const t = setTimeout(load, 300);
         return () => clearTimeout(t);
@@ -91,7 +91,7 @@ const Graduates = () => {
             toast.info(t('grad_full.no_graduates_to_print'));
             return;
         }
-        const html = buildPrintHtml(data, { yearId, trade, search }, t);
+        const html = buildPrintHtml(data, { yearId, trade, search });
         const w = window.open('', '_blank', 'width=1024,height=768');
         if (!w) {
             toast.error(t('grad_full.enable_popups'));
@@ -102,7 +102,7 @@ const Graduates = () => {
         w.focus();
         // Give the browser a moment to render before triggering print.
         setTimeout(() => {
-            try { w.print(); } catch (_) { }
+            try { w.print(); } catch  { }
         }, 400);
     };
 
@@ -368,7 +368,7 @@ const Detail = ({ icon: Icon, label, children }) => (
 );
 
 /* ─── Print roster HTML builder ─────────────────────────────────── */
-function buildPrintHtml(data, filters, t) {
+function buildPrintHtml(data, filters) {
     const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, c =>
         ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])
     );
@@ -386,8 +386,8 @@ function buildPrintHtml(data, filters, t) {
             <h2>${escapeHtml(g.year_name)}
                 <small>${g.start_date ? new Date(g.start_date).toLocaleDateString() : ''} → ${g.end_date ? new Date(g.end_date).toLocaleDateString() : ''} · ${g.total} graduates</small>
             </h2>
-            ${g.trades.map(t => `
-                <h3>${escapeHtml(t.trade)} <small>(${t.count})</small></h3>
+            ${g.trades.map(trade => `
+                <h3>${escapeHtml(trade.trade)} <small>(${trade.count})</small></h3>
                 <table>
                     <thead>
                         <tr>
@@ -402,7 +402,7 @@ function buildPrintHtml(data, filters, t) {
                         </tr>
                     </thead>
                     <tbody>
-                        ${t.students.map((s, i) => `
+                        ${trade.students.map((s, i) => `
                             <tr>
                                 <td>${i + 1}</td>
                                 <td>${escapeHtml(s.reg_number)}</td>

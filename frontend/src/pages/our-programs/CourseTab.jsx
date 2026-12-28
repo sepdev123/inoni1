@@ -8,33 +8,34 @@ const defaultModuleImage = 'https://images.unsplash.com/photo-1522202176988-6627
 export default function CourseTab({ subject, user }) {
     const subjectId = Number(subject?.subjectId ?? subject?.id ?? 0);
     const [modules, setModules] = useState([]);
-    const [loading, setLoading] = useState(false);
+    const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [selectedUnit, setSelectedUnit] = useState(null);
 
-    const loadModules = async () => {
-        if (!subjectId) return;
-        setLoading(true);
-        setError('');
-        try {
-            const { data } = await api.get(`/subjects/${subjectId}/modules`);
-            setModules((data.modules || []).map((module) => ({
-                ...module,
-                image: module.image || module.imageUrl || defaultModuleImage,
-                notes: (module.notes || []).map((note) => ({
-                    ...note,
-                    noteType: note.noteType || 'note',
-                })),
-            })));
-        } catch (requestError) {
-            setError(requestError.response?.data?.error || 'Unable to load units.');
-        } finally {
-            setLoading(false);
-        }
-    };
-
     useEffect(() => {
-        loadModules();
+        let active = true;
+        const loadModules = async () => {
+            if (!subjectId) return;
+            try {
+                const { data } = await api.get(`/subjects/${subjectId}/modules`);
+                if (active) {
+                    setModules((data.modules || []).map((module) => ({
+                        ...module,
+                        image: module.image || module.imageUrl || defaultModuleImage,
+                        notes: (module.notes || []).map((note) => ({
+                            ...note,
+                            noteType: note.noteType || 'note',
+                        })),
+                    })));
+                }
+            } catch (requestError) {
+                if (active) setError(requestError.response?.data?.error || 'Unable to load units.');
+            } finally {
+                if (active) setLoading(false);
+            }
+        };
+        void loadModules();
+        return () => { active = false; };
     }, [subjectId]);
 
     const summary = useMemo(() => {

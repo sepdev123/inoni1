@@ -59,7 +59,6 @@ export default function TransportPage({ user, t, onBack, initialView = 'operatio
   }, []);
 
   const loadFinance = useCallback(async () => {
-    setError('');
     try {
       const { data } = await api.get('/transport/finance');
       setFinanceData({
@@ -83,8 +82,24 @@ export default function TransportPage({ user, t, onBack, initialView = 'operatio
   }, [load]);
 
   useEffect(() => {
-    if (financeView) void loadFinance();
-  }, [financeView, loadFinance]);
+    if (!financeView) return undefined;
+    let active = true;
+    api.get('/transport/finance')
+      .then(({ data }) => {
+        if (active) {
+          setFinanceData({
+            students: data.students || [],
+            settings: data.settings || [],
+            invoices: data.invoices || [],
+            payments: data.payments || [],
+          });
+        }
+      })
+      .catch((requestError) => {
+        if (active) setError(requestError.response?.data?.error || 'Could not load transport finance records.');
+      });
+    return () => { active = false; };
+  }, [financeView]);
 
   const act = async (key, request, fallback) => {
     setBusyKey(key);

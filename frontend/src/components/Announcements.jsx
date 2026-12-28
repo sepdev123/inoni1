@@ -3,34 +3,36 @@
  * Displays test upload announcements and other notifications to students
  */
 
-import { useEffect, useState } from 'react';
-import { Bell, CheckCircle2, AlertCircle, X, Loader } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Bell, CheckCircle2, X, Loader } from 'lucide-react';
 import api from '../lib/api';
 
 /**
  * AnnouncementBell Component
  * Shows unread count badge in header
  */
-export function AnnouncementBell({ t }) {
+export function AnnouncementBell() {
     const [unreadCount, setUnreadCount] = useState(0);
     const [showPanel, setShowPanel] = useState(false);
 
-    useEffect(() => {
-        loadUnreadCount();
-
-        // Check for new announcements every 10 seconds
-        const interval = setInterval(loadUnreadCount, 10000);
-        return () => clearInterval(interval);
-    }, []);
-
-    const loadUnreadCount = async () => {
+    const loadUnreadCount = useCallback(async () => {
         try {
             const { data } = await api.get('/announcements/unread/count');
             setUnreadCount(data.unreadCount);
         } catch (error) {
             console.error('Failed to load unread count:', error);
         }
-    };
+    }, []);
+
+    useEffect(() => {
+        api.get('/announcements/unread/count')
+            .then(({ data }) => setUnreadCount(data.unreadCount))
+            .catch((error) => console.error('Failed to load unread count:', error));
+
+        // Check for new announcements every 10 seconds
+        const interval = setInterval(loadUnreadCount, 10000);
+        return () => clearInterval(interval);
+    }, [loadUnreadCount]);
 
     return (
         <div className="relative">
@@ -62,27 +64,20 @@ export function AnnouncementBell({ t }) {
  * AnnouncementPanel Component
  * Dropdown panel showing announcements
  */
-export function AnnouncementPanel({ onClose, onReadAll, t }) {
+export function AnnouncementPanel({ onClose, onReadAll }) {
     const [announcements, setAnnouncements] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
 
     useEffect(() => {
-        loadAnnouncements();
+        api.get('/announcements')
+            .then(({ data }) => {
+                setAnnouncements(data.announcements || []);
+                setError('');
+            })
+            .catch((err) => setError(err.response?.data?.error || 'Unable to load announcements.'))
+            .finally(() => setLoading(false));
     }, []);
-
-    const loadAnnouncements = async () => {
-        setLoading(true);
-        try {
-            const { data } = await api.get('/announcements');
-            setAnnouncements(data.announcements || []);
-            setError('');
-        } catch (err) {
-            setError(err.response?.data?.error || 'Unable to load announcements.');
-        } finally {
-            setLoading(false);
-        }
-    };
 
     const handleMarkAsRead = async (announcementId) => {
         try {
@@ -235,31 +230,23 @@ function AnnouncementItem({ announcement, onMarkAsRead }) {
  * TestAnnouncementList Component
  * Displays test upload announcements on dashboard
  */
-export function TestAnnouncementList({ t }) {
+export function TestAnnouncementList() {
     const [announcements, setAnnouncements] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
 
     useEffect(() => {
-        loadAnnouncements();
+        api.get('/announcements')
+            .then(({ data }) => {
+                const testAnnouncements = (data.announcements || []).filter(
+                    (announcement) => announcement.type === 'test_published' || announcement.type === 'test_closed'
+                );
+                setAnnouncements(testAnnouncements);
+                setError('');
+            })
+            .catch((err) => setError(err.response?.data?.error || 'Unable to load announcements.'))
+            .finally(() => setLoading(false));
     }, []);
-
-    const loadAnnouncements = async () => {
-        setLoading(true);
-        try {
-            const { data } = await api.get('/announcements');
-            // Filter only test-related announcements
-            const testAnnouncements = data.announcements.filter(
-                (a) => a.type === 'test_published' || a.type === 'test_closed'
-            );
-            setAnnouncements(testAnnouncements);
-            setError('');
-        } catch (err) {
-            setError(err.response?.data?.error || 'Unable to load announcements.');
-        } finally {
-            setLoading(false);
-        }
-    };
 
     if (loading) {
         return (

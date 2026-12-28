@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ArrowLeft, Check, Download, Eye, Search, Users, X } from 'lucide-react';
 import DataTable from './DataTable';
 import api from '../lib/api';
 
 export default function AdmissionsReviewModule({ rows, loading, error, t, onBack }) {
-    const [items, setItems] = useState(rows);
+    const [itemUpdates, setItemUpdates] = useState({});
+    const items = rows.map((item) => itemUpdates[item.id] ? { ...item, ...itemUpdates[item.id] } : item);
     const [filter, setFilter] = useState('all');
     const [search, setSearch] = useState('');
     const [selected, setSelected] = useState(null);
@@ -14,14 +15,8 @@ export default function AdmissionsReviewModule({ rows, loading, error, t, onBack
     const [assignmentOptions, setAssignmentOptions] = useState([]);
     const [assignedClassId, setAssignedClassId] = useState('');
 
-    useEffect(() => setItems(rows), [rows]);
-
     useEffect(() => {
-        if (!selected) {
-            setAssignmentOptions([]);
-            setAssignedClassId('');
-            return;
-        }
+        if (!selected) return undefined;
 
         let isMounted = true;
         const loadClassOptions = async () => {
@@ -80,7 +75,7 @@ export default function AdmissionsReviewModule({ rows, loading, error, t, onBack
         { key: 'parent_email', label: 'Parent email' },
         { key: 'desired_class', label: 'Class' },
         { key: 'status', label: 'Status', render: (item) => <StatusBadge status={item.status} /> },
-        { key: 'action', label: 'Action', render: (item) => <button onClick={() => { setSelected(item); setComment(item.reviewer_comment || ''); setActionError(''); }} className="flex items-center gap-2 font-bold text-cyan-700 hover:text-cyan-900"><Eye size={18} /> View</button> },
+        { key: 'action', label: 'Action', render: (item) => <button onClick={() => { setSelected(item); setComment(item.reviewer_comment || ''); setActionError(''); setAssignmentOptions([]); setAssignedClassId(''); }} className="flex items-center gap-2 font-bold text-cyan-700 hover:text-cyan-900"><Eye size={18} /> View</button> },
     ];
     const review = async (status) => { 
         if (!selected) return; 
@@ -98,7 +93,10 @@ export default function AdmissionsReviewModule({ rows, loading, error, t, onBack
                 payload.assignedClassId = chosen.id;
             }
             await api.patch(`/applications/${selected.id}/status`, payload);
-            setItems((current) => current.map((item) => item.id === selected.id ? { ...item, status, reviewer_comment: comment } : item));
+            setItemUpdates((current) => ({
+                ...current,
+                [selected.id]: { status, reviewer_comment: comment },
+            }));
             setSelected(null); setComment(''); setAssignmentOptions([]); setAssignedClassId('');
         } catch (requestError) {
             setActionError(requestError.response?.data?.error || 'Unable to update this application.');

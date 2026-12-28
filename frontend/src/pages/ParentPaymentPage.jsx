@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, CheckCircle2, CircleDollarSign, CreditCard, LoaderCircle, ShieldCheck, Smartphone, XCircle } from 'lucide-react';
-import api from '../lib/api';
+import { ArrowLeft, CheckCircle2, CircleDollarSign, CreditCard, Download, LoaderCircle, Printer, ShieldCheck, Smartphone, XCircle } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
+import api, { API_ORIGIN } from '../lib/api';
 
 const PAYMENT_OPTIONS = [
   { number: '1', category: 'school-fees', label: 'School Fees' },
@@ -25,6 +26,8 @@ export default function ParentPaymentPage({ publicAccess = false, schoolCode: in
   const [pocketAmount, setPocketAmount] = useState('');
   const [pocketBalance, setPocketBalance] = useState(null);
   const [transaction, setTransaction] = useState(null);
+  const [receipts, setReceipts] = useState([]);
+  const [receiptPhone, setReceiptPhone] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -75,6 +78,34 @@ export default function ParentPaymentPage({ publicAccess = false, schoolCode: in
       return;
     }
     void lookupBalances(studentNumber.trim(), category);
+  };
+
+  const submitReceiptLookup = async (event) => {
+    event.preventDefault();
+    if (!studentNumber.trim() || !receiptPhone.trim()) {
+      setError('Enter the student admission number and the phone number used for payment.');
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      const { data } = await api.post('/mobile-payments/public/receipts', {
+        schoolCode,
+        studentNumber: studentNumber.trim(),
+        phoneNumber: receiptPhone.trim(),
+      });
+      if (data.school) {
+        setSchoolCode(data.school.schoolCode || schoolCode);
+        setSelectedSchool(data.school);
+      }
+      setStudent(data.student);
+      setReceipts(data.receipts || []);
+      setStep('receipts');
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || 'Could not find payment receipts.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const startPayment = async (productCategory = category) => {
@@ -167,7 +198,15 @@ export default function ParentPaymentPage({ publicAccess = false, schoolCode: in
           })
           : await api.get(`/mobile-payments/transactions/${transaction.transactionId}`);
         if (active) {
-          setTransaction(data.transaction);
+          const normalized = data.transaction;
+          const providerStatus = String(normalized.providerStatus || '').toUpperCase();
+          if (['CANCELLED', 'CANCELED', 'REJECTED', 'DECLINED', 'FAILED', 'FAILURE'].includes(providerStatus)) {
+            normalized.status = 'failed';
+          }
+          setTransaction((current) => ({
+            ...normalized,
+            statusToken: current?.statusToken,
+          }));
           if (data.transaction.status === 'successful') {
             if (category === 'pocket-money' && !publicAccess) {
               const balanceResult = await api.post('/mobile-payments/pocket-money/balance', { studentId: student.id });
@@ -208,10 +247,168 @@ export default function ParentPaymentPage({ publicAccess = false, schoolCode: in
   };
 
   const selectedBalance = balances.find((balance) => balance.category === category);
+  const openReceipt = (print = false, receiptOverride = null) => {
+    const receiptTransaction = receiptOverride || transaction;
+    if (receiptTransaction?.status !== 'successful') return;
+    const receiptWindow = window.open('', '_blank', 'width=720,height=900');
+    if (!receiptWindow) {
+      setError('Allow pop-ups to open the payment receipt.');
+      return;
+    }
+    const receiptNumber = String(receiptTransaction.paymentReference || receiptTransaction.reference || receiptTransaction.transactionId || '').toUpperCase();
+    const completedAt = receiptTransaction.completedAt ? new Date(receiptTransaction.completedAt).toLocaleString() : new Date().toLocaleString();
+    const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
+    const assetUrl = (value) => {
+      const source = String(value || '').trim();
+      if (!source) return '';
+      return /^https?:\/\//i.test(source) ? source : `${API_ORIGIN}/${source.replace(/^\/+/, '')}`;
+    };
+    const qrNode = document.querySelector('[data-payment-receipt-qr] svg');
+    const qrSvg = qrNode ? new XMLSerializer().serializeToString(qrNode) : '';
+    const logoUrl = assetUrl(selectedSchool?.logoUrl);
+    const logoMarkup = logoUrl
+      ? `<img src="${escapeHtml(logoUrl)}" alt="School logo" style="width:72px;height:72px;object-fit:contain;border-radius:12px;background:white;padding:5px;border:1px solid #dbe4ea">`
+      : '<div style="width:72px;height:72px;border-radius:12px;background:#17333d;color:#fff;display:grid;place-items:center;font-weight:bold;text-align:center;font-size:13px;padding:6px">INONI</div>';
+    receiptWindow.document.write(`<!doctype html><html><head><title>Payment receipt ${escapeHtml(receiptNumber)}</title><style>
+      *{box-sizing:border-box}body{margin:0;background:#eef3f6;font-family:Arial,sans-serif;color:#17333d;padding:24px}.sheet{max-width:980px;margin:auto;background:#fff;padding:28px 34px}.top{display:flex;justify-content:space-between;gap:24px;border-bottom:3px solid #5fbe23;padding-bottom:18px}.school{display:flex;gap:14px;align-items:center}.school h1{margin:0;color:#123e85;font-size:24px}.school p{margin:5px 0 0;font-size:11px;color:#64748b}.report-title{text-align:right}.report-title .box{background:#173a78;color:#fff;border-radius:10px;padding:13px 18px;font-size:14px;font-weight:bold}.report-title p{margin:8px 0 0;font-size:11px}.section-title{margin:18px 0 8px;background:#d9eff4;color:#123e85;padding:9px 12px;font-size:13px;font-weight:bold}.student-box{border:1px solid #d7e1e8;border-radius:8px;padding:14px;display:grid;grid-template-columns:110px 1fr 1fr}.avatar{width:84px;height:84px;border-radius:8px;background:#eef3f7;display:grid;place-items:center;color:#173a78;font-size:28px;font-weight:bold}.info{display:grid;grid-template-columns:1fr 1fr;gap:8px 22px;font-size:12px}.info b{color:#123e85}.table{width:100%;border-collapse:collapse;font-size:12px}.table th{background:#e9f1f5;color:#173a78;padding:9px;border:1px solid #d5e0e6}.table td{padding:13px 9px;border:1px solid #d5e0e6;text-align:center}.success-row{color:#08785a;font-weight:bold}.total{text-align:right;background:#edf5f7;border:1px solid #d5e0e6;padding:11px;margin-top:-1px;font-weight:bold;color:#173a78}.summary{margin-top:16px}.footer{display:flex;justify-content:space-between;align-items:center;border-top:1px solid #d5e0e6;margin-top:24px;padding-top:12px;font-size:11px;color:#64748b}.qr{text-align:center}.qr svg{width:78px;height:78px}.no-print{margin-top:18px;text-align:center}.no-print button{border:0;border-radius:10px;background:#147c8f;color:#fff;padding:12px 18px;font-weight:bold}@media print{body{background:#fff;padding:0}.sheet{max-width:none;padding:18px}.no-print{display:none}}
+    </style></head><body><main class="sheet"><div class="top"><div class="school">${logoMarkup}<div><h1>${escapeHtml(selectedSchool?.schoolName || 'School')}</h1><p>${escapeHtml(selectedSchool?.address || '')}<br>${escapeHtml(selectedSchool?.phone || '')} · ${escapeHtml(selectedSchool?.email || '')}</p></div></div><div class="report-title"><div class="box">OFFICIAL PAYMENT RECEIPT</div><p>Receipt No: ${escapeHtml(receiptNumber || '—')}<br>Generated: ${escapeHtml(completedAt)}</p></div></div><div class="section-title">STUDENT / PAYER INFORMATION</div><div class="student-box"><div class="avatar">${escapeHtml((student?.fullName || 'S').split(' ').map((part) => part[0]).join('').slice(0,2).toUpperCase())}</div><div class="info"><div><span>Student Name:</span><br><b>${escapeHtml(student?.fullName || '—')}</b></div><div><span>Admission No:</span><br><b>${escapeHtml(student?.admissionNumber || '—')}</b></div><div><span>Class:</span><br><b>${escapeHtml(student?.className || '—')}</b></div><div><span>Payment Phone:</span><br><b>${escapeHtml(receiptTransaction.phoneNumber || '—')}</b></div></div><div></div></div><div class="section-title">PAYMENT RECORD</div><table class="table"><thead><tr><th>DATE & TIME</th><th>CATEGORY</th><th>AMOUNT (RWF)</th><th>PAYER / REFERENCE</th><th>STATUS</th></tr></thead><tbody><tr class="success-row"><td>${escapeHtml(completedAt)}</td><td>${escapeHtml(PAYMENT_OPTIONS.find((option) => option.category === receiptTransaction.category)?.label || receiptTransaction.category || '—')}</td><td>${escapeHtml(money(receiptTransaction.amount))}</td><td>${escapeHtml(receiptNumber || '—')}</td><td>SUCCESSFUL</td></tr></tbody></table><div class="total">TOTAL PAID: ${escapeHtml(money(receiptTransaction.amount))}</div><div class="footer"><div><b>REQUEST INFORMATION</b><br>Payment transaction: ${escapeHtml(String(receiptTransaction.transactionId || receiptTransaction.id || '—'))}<br>Generated from INONI school payment system<br>Receipt: ${escapeHtml(receiptNumber || '—')}</div><div class="qr">${qrSvg || ''}<div>SCAN TO VERIFY</div></div></div><div class="no-print"><button onclick="window.print()">Print / Save PDF</button></div></main></body></html>`);
+    receiptWindow.document.close();
+    const studentPhotoUrl = assetUrl(student?.photoKey || student?.photoUrl);
+    const schoolLogo = receiptWindow.document.querySelector('.school img');
+    const studentAvatar = receiptWindow.document.querySelector('.avatar');
+    const studentBox = receiptWindow.document.querySelector('.student-box');
+    if (studentBox) {
+      studentBox.style.gridTemplateColumns = '126px minmax(0, 1fr)';
+      studentBox.style.gap = '20px';
+    }
+    if (schoolLogo) {
+      schoolLogo.addEventListener('error', () => {
+        const fallback = receiptWindow.document.createElement('div');
+        fallback.textContent = 'INONI';
+        fallback.style.cssText = 'width:96px;height:96px;border-radius:14px;background:#17333d;color:#fff;display:grid;place-items:center;font-weight:bold;text-align:center;font-size:13px;padding:6px';
+        schoolLogo.replaceWith(fallback);
+      }, { once: true });
+    }
+    if (studentAvatar && studentPhotoUrl) {
+      const initials = (student?.fullName || 'S').split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase();
+      const image = receiptWindow.document.createElement('img');
+      image.alt = 'Student photo';
+      image.style.cssText = 'width:100%;height:100%;object-fit:cover';
+      image.addEventListener('error', () => {
+        studentAvatar.textContent = initials;
+      }, { once: true });
+      studentAvatar.replaceChildren(image);
+      studentAvatar.style.overflow = 'hidden';
+      image.src = studentPhotoUrl;
+    }
+    const logoElement = receiptWindow.document.querySelector('.school img, .school > div:first-child');
+    if (logoElement) {
+      logoElement.style.width = '96px';
+      logoElement.style.height = '96px';
+      logoElement.style.borderRadius = '14px';
+    }
+    const reportTitle = receiptWindow.document.querySelector('.report-title .box');
+    if (reportTitle) {
+      const heading = receiptWindow.document.createElement('span');
+      heading.textContent = 'PAYMENT HISTORY REPORT';
+      const subtitle = receiptWindow.document.createElement('small');
+      subtitle.textContent = 'OFFICIAL STUDENT PAYMENT RECORD';
+      reportTitle.replaceChildren(heading, subtitle);
+    }
+    const studentHeading = receiptWindow.document.querySelector('.section-title');
+    if (studentHeading) studentHeading.textContent = 'STUDENT INFORMATION';
+    if (studentAvatar) {
+      studentAvatar.style.width = '126px';
+      studentAvatar.style.height = '140px';
+      studentAvatar.style.borderRadius = '10px';
+      studentAvatar.style.fontSize = '32px';
+    }
+    const studentInfo = receiptWindow.document.querySelector('.student-box .info');
+    if (studentInfo) {
+      Array.from(studentInfo.children).forEach((field) => {
+        const label = field.querySelector('span');
+        label?.nextElementSibling?.remove();
+        field.style.display = 'grid';
+        field.style.gridTemplateColumns = '105px minmax(0, 1fr)';
+        field.style.alignItems = 'baseline';
+        if (label) label.style.color = '#52657e';
+      });
+    }
+    const receiptFooter = receiptWindow.document.querySelector('.footer');
+    const requestInformation = receiptFooter?.querySelector(':scope > div:not(.qr)');
+    const qrSection = receiptFooter?.querySelector('.qr');
+    if (receiptFooter && requestInformation && qrSection) {
+      const footerStyle = receiptWindow.document.createElement('style');
+      footerStyle.textContent = `
+        .sheet{border-top:8px solid #16823b;padding-top:24px}
+        .top{align-items:flex-start;flex-wrap:wrap;border-bottom:0;margin-bottom:18px;padding-bottom:0}
+        .school{flex:1 1 280px;gap:18px;min-width:0}
+        .school h1{text-transform:uppercase;line-height:1.2}
+        .report-title{flex:1 1 280px}
+        .report-title .box{display:grid;gap:7px;text-align:center}
+        .report-title .box small{font-size:11px}
+        .section-title{border-radius:7px;background:#c5e3f8}
+        .student-box{grid-template-columns:126px minmax(0,1fr);gap:20px;border:2px solid #d1e2ef;border-radius:9px}
+        .info{align-content:center;gap:10px 24px}
+        .info>div{font-size:12px}
+        .info b{color:#263d5b}
+        .footer{align-items:flex-start;gap:24px;padding:16px 0 20px;line-height:1.6}
+        .footer>div:first-child{min-width:0}
+        .footer .qr{min-width:160px;text-align:center}
+        .footer .qr svg{display:block;margin:0 auto 4px}
+        .receipt-bottom-bar{display:flex;justify-content:space-between;gap:16px;border-top:5px solid #16823b;background:#173f78;color:#fff;padding:12px 34px;margin:36px -34px -28px;font-size:11px;font-weight:bold}
+        @media(max-width:640px){.info{grid-template-columns:1fr}.footer{flex-direction:column}.footer .qr{align-self:flex-end}.receipt-bottom-bar{flex-direction:column;gap:5px}}
+        @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}.receipt-bottom-bar{margin:36px -18px -18px;padding:12px 18px}}
+      `;
+      receiptWindow.document.head.appendChild(footerStyle);
+
+      const requestHeading = receiptWindow.document.createElement('b');
+      requestHeading.textContent = 'REQUEST INFORMATION';
+      requestInformation.replaceChildren(requestHeading);
+      [
+        `Payment transaction: ${String(receiptTransaction.transactionId || receiptTransaction.id || '—')}`,
+        `Payment phone: ${String(receiptTransaction.phoneNumber || '—')}`,
+        `Generated from INONI school payment system · ${completedAt}`,
+        `Receipt: ${receiptNumber || '—'}`,
+      ].forEach((value) => {
+        const line = receiptWindow.document.createElement('div');
+        line.textContent = value;
+        requestInformation.appendChild(line);
+      });
+
+      const receiptCode = receiptWindow.document.createElement('div');
+      receiptCode.textContent = `Code: ${receiptNumber || '—'}`;
+      qrSection.appendChild(receiptCode);
+
+      const bottomBar = receiptWindow.document.createElement('footer');
+      bottomBar.className = 'receipt-bottom-bar';
+      const schoolLabel = receiptWindow.document.createElement('span');
+      schoolLabel.textContent = selectedSchool?.schoolName || 'School';
+      const systemLabel = receiptWindow.document.createElement('span');
+      systemLabel.textContent = 'Computer-generated payment history · © FKAMS';
+      bottomBar.append(schoolLabel, systemLabel);
+      receiptFooter.after(bottomBar);
+    }
+    receiptWindow.focus();
+    if (print) {
+      const imagesLoaded = Array.from(receiptWindow.document.images).map((image) => image.complete
+        ? Promise.resolve()
+        : new Promise((resolve) => {
+          image.addEventListener('load', resolve, { once: true });
+          image.addEventListener('error', resolve, { once: true });
+        }));
+      Promise.all(imagesLoaded).then(() => window.setTimeout(() => {
+        try { receiptWindow.print(); } catch { /* popup print is browser-controlled */ }
+      }, 100));
+    }
+  };
   const activeOption = PAYMENT_OPTIONS.find((option) => option.category === category);
 
   return (
     <div className="mx-auto w-full max-w-4xl space-y-6 p-5 sm:p-8">
+      <div data-payment-receipt-qr className="fixed left-[-9999px] top-0" aria-hidden="true">
+        <QRCodeSVG value={`${window.location.origin}/school-payment`} size={78} level="M" bgColor="#ffffff" fgColor="#17333d" />
+      </div>
       <button type="button" disabled={step === 'transaction' && transaction?.status === 'pending'} onClick={() => {
         if (step === 'transaction' && transaction?.status === 'pending') return;
         setError('');
@@ -220,6 +417,8 @@ export default function ParentPaymentPage({ publicAccess = false, schoolCode: in
           return;
         }
         setStep(step === 'student' ? 'menu'
+          : step === 'receipt-search' ? 'menu'
+          : step === 'receipts' ? 'receipt-search'
           : step === 'pocket-details' ? 'student'
             : step === 'pocket-confirm' ? 'pocket-details'
               : step === 'school-confirm' ? 'phone'
@@ -251,6 +450,31 @@ export default function ParentPaymentPage({ publicAccess = false, schoolCode: in
           <button type="button" onClick={() => chooseOption(null)} className="flex w-full items-center gap-4 rounded-xl border border-slate-200 px-4 py-3 text-left text-sm font-semibold text-slate-700 hover:border-cyan-300 hover:bg-cyan-50">
             <span className="grid h-8 w-8 place-items-center rounded-full bg-amber-100 text-xs font-bold text-amber-900">0</span>Check unpaid balances
           </button>
+          <button type="button" onClick={() => { setCategory(''); setStudentNumber(''); setReceiptPhone(''); setReceipts([]); setError(''); setStep('receipt-search'); }} className="flex w-full items-center gap-4 rounded-xl border border-cyan-200 bg-cyan-50/50 px-4 py-3 text-left text-sm font-semibold text-cyan-900 hover:border-cyan-400">
+            <span className="grid h-8 w-8 place-items-center rounded-full bg-cyan-200 text-xs font-bold text-cyan-900">7</span>View payment receipts
+          </button>
+        </div>
+      </section>}
+
+      {step === 'receipt-search' && <form onSubmit={submitReceiptLookup} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
+        <h2 className="font-display text-lg font-bold text-slate-800">Find payment receipts</h2>
+        <p className="mt-2 text-sm text-slate-500">Enter the student admission number and the mobile-money phone number used for payment.</p>
+        <div className="mt-5 grid gap-4 sm:grid-cols-2">
+          <label className="grid gap-2 text-xs font-bold text-slate-600">Student admission number<input required value={studentNumber} onChange={(event) => setStudentNumber(event.target.value)} placeholder="Student admission number" className="rounded-xl border border-slate-200 px-4 py-3 text-sm font-normal" /></label>
+          <label className="grid gap-2 text-xs font-bold text-slate-600">Payment phone number<input required value={receiptPhone} onChange={(event) => setReceiptPhone(event.target.value)} placeholder="07XXXXXXXX or +2507XXXXXXXX" className="rounded-xl border border-slate-200 px-4 py-3 text-sm font-normal" /></label>
+        </div>
+        <button disabled={loading} className="mt-5 rounded-xl bg-[#147c8f] px-5 py-3 text-sm font-bold text-white disabled:opacity-50">{loading ? 'Searching...' : 'Find receipts'}</button>
+      </form>}
+
+      {step === 'receipts' && <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
+        <h2 className="font-display text-lg font-bold text-slate-800">Payment receipts</h2>
+        <p className="mt-1 text-sm text-slate-500">{student?.fullName} · {student?.admissionNumber}</p>
+        {!receipts.length && <p className="mt-5 rounded-xl bg-slate-50 p-4 text-sm text-slate-600">No successful payments matched those details.</p>}
+        <div className="mt-5 space-y-3">
+          {receipts.map((receipt) => <div key={receipt.id} className="flex flex-col gap-3 rounded-xl border border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div><p className="font-bold text-slate-800">{receipt.categoryLabel} · {money(receipt.amount)}</p><p className="mt-1 text-xs text-slate-500">{receipt.reference || receipt.id} · {receipt.completedAt ? new Date(receipt.completedAt).toLocaleString() : 'Date unavailable'}</p></div>
+            <button type="button" onClick={() => openReceipt(false, { ...receipt, status: 'successful', transactionId: receipt.id })} className="inline-flex items-center justify-center gap-2 rounded-xl border border-cyan-200 bg-cyan-50 px-4 py-2.5 text-xs font-bold text-cyan-800"><Download size={15} />View receipt</button>
+          </div>)}
         </div>
       </section>}
 
@@ -356,15 +580,32 @@ export default function ParentPaymentPage({ publicAccess = false, schoolCode: in
         <div className="flex items-start gap-3">
           {transaction.status === 'successful' ? <CheckCircle2 size={24} className="mt-0.5 text-emerald-600" /> : transaction.status === 'failed' || transaction.status === 'review_required' ? <XCircle size={24} className="mt-0.5 text-rose-600" /> : <LoaderCircle size={24} className="mt-0.5 animate-spin text-cyan-700" />}
           <div>
-            <h2 className="font-display text-lg font-bold text-slate-800">{transaction.status === 'successful' ? 'Payment successful' : transaction.status === 'failed' ? 'Payment not completed' : transaction.status === 'review_required' ? 'Payment needs review' : 'Payment request sent'}</h2>
-            <p className="mt-2 text-sm text-slate-600">{transaction.status === 'successful' ? `${money(transaction.amount)} ${category === 'pocket-money' ? `has been added to ${student?.fullName}’s pocket money.` : `has been recorded for ${student?.fullName}.`}` : transaction.status === 'failed' ? (transaction.description || 'The payment was not completed. You can start again from the payment menu.') : transaction.status === 'review_required' ? (transaction.description || 'This payment needs verification by the school. Please contact the school before retrying.') : (transaction.description || transaction.error || 'Approve the payment using the PIN prompt sent to your phone. This page will update when the provider confirms the result.')}</p>
+            {(() => {
+              const providerStatus = String(transaction.providerStatus || '').toUpperCase();
+              const cancelled = ['CANCELLED', 'CANCELED', 'REJECTED', 'DECLINED'].includes(providerStatus);
+              const title = transaction.status === 'successful' ? 'Payment successful' : cancelled ? 'Payment cancelled' : transaction.status === 'failed' ? 'Payment not completed' : transaction.status === 'review_required' ? 'Payment needs review' : 'Payment request pending';
+              const message = transaction.status === 'successful'
+                ? `${money(transaction.amount)} ${category === 'pocket-money' ? `has been added to ${student?.fullName}’s pocket money.` : `has been recorded for ${student?.fullName}.`}`
+                : cancelled
+                  ? 'The payment request was cancelled or rejected. No money should be recorded and no receipt is available.'
+                  : transaction.status === 'failed'
+                    ? (transaction.description || 'The payment was not completed. No receipt is available.')
+                    : transaction.status === 'review_required'
+                      ? (transaction.description || 'This payment needs verification by the school. Please contact the school before retrying.')
+                      : (transaction.description || 'Your payment request is pending. Approve or enter the PIN prompt on your phone. This page will update automatically.');
+              return <><h2 className={`font-display text-lg font-bold ${cancelled ? 'text-rose-700' : 'text-slate-800'}`}>{title}</h2><p className="mt-2 text-sm text-slate-600">{message}</p></>;
+            })()}
             {transaction.status === 'successful' && category === 'pocket-money' && <p className="mt-2 text-xs font-semibold text-emerald-700">New balance: {money(pocketBalance)}</p>}
             {transaction.status === 'successful' && category !== 'pocket-money' && selectedBalance && <p className="mt-2 text-xs text-slate-600">Remaining unpaid: {money(selectedBalance.unpaid)}</p>}
             {transaction.status === 'successful' && category !== 'pocket-money' && selectedBalance?.credit > 0 && <p className="mt-2 text-xs font-semibold text-emerald-700">Available credit for future school charges: {money(selectedBalance.credit)}</p>}
             {transaction.status === 'review_required' && <p className="mt-2 text-xs text-slate-500">Payment reference: {String(transaction.transactionId || transaction.id || '').slice(-8).toUpperCase()}</p>}
-            {transaction.status === 'pending' && <p className="mt-2 text-xs text-slate-500">This may take a few moments. Please do not submit another payment while it is pending.</p>}
+            {transaction.status === 'pending' && <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">Pending: check the Mobile Money PIN prompt on your phone. Please do not submit another payment yet.</p>}
           </div>
         </div>
+        {transaction.status === 'successful' && <div className="mt-5 flex flex-wrap gap-3">
+          <button type="button" onClick={() => openReceipt(false)} className="inline-flex items-center gap-2 rounded-xl border border-cyan-200 bg-cyan-50 px-4 py-2.5 text-xs font-bold text-cyan-800"><Download size={15} />View receipt</button>
+          <button type="button" onClick={() => openReceipt(true)} className="inline-flex items-center gap-2 rounded-xl bg-[#147c8f] px-4 py-2.5 text-xs font-bold text-white"><Printer size={15} />Print / Save PDF</button>
+        </div>}
         {transaction.status !== 'pending' && <button type="button" onClick={reset} className="mt-5 rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-bold text-slate-700">Back to payments</button>}
       </section>}
 

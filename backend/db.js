@@ -1,4 +1,5 @@
 const { Pool } = require('pg');
+const fs = require('node:fs');
 const { getSchoolContext } = require('./schoolContext');
 
 function replacePlaceholders(sql) {
@@ -148,7 +149,8 @@ function wrapClient(client, isTenantIsolationEnabled) {
                             set_config('fkams.candidate_email', $6, false),
                             set_config('fkams.candidate_national_id', $7, false),
                             set_config('fkams.school_signup_email', $8, false),
-                            set_config('fkams.candidate_id', $9, false)`,
+                            set_config('fkams.candidate_id', $9, false),
+                            set_config('fkams.password_reset', $10, false)`,
                     [
                         context.schoolId == null ? '' : String(context.schoolId),
                         context.platformAdmin ? 'true' : 'false',
@@ -159,6 +161,7 @@ function wrapClient(client, isTenantIsolationEnabled) {
                         context.candidateNationalId == null ? '' : String(context.candidateNationalId),
                         context.schoolSignupEmail == null ? '' : String(context.schoolSignupEmail),
                         context.candidateId == null ? '' : String(context.candidateId),
+                        context.passwordReset ? 'true' : 'false',
                     ]
                 );
                 if (useSavepoint) await client.query('SAVEPOINT fkams_insert_returning_id');
@@ -211,11 +214,17 @@ function resolveArchiveDatabaseSchema() {
 }
 
 function buildArchivePoolConfig() {
+    const sslCaValue = process.env.ARCHIVE_DB_SSL_CA || process.env.DB_SSL_CA;
+    const sslCa = sslCaValue
+        ? (fs.existsSync(sslCaValue) ? fs.readFileSync(sslCaValue, 'utf8') : sslCaValue)
+        : null;
+    const sslEnabled = String(process.env.ARCHIVE_DB_SSL || 'true').toLowerCase() === 'true';
+    const archiveSsl = sslEnabled ? { rejectUnauthorized: true, ...(sslCa ? { ca: sslCa } : {}) } : false;
     const archiveConnectionString = process.env.ARCHIVE_DATABASE_URL;
     if (archiveConnectionString) {
         return {
             connectionString: archiveConnectionString,
-            ssl: { rejectUnauthorized: false },
+            ssl: archiveSsl,
             max: Number(process.env.DB_POOL_SIZE || 5),
         };
     }
@@ -226,7 +235,7 @@ function buildArchivePoolConfig() {
         user: process.env.ARCHIVE_DB_USER || 'postgres',
         password: process.env.ARCHIVE_DB_PASSWORD || undefined,
         database: process.env.ARCHIVE_DB_DATABASE || 'postgres',
-        ssl: String(process.env.ARCHIVE_DB_SSL || 'true').toLowerCase() === 'true' ? { rejectUnauthorized: false } : false,
+        ssl: archiveSsl,
         max: Number(process.env.DB_POOL_SIZE || 5),
         keepAlive: true,
     };
@@ -247,9 +256,21 @@ function createPool(overrides = {}) {
     if (!effectiveDatabaseUrl && !resolvedHost) {
         throw new Error('Database configuration is missing. Set DATABASE_URL or DB_HOST in backend/.env.');
     }
+    const sslEnabled = typeof resolvedSslValue === 'object'
+        ? Boolean(resolvedSslValue)
+        : String(resolvedSslValue).toLowerCase() === 'true';
+    const sslCaValue = archiveConfig
+        ? process.env.ARCHIVE_DB_SSL_CA || process.env.DB_SSL_CA
+        : process.env.DB_SSL_CA;
+    const sslCa = sslCaValue
+        ? (fs.existsSync(sslCaValue) ? fs.readFileSync(sslCaValue, 'utf8') : sslCaValue)
+        : null;
+    const pgSsl = typeof resolvedSslValue === 'object'
+        ? { ...resolvedSslValue, rejectUnauthorized: true, ...(sslCa ? { ca: sslCa } : {}) }
+        : (sslEnabled ? { rejectUnauthorized: true, ...(sslCa ? { ca: sslCa } : {}) } : false);
     const pool = new Pool(effectiveDatabaseUrl ? {
         connectionString: effectiveDatabaseUrl,
-        ssl: { rejectUnauthorized: false },
+        ssl: pgSsl,
         max: Number(process.env.DB_POOL_SIZE || 5),
     } : {
         host: resolvedHost,
@@ -257,7 +278,7 @@ function createPool(overrides = {}) {
         user: resolvedUser,
         password: resolvedPassword,
         database: resolvedDatabase,
-        ssl: String(resolvedSslValue).toLowerCase() === 'true' ? { rejectUnauthorized: false } : false,
+        ssl: pgSsl,
         max: Number(process.env.DB_POOL_SIZE || 5),
         keepAlive: true,
     });

@@ -11,7 +11,7 @@ const emptyForm = { role: 'student', fullName: '', username: '', email: '', phon
 export default function AddDepartmentPage({ user, onBack }) {
     const [people, setPeople] = useState([]); const [form, setForm] = useState(emptyForm); const [editing, setEditing] = useState(null); const [filter, setFilter] = useState('all'); const [search, setSearch] = useState(''); const [busy, setBusy] = useState(true); const [saving, setSaving] = useState(false); const [notice, setNotice] = useState({ type: '', text: '' });
     const load = () => { setBusy(true); api.get('/users').then(({ data }) => setPeople(data.users || [])).catch((error) => setNotice({ type: 'error', text: error.response?.data?.error || 'Unable to load department records.' })).finally(() => setBusy(false)); };
-    useEffect(() => { load(); }, []);
+    useEffect(() => { void Promise.resolve().then(load); }, []);
     const update = (key) => (event) => setForm((current) => ({ ...current, [key]: event.target.value }));
     const reset = () => { setForm(emptyForm); setEditing(null); };
     const submit = async (event) => {

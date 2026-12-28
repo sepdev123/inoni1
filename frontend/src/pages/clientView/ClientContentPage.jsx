@@ -1,4 +1,4 @@
-import { ArrowRight, BookOpen, CalendarDays, CheckCircle2, Code2, FileText, HeartHandshake, Lightbulb, Mail, MapPin, Newspaper, Users } from 'lucide-react';
+import { ArrowRight, BookOpen, CalendarDays, CheckCircle2, FileText, HeartHandshake, Lightbulb, Mail, Newspaper, Users } from 'lucide-react';
 import ClientNavbar from './ClientNavbar';
 import ClientFooter from './ClientFooter';
 

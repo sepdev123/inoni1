@@ -1,5 +1,5 @@
 import { ArrowLeft, BriefcaseBusiness, ChartColumn, ClipboardCheck, ExternalLink, FileText, GraduationCap, Plus, Trash2, Upload, Users, Video } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import api from '../../lib/api';
 import ParticipantsTab from './ParticipantsTab';
 import GradesTab from './GradesTab';
@@ -14,7 +14,7 @@ export default function UnitDetailPage({ subject, unit, user, onBack }) {
     const unitId = Number(unit?.id ?? 0);
     const isTeacher = user?.role === 'teacher';
     const [notes, setNotes] = useState(unit?.notes || []);
-    const [loading, setLoading] = useState(false);
+    const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [noteForm, setNoteForm] = useState(emptyNoteForm());
     const [file, setFile] = useState(null);
@@ -29,26 +29,28 @@ export default function UnitDetailPage({ subject, unit, user, onBack }) {
         { id: 'more', label: 'More', icon: GraduationCap },
     ];
 
-    const loadNotes = async () => {
-        if (!subjectId || !unitId) return;
-        setLoading(true);
-        setError('');
-        try {
-            const { data } = await api.get(`/subjects/${subjectId}/modules`);
-            const matched = (data.modules || []).find((item) => Number(item.id) === Number(unitId));
-            if (matched) {
-                setNotes(matched.notes || []);
-            }
-        } catch (requestError) {
-            setError(requestError.response?.data?.error || 'Unable to load notes for this unit.');
-        } finally {
-            setLoading(false);
-        }
-    };
+    const loadNotes = useCallback(async () => {
+        if (!subjectId || !unitId) return null;
+        const { data } = await api.get(`/subjects/${subjectId}/modules`);
+        const matched = (data.modules || []).find((item) => Number(item.id) === Number(unitId));
+        return matched?.notes || null;
+    }, [subjectId, unitId]);
 
     useEffect(() => {
-        loadNotes();
-    }, [subjectId, unitId]);
+        let active = true;
+        const fetchNotes = async () => {
+            try {
+                const nextNotes = await loadNotes();
+                if (active && nextNotes) setNotes(nextNotes);
+            } catch (requestError) {
+                if (active) setError(requestError.response?.data?.error || 'Unable to load notes for this unit.');
+            } finally {
+                if (active) setLoading(false);
+            }
+        };
+        void fetchNotes();
+        return () => { active = false; };
+    }, [loadNotes]);
 
     const submitNote = async (event) => {
         event.preventDefault();
@@ -77,7 +79,8 @@ export default function UnitDetailPage({ subject, unit, user, onBack }) {
             });
             setNoteForm(emptyNoteForm());
             setFile(null);
-            await loadNotes();
+            const nextNotes = await loadNotes();
+            if (nextNotes) setNotes(nextNotes);
         } catch (requestError) {
             setError(requestError.response?.data?.error || 'Unable to save note.');
         } finally {
@@ -89,7 +92,8 @@ export default function UnitDetailPage({ subject, unit, user, onBack }) {
         if (!window.confirm('Delete this note?')) return;
         try {
             await api.delete(`/subjects/${subjectId}/modules/${unitId}/notes/${noteId}`);
-            await loadNotes();
+            const nextNotes = await loadNotes();
+            if (nextNotes) setNotes(nextNotes);
         } catch (requestError) {
             setError(requestError.response?.data?.error || 'Unable to delete note.');
         }

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, ArrowRight, CheckCircle2, UserPlus, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, UserPlus, X } from 'lucide-react';
 import api from '../../lib/api';
 import { rwandaLocationOptions } from '../../data/rwanda-location-options';
 

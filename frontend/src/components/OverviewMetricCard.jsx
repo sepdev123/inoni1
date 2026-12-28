@@ -25,21 +25,24 @@ export default function OverviewMetricCard({
 }) {
   const style = accents[tone] || accents.blue;
   const Component = onClick ? 'button' : 'article';
+  const helper = [detail, note].filter(Boolean).join(' · ');
   return (
     <Component
       type={onClick ? 'button' : undefined}
       onClick={onClick}
       aria-label={ariaLabel}
-      className={`relative isolate h-[132px] min-h-[132px] overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-[0_2px_6px_rgba(15,23,42,0.12)] ${onClick ? 'w-full cursor-pointer transition hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2' : ''}`}
+      aria-pressed={onClick ? selected : undefined}
+      className={`relative isolate h-[132px] min-h-[132px] overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-[0_2px_6px_rgba(15,23,42,0.12)] ${onClick ? 'w-full cursor-pointer transition hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2' : ''} ${selected ? 'ring-2 ring-cyan-600 ring-offset-1' : ''} ${className}`}
       style={{ borderTop: `4px solid ${style.top}` }}
     >
       <div className="flex items-start justify-between gap-3">
         <p className="pt-1 text-sm font-semibold leading-5 text-slate-700">{label || title}</p>
         {Icon && <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${style.icon}`}><Icon size={20} strokeWidth={2.1} /></span>}
       </div>
-      <strong className="mt-5 block truncate font-display text-[30px] font-extrabold leading-none tracking-tight text-slate-950">
+      <strong className="mt-2 block truncate font-display text-[28px] font-extrabold leading-none tracking-tight text-slate-950">
         {loading ? '—' : value}
       </strong>
+      {helper && <p className="mt-1 truncate text-[10px] leading-3 text-slate-500">{helper}</p>}
     </Component>
   );
 }

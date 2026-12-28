@@ -273,3 +273,62 @@ test('public school checkout sends the chosen amount even when it exceeds the cu
   assert.equal(response.body.amount, 2500);
   assert.equal(providerAmount, 2500);
 });
+
+test('public payment receipts include school branding and the student photo', async () => {
+  const pool = {
+    async query(sql) {
+      if (sql.includes('FROM students student')) {
+        assert.match(sql, /student\.photo_key/);
+        assert.match(sql, /school\.logo_url AS logoUrl/);
+        return [[{
+          id: 9,
+          fullName: 'Test Student',
+          admissionNumber: 'ADM-42',
+          className: 'P3',
+          photoKey: 'https://school.example/student.jpg',
+          schoolId: 4,
+          schoolName: 'Test School',
+          schoolCode: 'TEST',
+          logoUrl: 'https://school.example/logo.png',
+          address: 'Kigali',
+          phone: '+250788000000',
+          email: 'info@school.example',
+        }], {}];
+      }
+      if (sql.includes('FROM mobile_payment_transactions')) {
+        return [[{
+          id: 'payment-1',
+          category: 'school-fees',
+          amount: 2500,
+          currency: 'RWF',
+          phoneNumber: '+250781234567',
+          reference: 'PAY-1',
+          completedAt: '2026-12-28T09:00:00.000Z',
+        }], {}];
+      }
+      throw new Error(`Unexpected receipt query: ${sql}`);
+    },
+  };
+  const router = createMobilePaymentRouter({
+    pool,
+    requireAuth: (_req, _res, next) => next(),
+    authorize: () => (_req, _res, next) => next(),
+    runWithSchoolContext: (_context, callback) => callback(),
+    sendNotificationToUser: async () => undefined,
+  });
+  const handler = router.stack.find((layer) => layer.route?.path === '/public/receipts').route.stack.at(-1).handle;
+  const response = {
+    statusCode: 200,
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+
+  await handler({
+    body: { schoolCode: 'TEST', studentNumber: 'ADM-42', phoneNumber: '0781234567' },
+  }, response);
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.school.logoUrl, 'https://school.example/logo.png');
+  assert.equal(response.body.student.photoKey, 'https://school.example/student.jpg');
+  assert.equal(response.body.receipts.length, 1);
+});

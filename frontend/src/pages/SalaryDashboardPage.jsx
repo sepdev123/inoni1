@@ -62,7 +62,7 @@ export default function SalaryDashboardPage({ user, activePage, onNavigate }) {
         } finally { setLoading(false); }
     }, [month, isManager, isAccountant, canViewReclamations]);
 
-    useEffect(() => { void loadData(); }, [activePage, loadData]);
+    useEffect(() => { void Promise.resolve().then(loadData); }, [activePage, loadData]);
 
     const openSalaryForm = (employee) => {
         setSelectedStaff(employee);

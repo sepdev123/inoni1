@@ -33,7 +33,7 @@ export default function DepartmentDirectoryPage({ user, onBack, initialPage = 'a
     const [parentLoading, setParentLoading] = useState(false);
     const [detail, setDetail] = useState(null);
     const load = () => { setLoading(true); api.get('/users').then(({ data }) => setPeople(data.users || [])).catch((error) => setNotice({ type: 'error', text: error.response?.data?.error || 'Unable to load people.' })).finally(() => setLoading(false)); };
-    useEffect(() => { load(); api.get('/classes?current=true').then(({ data }) => setForm((current) => ({ ...current, classOptions: data.classes || [] }))).catch(() => setNotice({ type: 'error', text: 'Unable to load classes for the active academic year.' })); }, []);
+    useEffect(() => { void Promise.resolve().then(() => { load(); api.get('/classes?current=true').then(({ data }) => setForm((current) => ({ ...current, classOptions: data.classes || [] }))).catch(() => setNotice({ type: 'error', text: 'Unable to load classes for the active academic year.' })); }); }, []);
     const update = (key) => (event) => setForm((current) => ({ ...current, [key]: event.target.value }));
     const reset = () => { setEditing(null); setForm({ ...emptyForm, classOptions: form.classOptions || [] }); };
     const viewRole = (role) => { setSelectedRole(role); setSearch(''); };

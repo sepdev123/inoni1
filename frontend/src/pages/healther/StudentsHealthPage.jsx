@@ -216,7 +216,7 @@ export default function StudentsHealthPage({ activePage, onNavigate }) {
     }
   }, [loadStudents, search, section]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
   useEffect(() => {
     if (!formOpen || !forms[section]?.some(([name]) => name === 'studentId')) return undefined;
@@ -662,7 +662,7 @@ function Reports({ rows, loading, classes, onFilter }) {
         ['High priority', seriousIncidents, 'High and emergency cases', AlertTriangle, { accent: 'bg-rose-500', icon: 'bg-rose-50 text-rose-700 ring-rose-100', glow: 'bg-rose-100/70' }],
         ['Medical visits', rows.visitsInPeriod || 0, 'Visits in selected period', Stethoscope, { accent: 'bg-teal-500', icon: 'bg-teal-50 text-teal-800 ring-teal-100', glow: 'bg-teal-100/70' }],
         ['Follow-ups due', rows.pendingFollowups || 0, 'Awaiting health team action', CalendarClock, { accent: 'bg-amber-500', icon: 'bg-amber-50 text-amber-700 ring-amber-100', glow: 'bg-amber-100/70' }],
-      ].map(([label, value, helper, Icon, tone], index) => {
+      ].map(([label, value, helper, Icon, tone]) => {
         const sharedTone = tone.accent?.includes('rose') ? 'rose' : tone.accent?.includes('amber') ? 'amber' : tone.accent?.includes('teal') ? 'emerald' : 'blue';
         return <OverviewMetricCard key={label} label={label} value={Number(value || 0).toLocaleString()} detail={helper} icon={Icon} tone={sharedTone} />;
       })}

@@ -5,9 +5,8 @@ import api from '../lib/api';
 
 const emptySubject = () => ({ name: '', code: '' });
 
-export default function DosClassManagementPage({ t, onBack }) {
+export default function DosClassManagementPage({ onBack }) {
     const [classes, setClasses] = useState([]);
-    const [subjects, setSubjects] = useState([]);
     const [teachers, setTeachers] = useState([]);
     const [assignments, setAssignments] = useState([]);
     const [suffixClasses, setSuffixClasses] = useState([]);
@@ -19,14 +18,13 @@ export default function DosClassManagementPage({ t, onBack }) {
     const [editingClass, setEditingClass] = useState(null);
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
-    const [loading, setLoading] = useState(false);
+    const [loading, setLoading] = useState(true);
 
     const loadData = async () => {
         setLoading(true);
         try {
-            const [classResponse, subjectResponse, teacherResponse, assignmentResponse, structureResponse] = await Promise.all([api.get('/classes?current=true'), api.get('/subjects'), api.get('/teachers'), api.get('/teacher-assignments'), api.get('/sdms')]);
+            const [classResponse, teacherResponse, assignmentResponse, structureResponse] = await Promise.all([api.get('/classes?current=true'), api.get('/teachers'), api.get('/teacher-assignments'), api.get('/sdms')]);
             setClasses(classResponse.data.classes || []);
-            setSubjects(subjectResponse.data.subjects || []);
             setTeachers(teacherResponse.data.teachers || []);
             setAssignments(assignmentResponse.data.assignments || []);
             setSuffixClasses((structureResponse.data.classes || []).filter((schoolClass) => schoolClass.suffix));
@@ -35,7 +33,10 @@ export default function DosClassManagementPage({ t, onBack }) {
         } finally { setLoading(false); }
     };
 
-    useEffect(() => { loadData(); }, []);
+    useEffect(() => { void Promise.resolve().then(loadData); }, []);
+    const reloadData = async () => {
+        await loadData();
+    };
 
     const openClass = async (schoolClass) => {
         setSelectedClass(schoolClass);
@@ -57,10 +58,10 @@ export default function DosClassManagementPage({ t, onBack }) {
             const classId = editingClass?.id || response.data.id;
             if (!editingClass) {
                 for (const subject of classForm.subjects.filter((item) => item.name.trim())) {
-                    const subjectResponse = await api.post('/subjects', { name: subject.name, code: subject.code || subject.name.slice(0, 8).toUpperCase(), classId });
+                    await api.post('/subjects', { name: subject.name, code: subject.code || subject.name.slice(0, 8).toUpperCase(), classId });
                 }
             }
-            setShowAddClass(false); setEditingClass(null); setClassForm({ name: '', subjects: [emptySubject()] }); setNotice('Class and subjects saved.'); await loadData();
+            setShowAddClass(false); setEditingClass(null); setClassForm({ name: '', subjects: [emptySubject()] }); setNotice('Class and subjects saved.'); await reloadData();
         } catch (requestError) { setError(requestError.response?.data?.error || 'Unable to save class.'); }
     };
 
@@ -75,27 +76,23 @@ export default function DosClassManagementPage({ t, onBack }) {
         if (!selectedClass || !assignment.subjectId || !assignment.teacherId) return setError('Select a subject and teacher.');
         try {
             await api.post('/teacher-assignments', { classId: selectedClass.id, ...assignment });
-            setAssignment({ subjectId: '', teacherId: '' }); setNotice('Teacher assigned to subject.'); await loadData(); await openClass(selectedClass);
+            setAssignment({ subjectId: '', teacherId: '' }); setNotice('Teacher assigned to subject.'); await reloadData(); await openClass(selectedClass);
         } catch (requestError) { setError(requestError.response?.data?.error || 'Unable to assign teacher.'); }
     };
 
     const removeAssignment = async (item) => {
-        try { await api.delete('/teacher-assignments', { data: { teacherId: item.teacherId, classId: item.classId, subjectId: item.subjectId } }); setNotice('Teacher assignment removed.'); await loadData(); if (selectedClass) await openClass(selectedClass); }
+        try { await api.delete('/teacher-assignments', { data: { teacherId: item.teacherId, classId: item.classId, subjectId: item.subjectId } }); setNotice('Teacher assignment removed.'); await reloadData(); if (selectedClass) await openClass(selectedClass); }
         catch (requestError) { setError(requestError.response?.data?.error || 'Unable to remove assignment.'); }
     };
 
     const deleteClass = async () => {
         if (!selectedClass || !window.confirm(`Delete ${selectedClass.name}? This removes its subjects and assignments.`)) return;
-        try { await api.delete(`/classes/${selectedClass.id}`); setSelectedClass(null); setClassDetails(null); setNotice('Class deleted.'); await loadData(); }
+        try { await api.delete(`/classes/${selectedClass.id}`); setSelectedClass(null); setClassDetails(null); setAssignment({ subjectId: '', teacherId: '' }); setNotice('Class deleted.'); await reloadData(); }
         catch (requestError) { setError(requestError.response?.data?.error || 'Unable to delete class.'); }
     };
 
     const visibleAssignments = selectedClass ? assignments.filter((item) => item.classId === selectedClass.id) : assignments;
     const assignmentSubjects = selectedClass ? (classDetails?.subjects || []) : [];
-
-    useEffect(() => {
-        setAssignment({ subjectId: '', teacherId: '' });
-    }, [selectedClass?.id]);
 
     return <div className="space-y-6 dos-class-management-register-only">
         <button onClick={onBack} className="flex items-center gap-2 text-xs font-bold text-cyan-700"><ArrowLeft size={15} /> Back to DOS workspace</button>

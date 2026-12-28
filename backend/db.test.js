@@ -119,6 +119,31 @@ test('wrapped client sets transaction isolation in BEGIN before any scoped query
   }
 });
 
+test('password-reset scope is passed to PostgreSQL for only the selected account', async () => {
+  const client = new EventEmitter();
+  const queries = [];
+  client.query = async (sql, values) => {
+    queries.push({ sql, values });
+    return { command: 'UPDATE', rowCount: 1, rows: [] };
+  };
+
+  const wrapped = wrapClient(client, () => false);
+  try {
+    await runWithSchoolContext({ passwordReset: true, userId: 42 }, () => (
+      wrapped.query('UPDATE users SET password_hash = ? WHERE id = ?', ['hash', 42])
+    ));
+
+    const contextQuery = queries.find(({ sql }) => /^SELECT set_config/.test(sql));
+    assert.ok(contextQuery);
+    assert.equal(contextQuery.values[2], 'false');
+    assert.equal(contextQuery.values[4], '42');
+    assert.equal(contextQuery.values[9], 'true');
+    assert.match(queries.at(-1).sql, /^UPDATE users SET password_hash/);
+  } finally {
+    wrapped.release();
+  }
+});
+
 test('insert without an id column can fall back without aborting its transaction', async () => {
   const client = new EventEmitter();
   const statements = [];

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, Eye, EyeOff, LockKeyhole } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Eye, EyeOff, LockKeyhole, ShieldCheck, XCircle } from 'lucide-react';
 import BrandLogo from '../components/BrandLogo';
 import LanguageSwitcher from '../components/LanguageSwitcher';
 import api from '../lib/api';
@@ -17,23 +17,24 @@ export default function LoginPage({ t, language, onLanguageChange, initialIdenti
   const setCountdownFromResponse = (data, fallbackSeconds) => {
     const serverNow = Number(data?.serverNow || 0);
     const expiresAt = Number(data?.expiresAt || 0);
-    if (serverNow && expiresAt) {
-      setOtpDeadline(Date.now() + Math.max(0, expiresAt - serverNow));
-    } else {
-      setOtpDeadline(Date.now() + (fallbackSeconds * 1000));
-    }
+    const remainingMs = serverNow && expiresAt
+      ? Math.max(0, expiresAt - serverNow)
+      : Math.max(0, fallbackSeconds * 1000);
+    setSecondsLeft(Math.ceil(remainingMs / 1000));
+    setOtpDeadline(Date.now() + remainingMs);
   };
 
   useEffect(() => {
-    if (!otpDeadline) {
-      setSecondsLeft(0);
-      return undefined;
-    }
+    if (!otpDeadline) return undefined;
     const updateTimer = () => setSecondsLeft(Math.max(0, Math.ceil((otpDeadline - Date.now()) / 1000)));
-    updateTimer();
     const timer = window.setInterval(updateTimer, 1000);
     return () => window.clearInterval(timer);
   }, [otpDeadline]);
+
+  const clearOtpDeadline = () => {
+    setOtpDeadline(0);
+    setSecondsLeft(0);
+  };
 
   async function submitPassword(event) {
     event.preventDefault(); setError(''); setNotice('');
@@ -52,7 +53,7 @@ export default function LoginPage({ t, language, onLanguageChange, initialIdenti
     try { const { data } = await api.post('/auth/verify-otp', { challengeId: form.challengeId, code: form.code }); onAuthenticated(data); } catch (requestError) {
       const message = requestError.response?.data?.error || 'The verification code is not valid.';
       setError(message);
-      if (requestError.response?.status === 401 && /expired|no longer valid/i.test(message)) setOtpDeadline(0);
+      if (requestError.response?.status === 401 && /expired|no longer valid/i.test(message)) clearOtpDeadline();
     } finally { setBusy(false); }
   }
 
@@ -66,7 +67,7 @@ export default function LoginPage({ t, language, onLanguageChange, initialIdenti
     } catch (requestError) {
       if (requestError.response?.status === 404) {
         setForm((current) => ({ ...current, challengeId: '', code: '' }));
-        setOtpDeadline(0);
+        clearOtpDeadline();
         setNotice('');
         setError('This OTP session no longer exists. Go back and sign in again to request a new code.');
         setStep('password');
@@ -91,7 +92,7 @@ export default function LoginPage({ t, language, onLanguageChange, initialIdenti
     try { const { data } = await api.post('/auth/verify-reset-otp', { challengeId: form.challengeId, code: form.code }); setForm((current) => ({ ...current, resetToken: data.resetToken })); setStep('newPassword'); setNotice('OTP verified. Create your new password.'); } catch (requestError) {
       const message = requestError.response?.data?.error || 'This OTP is invalid or expired.';
       setError(message);
-      if (requestError.response?.status === 401 && /expired|invalid/i.test(message)) setOtpDeadline(0);
+      if (requestError.response?.status === 401 && /expired|session|no longer valid/i.test(message)) clearOtpDeadline();
     } finally { setBusy(false); }
   }
 
@@ -102,10 +103,10 @@ export default function LoginPage({ t, language, onLanguageChange, initialIdenti
     if (form.newPassword.length < 8) return setError('Password must be at least 8 characters.');
     if (form.newPassword !== form.confirmPassword) return setError('Passwords do not match.');
     setBusy(true);
-    try { await api.post('/auth/reset-password', { resetToken: form.resetToken, password: form.newPassword }); setNotice('Password reset successfully. You can now sign in.'); setForm((current) => ({ ...current, password: '', code: '', newPassword: '', confirmPassword: '' })); setStep('password'); } catch (requestError) { const message = requestError.response?.data?.error || 'Unable to reset password.'; setError(message); if (requestError.response?.status === 401 && message === 'Reset session expired. Request a new OTP.') { setForm((current) => ({ ...current, resetToken: '', code: '', newPassword: '', confirmPassword: '' }));     setOtpDeadline(0); setStep('resetOtp'); } } finally { setBusy(false); }
+    try { await api.post('/auth/reset-password', { resetToken: form.resetToken, password: form.newPassword }); setNotice('Password reset successfully. You can now sign in.'); setForm((current) => ({ ...current, password: '', code: '', newPassword: '', confirmPassword: '' })); setStep('password'); } catch (requestError) { const message = requestError.response?.data?.error || 'Unable to reset password.'; setError(message); if (requestError.response?.status === 401 && message === 'Reset session expired. Request a new OTP.') { setForm((current) => ({ ...current, resetToken: '', code: '', newPassword: '', confirmPassword: '' }));     clearOtpDeadline(); setStep('resetOtp'); } } finally { setBusy(false); }
   }
 
-  const backToPassword = () => { setError(''); setNotice(''); setOtpDeadline(0); setStep('password'); };
+  const backToPassword = () => { setError(''); setNotice(''); clearOtpDeadline(); setStep('password'); };
   const minutes = String(Math.floor(secondsLeft / 60)).padStart(2, '0'); const seconds = String(secondsLeft % 60).padStart(2, '0');
   return (
     <div className="min-h-screen bg-[#0d4f98] text-white">
@@ -151,7 +152,13 @@ export default function LoginPage({ t, language, onLanguageChange, initialIdenti
                 <button type="button" onClick={backToPassword} className="text-xs font-semibold text-slate-600 hover:text-blue-800">Back to sign in</button>
               </form>}
               {(step === 'otp' || step === 'resetOtp') && <form onSubmit={step === 'otp' ? submitOtp : verifyReset} className="mt-7 grid gap-4">
-                <Input label="Six-digit OTP" value={form.code} onChange={update('code')} inputMode="numeric" maxLength={6} />
+                <OtpVerificationPanel
+                  value={form.code}
+                  onChange={(code) => setForm((current) => ({ ...current, code }))}
+                  busy={busy}
+                  error={error}
+                  ready={Boolean(notice)}
+                />
                 <p className={`text-center text-xs ${secondsLeft ? 'text-blue-700' : 'text-rose-600'}`}>{secondsLeft ? `Time remaining: ${minutes}:${seconds}` : 'This code has expired.'}</p>
                 <button disabled={busy || !secondsLeft} className="rounded-xl bg-teal-300 px-4 py-3.5 text-xs font-extrabold text-[#10333d] disabled:opacity-50">{busy ? 'Verifying...' : 'Verify OTP'}</button>
                 <button type="button" disabled={busy} onClick={step === 'otp' ? resendLogin : resendReset} className="text-xs font-semibold text-blue-700 hover:text-blue-900 disabled:opacity-50">Resend OTP</button>
@@ -172,3 +179,96 @@ export default function LoginPage({ t, language, onLanguageChange, initialIdenti
 }
 
 function Input({ label, value, onChange, type = 'text', inputMode, maxLength, labelSize = 'text-xs' }) { return <label className={`grid gap-2 ${labelSize} font-semibold text-slate-700`}>{label === 'Username or email' ? 'Email or student admission code' : label}<input required value={value} onChange={onChange} type={type} inputMode={inputMode} maxLength={maxLength} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:ring-2 focus:ring-blue-100" /></label>; }
+
+function OtpInput({ value, onChange, invalid = false, disabled = false }) {
+  const digits = String(value || '').replace(/\D/g, '').slice(0, 6);
+  const inputs = [];
+  const focusInput = (index) => inputs[index]?.focus();
+  const updateDigit = (index, digit) => {
+    const next = digits.padEnd(6, ' ').split('');
+    next[index] = digit;
+    onChange(next.join('').replace(/\s/g, '').slice(0, 6));
+  };
+  return (
+    <div
+      className="flex justify-center gap-1.5 sm:gap-2"
+      onPaste={(event) => {
+        event.preventDefault();
+        const pasted = event.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
+        if (pasted) onChange(pasted);
+      }}
+    >
+      {Array.from({ length: 6 }, (_, index) => (
+        <input
+          key={index}
+          ref={(element) => { inputs[index] = element; }}
+          aria-label={`OTP digit ${index + 1}`}
+          inputMode="numeric"
+          pattern="[0-9]*"
+          maxLength={1}
+          disabled={disabled}
+          value={digits[index] || ''}
+          onFocus={(event) => event.currentTarget.select()}
+          onChange={(event) => {
+            const digit = event.target.value.replace(/\D/g, '').slice(-1);
+            updateDigit(index, digit);
+            if (digit && index < 5) focusInput(index + 1);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Backspace' && !digits[index] && index > 0) focusInput(index - 1);
+          }}
+          className={`h-12 w-10 rounded-xl border-2 bg-white text-center text-xl font-bold text-slate-900 shadow-sm outline-none transition sm:h-14 sm:w-12 ${invalid ? 'border-rose-400 ring-2 ring-rose-100' : 'border-cyan-300 focus:border-cyan-500 focus:ring-4 focus:ring-cyan-100'}`}
+        />
+      ))}
+    </div>
+  );
+}
+
+function OtpVerificationPanel({ value, onChange, busy = false, error = '', ready = false }) {
+  const denied = Boolean(error);
+  const status = busy ? 'authenticating' : denied ? 'denied' : 'ready';
+  const palette = {
+    authenticating: {
+      panel: 'border-blue-200 bg-gradient-to-b from-blue-50 to-white',
+      ring: 'border-blue-300 text-blue-700',
+      title: 'text-slate-900',
+      caption: 'text-blue-700',
+    },
+    denied: {
+      panel: 'border-rose-200 bg-gradient-to-b from-rose-50 to-white',
+      ring: 'border-rose-300 text-rose-600',
+      title: 'text-rose-700',
+      caption: 'text-rose-600',
+    },
+    ready: {
+      panel: ready ? 'border-cyan-200 bg-gradient-to-b from-cyan-50 to-white' : 'border-slate-200 bg-gradient-to-b from-slate-50 to-white',
+      ring: ready ? 'border-cyan-300 text-cyan-700' : 'border-slate-300 text-slate-500',
+      title: 'text-slate-900',
+      caption: ready ? 'text-cyan-700' : 'text-slate-500',
+    },
+  }[status];
+
+  return (
+    <div className={`overflow-hidden rounded-[1.75rem] border p-5 shadow-[0_18px_50px_-35px_rgba(15,23,42,0.55)] ${palette.panel}`}>
+      <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full border-[8px] border-white bg-slate-950 shadow-lg">
+        <div className={`grid h-12 w-12 place-items-center rounded-full border-2 bg-white ${palette.ring}`}>
+          {busy ? <ShieldCheck className="animate-pulse" size={27} /> : denied ? <XCircle size={27} /> : ready ? <CheckCircle2 size={27} /> : <LockKeyhole size={24} />}
+        </div>
+      </div>
+      <div className="mt-4 text-center">
+        <p className={`font-display text-lg font-bold ${palette.title}`}>
+          {busy ? 'Authenticating...' : denied ? 'Access denied' : 'Enter 6-digit code'}
+        </p>
+        <p className={`mt-1 text-xs font-semibold ${palette.caption}`}>
+          {busy ? 'Verifying your secure code' : denied ? 'The code did not match. Try again.' : ready ? 'Code ready. Enter it to continue.' : 'We sent the code to your account'}
+        </p>
+      </div>
+      <div className="mt-5">
+        <OtpInput value={value} onChange={onChange} invalid={denied} disabled={busy} />
+      </div>
+      <div className="mt-4 flex items-center justify-center gap-2 text-[10px] font-bold uppercase tracking-[0.18em] text-slate-400">
+        <ShieldCheck size={13} /> Secure verification
+      </div>
+    </div>
+  );
+}

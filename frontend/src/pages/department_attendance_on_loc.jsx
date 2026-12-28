@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Camera, CheckCircle2, Clock3, Eye, MapPin, Save, ShieldCheck, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Camera, Clock3, Eye, MapPin, Save, ShieldCheck, Trash2 } from 'lucide-react';
 import OverviewMetricCard from '../components/OverviewMetricCard';
-import api, { API_ORIGIN } from '../lib/api';
+import api from '../lib/api';
 
 const roleNames = { teacher: 'Teacher', dos: 'DOS', doc: 'DOC', accountant: 'Accountant', librarian: 'Librarian', director_of_discipline: 'Director of Discipline' };
 
@@ -28,7 +28,7 @@ export default function DepartmentAttendanceOnLocation({ user, onBack }) {
   const [photoPreview, setPhotoPreview] = useState('');
   const [chartRole, setChartRole] = useState('all');
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const [{ data: settingsData }, { data: recordsData }] = await Promise.all([api.get('/department-attendance/settings'), api.get(`/department-attendance?month=${month}`)]);
@@ -37,9 +37,9 @@ export default function DepartmentAttendanceOnLocation({ user, onBack }) {
       setMembers(recordsData.members || []);
       if (settingsData.settings) setForm({ locationName: settingsData.settings.locationName, latitude: settingsData.settings.latitude, longitude: settingsData.settings.longitude, radiusMeters: settingsData.settings.radiusMeters, morningCutoff: String(settingsData.settings.morningCutoff).slice(0, 5), afternoonTime: String(settingsData.settings.afternoonTime).slice(0, 5) });
     } catch (requestError) { setError(requestError.response?.data?.error || 'Unable to load department attendance.'); } finally { setLoading(false); }
-  };
+  }, [month]);
 
-  useEffect(() => { load(); }, [month]);
+  useEffect(() => { void Promise.resolve().then(load); }, [load]);
   useEffect(() => {
     if (isAdmin) return undefined;
     const refreshSchedule = async () => {
@@ -181,14 +181,6 @@ export default function DepartmentAttendanceOnLocation({ user, onBack }) {
   const statusCounts = ['present', 'late', 'on_time', 'before_time', 'inactive'].map((status) => ({ status, count: filteredRecords.filter((record) => record.morningStatus === status || record.afternoonStatus === status).length }));
   const scoreSummaries = members.filter((member) => chartRole === 'all' || member.role === chartRole);
   const myScore = members.find((member) => member.userId === user?.id)?.scoreRemaining ?? 100;
-  const departmentChart = ['teacher', 'dos', 'librarian', 'accountant'].map((role) => ({ role, total: members.filter((member) => member.role === role).length, scores: members.filter((member) => member.role === role).reduce((sum, member) => sum + Number(member.scoreRemaining || 100), 0) }));
-
-  const photoUrl = (record) => {
-    const path = record.morningPhotoPath || record.afternoonPhotoPath;
-    if (!path) return '';
-    return path.startsWith('http') ? path : `${API_ORIGIN}${path}`;
-  };
-
   const updateRecord = async (record) => {
     const morningStatus = window.prompt('Morning status', record.morningStatus || '');
     if (morningStatus === null) return;

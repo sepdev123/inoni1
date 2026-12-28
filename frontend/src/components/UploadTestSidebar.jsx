@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
     ArrowLeft,
     Plus,
@@ -15,6 +15,7 @@ import {
     Sparkles
 } from 'lucide-react';
 import api from '../lib/api';
+import { AI_ENGINE_URL } from '../lib/aiEngine';
 import {
     default as ChooseQuestion
 } from '../pages/typeQuestion/ChooseQuestion';
@@ -22,8 +23,6 @@ import FillInGapQuestion from '../pages/typeQuestion/FillInGapQuestion';
 import MatchQuestion from '../pages/typeQuestion/MatchQuestion';
 import DropAndDragQuestion from '../pages/typeQuestion/DropAndDragQuestion';
 import ArrangeQuestion from '../pages/typeQuestion/ArrangeQuestion';
-
-const AI_ENGINE_URL = import.meta.env.VITE_AI_ENGINE_URL || 'http://localhost:8001';
 
 /**
  * UploadTestSidebar Component
@@ -33,7 +32,7 @@ const AI_ENGINE_URL = import.meta.env.VITE_AI_ENGINE_URL || 'http://localhost:80
 export default function UploadTestSidebar({ t, onClose, classId, subjectId, fullPage = false, planTestId = null, initialTestId = null, deliveryMode = 'online', startWithNewTest = false, initialTitle = '' }) {
     const [drafts, setDrafts] = useState([]);
     const [selectedTest, setSelectedTest] = useState(null);
-    const [loading, setLoading] = useState(false);
+    const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [showNewTestForm, setShowNewTestForm] = useState(fullPage || startWithNewTest);
     const [isExpanded, setIsExpanded] = useState(true);
@@ -47,15 +46,35 @@ export default function UploadTestSidebar({ t, onClose, classId, subjectId, full
         questionPlan: { choice: 0, fill: 0, match: 0, rearrange: 0, open: 0 }
     });
 
+    const loadDrafts = useCallback(async () => {
+        setLoading(true);
+        try {
+            const { data } = await api.get('/teacher/tests/drafts');
+            setDrafts(data.drafts || []);
+            setError('');
+        } catch (err) {
+            setError(err.response?.data?.error || 'Unable to load test drafts.');
+        } finally {
+            setLoading(false);
+        }
+    }, []);
+
     useEffect(() => {
-        loadDrafts();
+        api.get('/teacher/tests/drafts').then(({ data }) => {
+            setDrafts(data.drafts || []);
+            setError('');
+        }).catch((err) => {
+            setError(err.response?.data?.error || 'Unable to load test drafts.');
+        }).finally(() => setLoading(false));
         api.get('/teacher/my-assignments').then(({ data }) => {
             const nextAssignments = data.assignments || [];
             setAssignments(nextAssignments);
-            if (!selectedClassId && nextAssignments[0]) setSelectedClassId(String(nextAssignments[0].classId));
-            if (!selectedSubjectId && nextAssignments[0]) setSelectedSubjectId(String(nextAssignments[0].subjectId));
+            if (nextAssignments[0]) {
+                setSelectedClassId((current) => current || String(nextAssignments[0].classId));
+                setSelectedSubjectId((current) => current || String(nextAssignments[0].subjectId));
+            }
         }).catch((err) => setError(err.response?.data?.error || 'Unable to load your class assignments.'));
-    }, []);
+    }, [loadDrafts]);
 
     useEffect(() => {
         if (!initialTestId) return undefined;
@@ -70,19 +89,6 @@ export default function UploadTestSidebar({ t, onClose, classId, subjectId, full
 
     const availableSubjects = assignments.filter((item) => String(item.classId) === String(selectedClassId));
     const selectedAssignment = assignments.find((item) => String(item.classId) === String(selectedClassId) && String(item.subjectId) === String(selectedSubjectId));
-
-    const loadDrafts = async () => {
-        setLoading(true);
-        try {
-            const { data } = await api.get('/teacher/tests/drafts');
-            setDrafts(data.drafts || []);
-            setError('');
-        } catch (err) {
-            setError(err.response?.data?.error || 'Unable to load test drafts.');
-        } finally {
-            setLoading(false);
-        }
-    };
 
     const handleCreateTest = async (e) => {
         e.preventDefault();
@@ -375,11 +381,11 @@ export default function UploadTestSidebar({ t, onClose, classId, subjectId, full
  * TestBuilderWizard Component
  * Multi-step wizard for building tests with different question types
  */
-function TestBuilderWizard({ test, questionPlan, onBack, onSave, isExpanded, onToggleSize, fullPage, planTestId, deliveryMode, t }) {
+function TestBuilderWizard({ test, questionPlan, onBack, onSave, isExpanded, onToggleSize, fullPage, planTestId, deliveryMode }) {
     const [currentTest, setCurrentTest] = useState(test);
     const [questions, setQuestions] = useState([]);
     const [activeStep, setActiveStep] = useState('overview'); // overview, build, review, publish
-    const [loading, setLoading] = useState(false);
+    const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [selectedQuestion, setSelectedQuestion] = useState(null);
     const [answerSuggestions, setAnswerSuggestions] = useState([]);
@@ -387,22 +393,19 @@ function TestBuilderWizard({ test, questionPlan, onBack, onSave, isExpanded, onT
     const [answerKeyMode, setAnswerKeyMode] = useState(false);
 
     useEffect(() => {
-        loadTestDetails();
-    }, [test.id]);
-
-    const loadTestDetails = async () => {
-        setLoading(true);
-        try {
-            const { data } = await api.get(`/teacher/tests/${test.id}/draft`);
+        let active = true;
+        api.get(`/teacher/tests/${test.id}/draft`).then(({ data }) => {
+            if (!active) return;
             setCurrentTest(data.test);
             setQuestions(data.questions || []);
             setError('');
-        } catch (err) {
-            setError(err.response?.data?.error || 'Unable to load test details.');
-        } finally {
-            setLoading(false);
-        }
-    };
+        }).catch((err) => {
+            if (active) setError(err.response?.data?.error || 'Unable to load test details.');
+        }).finally(() => {
+            if (active) setLoading(false);
+        });
+        return () => { active = false; };
+    }, [test.id]);
 
     const handleAddQuestion = async (questionData) => {
         setLoading(true);
@@ -915,7 +918,7 @@ function TeacherAnswerReview({ questions, onEdit, onFinish }) {
     </div>;
 }
 
-function TestBuildStep({ test, questions, selectedQuestion, onSelectQuestion, onAddQuestion, onUpdateQuestion, onDeleteQuestion, onSuggestAnswers, answerSuggestions, suggestingAnswers, onApplyAnswerSuggestion, onDismissAnswerSuggestion, onOpenTeacherAnswers, loading }) {
+function TestBuildStep({ questions, selectedQuestion, onSelectQuestion, onAddQuestion, onUpdateQuestion, onDeleteQuestion, onSuggestAnswers, answerSuggestions, suggestingAnswers, onApplyAnswerSuggestion, onDismissAnswerSuggestion, onOpenTeacherAnswers, loading }) {
     return (
         <div className="space-y-4">
             {!selectedQuestion ? (

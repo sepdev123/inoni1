@@ -164,10 +164,16 @@ const teacherPlanUnitImageUpload = multer({
   },
 });
 const jwtSecret = process.env.JWT_SECRET;
-const allowedOrigin = process.env.FRONTEND_ORIGIN || 'http://localhost:5173';
 const isLocalDevelopment = process.env.NODE_ENV !== 'production';
+const configuredOrigins = (process.env.FRONTEND_ORIGIN || (isLocalDevelopment ? 'http://localhost:5173' : 'https://inoni.rw'))
+  .split(',')
+  .map((origin) => origin.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+const allowedOrigin = configuredOrigins[0] || (isLocalDevelopment ? 'http://localhost:5173' : 'https://inoni.rw');
 const allowedOrigins = new Set([
-  allowedOrigin,
+  ...configuredOrigins,
+  'https://inoni.rw',
+  'https://www.inoni.rw',
   ...(isLocalDevelopment ? [
     'http://localhost:5173',
     'http://localhost:5174',
@@ -761,7 +767,21 @@ app.use('/api/ai-insights', createSchoolAIAnalyticsRouter({
   teacherCanAccessStudent,
   sendNotificationToUser,
 }));
-app.use('/uploads', express.static(uploadDirectory));
+const sensitiveUploadExtensions = /\.(pdf|docx?|xlsx?|pptx?|csv|txt|rtf|zip|rar|7z)$/i;
+app.use('/uploads', (req, res, next) => {
+  if (/^\/schools\//i.test(req.path)) return next();
+  if (sensitiveUploadExtensions.test(req.path)) {
+    return requireAuth(req, res, () => {
+      res.set('Cache-Control', 'private, no-store');
+      res.set('X-Content-Type-Options', 'nosniff');
+      return next();
+    });
+  }
+  res.set('X-Content-Type-Options', 'nosniff');
+  return next();
+});
+app.use('/uploads/schools', express.static(schoolUploadDirectory, { fallthrough: false }));
+app.use('/uploads', express.static(uploadDirectory, { dotfiles: 'deny', fallthrough: false }));
 
 const loginAttempts = new Map();
 const otpRequests = new Map();
@@ -1200,6 +1220,19 @@ function requireAuth(req, res, next) {
         );
         if (!account || !account.isActive || normalizeRole(account.role) !== req.user.role) {
           return res.status(401).json({ error: 'This account is no longer active. Sign in again.' });
+        }
+        if (!req.user.auditSessionId) {
+          return res.status(401).json({ error: 'This session is no longer valid. Sign in again.' });
+        }
+        const [[session]] = await runWithSchoolContext(
+          { ...userContext, allowAuthLookup: true },
+          () => pool.query(
+            'SELECT id FROM audit_sessions WHERE id = ? AND user_id = ? AND logout_at IS NULL LIMIT 1',
+            [req.user.auditSessionId, req.user.sub],
+          ),
+        );
+        if (!session) {
+          return res.status(401).json({ error: 'This session has ended. Sign in again.' });
         }
         if (!isPlatformAdminRole(req.user.role)
           && (Number(account.schoolId) !== userContext.schoolId
@@ -2006,10 +2039,16 @@ app.post('/api/auth/reset-password', allowAuthenticationLookup, async (req, res)
     const reset = rows[0];
     if (!reset || reset.consumedAt || !reset.isValid) return res.status(401).json({ error: 'Reset session expired. Request a new OTP.' });
     const passwordHash = await bcrypt.hash(password, 12);
-    await pool.query('UPDATE users SET password_hash = ? WHERE id = ?', [passwordHash, reset.userId]);
+    await runWithSchoolContext(
+      { passwordReset: true, userId: reset.userId },
+      () => pool.query('UPDATE users SET password_hash = ? WHERE id = ?', [passwordHash, reset.userId]),
+    );
     await pool.query('UPDATE otp_challenges SET consumed_at = NOW() WHERE id = ?', [resetToken]);
     res.json({ message: 'Password reset successfully. You can now sign in.' });
-  } catch { res.status(503).json({ error: 'Unable to reset password.' }); }
+  } catch (error) {
+    console.error('POST /api/auth/reset-password failed:', error);
+    res.status(503).json({ error: 'Unable to reset password.' });
+  }
 });
 
 app.get('/api/me', requireAuth, (req, res) => res.json({ user: req.user }));
@@ -2499,9 +2538,10 @@ app.get('/api/public/classes', async (req, res) => {
         : [];
       const normalizeClassName = (name) => String(name || '').replace(/[^a-z0-9]/gi, '').toLowerCase();
       const configuredClassByName = new Map(configuredClasses.map((item) => [normalizeClassName(item.className), item]));
-      const categories = [...new Map(configuredClasses.map((item) => [item.categoryCode, { categoryCode: item.categoryCode, categoryName: item.categoryName }])).values()];
+      const categoriesByCode = new Map(configuredClasses.map((item) => [item.categoryCode, { categoryCode: item.categoryCode, categoryName: item.categoryName }]));
+      const categories = [...categoriesByCode.values()];
       if (!currentYear) return { classes: [], categories };
-      const [rows] = await pool.query(`SELECT c.id, c.name, c.academic_year AS academicYear,
+      let [rows] = await pool.query(`SELECT c.id, c.name, c.academic_year AS academicYear,
         d.category_code AS categoryCode, d.category_name AS categoryName,
         d.program_code AS programCode, d.program_name AS programName, d.level_code AS levelCode,
         d.base_class AS baseClass
@@ -2509,9 +2549,38 @@ app.get('/api/public/classes', async (req, res) => {
         LEFT JOIN sdms d ON d.class_id = c.id AND d.entry_type = 'class' AND d.status = 'active'
         WHERE c.academic_year = ? AND c.is_active = TRUE AND c.school_id = ?
         ORDER BY d.category_code, d.program_name, c.name`, [currentYear.name, schoolId]);
+      if (!rows.length) {
+        [rows] = await pool.query(`SELECT c.id, c.name, c.academic_year AS academicYear,
+          d.category_code AS categoryCode, d.category_name AS categoryName,
+          d.program_code AS programCode, d.program_name AS programName, d.level_code AS levelCode,
+          d.base_class AS baseClass
+          FROM classes c JOIN schools school ON school.id = c.school_id
+          LEFT JOIN sdms d ON d.class_id = c.id AND d.entry_type = 'class' AND d.status = 'active'
+          WHERE c.is_active = TRUE AND c.school_id = ?
+          ORDER BY c.academic_year DESC, d.category_code, d.program_name, c.name`, [schoolId]);
+      }
+      for (const schoolClass of rows) {
+        if (!schoolClass.categoryCode) {
+          if (!categoriesByCode.has('other')) {
+            categoriesByCode.set('other', { categoryCode: 'other', categoryName: 'Classes' });
+          }
+          continue;
+        }
+        if (!categoriesByCode.has(schoolClass.categoryCode)) {
+          categoriesByCode.set(schoolClass.categoryCode, {
+            categoryCode: schoolClass.categoryCode,
+            categoryName: schoolClass.categoryName || schoolClass.categoryCode,
+          });
+        }
+      }
+      const availableCategories = [...categoriesByCode.values()];
       const classes = rows.map((schoolClass) => {
         const configuredClass = configuredClassByName.get(normalizeClassName(schoolClass.baseClass || schoolClass.name));
-        if (!configuredClass) return schoolClass;
+        if (!configuredClass) return {
+          ...schoolClass,
+          categoryCode: schoolClass.categoryCode || 'other',
+          categoryName: schoolClass.categoryName || 'Classes',
+        };
         const useConfiguredCategory = !schoolClass.categoryCode || schoolClass.categoryCode === 'other';
         return {
           ...schoolClass,
@@ -2522,7 +2591,7 @@ app.get('/api/public/classes', async (req, res) => {
           levelCode: schoolClass.levelCode || configuredClass.levelCode,
         };
       });
-      return { classes, categories };
+      return { classes, categories: availableCategories };
     });
     return res.json(classes || { classes: [], categories: [] });
   } catch (error) {
@@ -2530,38 +2599,63 @@ app.get('/api/public/classes', async (req, res) => {
     return res.status(503).json({ error: 'Unable to load classes for the selected school.' });
   }
 });
-app.get('/api/public/academic-years/current', async (_req, res) => {
-  const [[year]] = await pool.query("SELECT id, name FROM academic_years WHERE status = 'active' AND is_current = TRUE ORDER BY start_date DESC LIMIT 1");
-  res.json(year || null);
+app.get('/api/public/academic-years/current', async (req, res) => {
+  const requestedSchoolId = Number(req.query?.schoolId);
+  const schoolId = Number.isSafeInteger(requestedSchoolId) && requestedSchoolId > 0 ? requestedSchoolId : 2;
+  const queryYear = async () => {
+    const [[year]] = await pool.query(
+      "SELECT id, name FROM academic_years WHERE status = 'active' AND is_current = TRUE ORDER BY start_date DESC LIMIT 1"
+    );
+    return year || null;
+  };
+  const year = await runWithSchoolContext(
+    { schoolId, authenticated: false, allowAuthLookup: true },
+    queryYear,
+  );
+  res.json(year);
 });
 
 app.post('/api/public/parent-registration/prefill', async (req, res) => {
   const admissionNumber = String(req.body?.admissionNumber || '').trim();
   if (!admissionNumber) return res.status(400).json({ error: 'Admission number is required.' });
-  const [[student]] = await pool.query(`SELECT s.id, s.full_name AS fullName, s.admission_number AS admissionNumber,
-      s.school_id AS schoolId, a.guardian_type AS guardianType, a.primary_parent_role AS primaryParentRole,
-      a.mother_name AS motherName, a.mother_phone AS motherPhone, a.mother_email AS motherEmail,
-      a.father_name AS fatherName, a.father_phone AS fatherPhone, a.father_email AS fatherEmail,
-      a.guardian_name AS guardianName, a.guardian_phone AS guardianPhone, a.guardian_email AS guardianEmail
-    FROM students s
-    LEFT JOIN applications a ON a.approved_student_id = s.id
-    WHERE s.admission_number = ? ORDER BY a.id DESC LIMIT 1`, [admissionNumber]);
+  let student;
+  try {
+    [[student]] = await pool.query(`SELECT s.id, s.full_name AS fullName, s.admission_number AS admissionNumber,
+        s.school_id AS schoolId, a.guardian_type AS guardianType, a.primary_parent_role AS primaryParentRole,
+        a.mother_name AS motherName, a.mother_phone AS motherPhone, a.mother_email AS motherEmail,
+        a.father_name AS fatherName, a.father_phone AS fatherPhone, a.father_email AS fatherEmail,
+        a.guardian_name AS guardianName, a.guardian_phone AS guardianPhone, a.guardian_email AS guardianEmail
+      FROM students s
+      LEFT JOIN applications a ON a.approved_student_id = s.id
+      WHERE LOWER(TRIM(s.admission_number)) = LOWER(TRIM(?)) ORDER BY a.id DESC LIMIT 1`, [admissionNumber]);
+  } catch (error) {
+    console.error('POST /api/public/parent-registration/prefill failed:', error);
+    return res.status(503).json({ error: 'Unable to look up the student right now.' });
+  }
   if (!student) return res.status(404).json({ error: 'No student was found with that admission number.' });
   const slots = [];
   const guardianType = student.guardianType || 'both';
   if (['both', 'mother'].includes(guardianType) && student.motherName) {
-    slots.push({ role: 'mother', name: student.motherName, email: student.motherEmail || '', phone: student.motherPhone || '', primary: student.primaryParentRole === 'mother' });
+    slots.push({ role: 'mother', name: '', email: '', phone: '', primary: student.primaryParentRole === 'mother' });
   }
   if (['both', 'father'].includes(guardianType) && student.fatherName) {
-    slots.push({ role: 'father', name: student.fatherName, email: student.fatherEmail || '', phone: student.fatherPhone || '', primary: student.primaryParentRole === 'father' });
+    slots.push({ role: 'father', name: '', email: '', phone: '', primary: student.primaryParentRole === 'father' });
   }
   if (guardianType === 'guardian' && student.guardianName) {
-    slots.push({ role: 'guardian', name: student.guardianName, email: student.guardianEmail || '', phone: student.guardianPhone || '', primary: false });
+    slots.push({ role: 'guardian', name: '', email: '', phone: '', primary: false });
+  }
+  if (!slots.length) {
+    if (guardianType === 'guardian') slots.push({ role: 'guardian', name: '', email: '', phone: '', primary: false });
+    else {
+      slots.push({ role: 'mother', name: '', email: '', phone: '', primary: student.primaryParentRole === 'mother' });
+      slots.push({ role: 'father', name: '', email: '', phone: '', primary: student.primaryParentRole === 'father' });
+    }
   }
   res.json({ student: { id: student.id, fullName: student.fullName, admissionNumber: student.admissionNumber }, guardianType, slots });
 });
 
 app.post('/api/public/parent-register', async (req, res) => {
+  return res.status(503).json({ error: 'Public parent account linking is temporarily unavailable. Contact the school administration to link a parent account securely.' });
   const fullName = String(req.body?.fullName || '').trim();
   const email = String(req.body?.email || '').trim().toLowerCase();
   const phone = String(req.body?.phone || '').trim();
@@ -2573,7 +2667,7 @@ app.post('/api/public/parent-register', async (req, res) => {
   if (!fullName || (!email && !phone) || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) || (phone && phone.length < 7) || !gender || !admissionNumber || !nationalId || !parentRole || password.length < 8) {
     return res.status(400).json({ error: 'Full name, at least email or phone, gender, national ID, parent role, student admission number and a password of at least 8 characters are required.' });
   }
-  const [[student]] = await pool.query('SELECT id, user_id AS userId, full_name AS fullName, admission_number AS admissionNumber, school_id AS schoolId FROM students WHERE admission_number = ? LIMIT 1', [admissionNumber]);
+  const [[student]] = await pool.query('SELECT id, user_id AS userId, full_name AS fullName, admission_number AS admissionNumber, school_id AS schoolId FROM students WHERE LOWER(TRIM(admission_number)) = LOWER(TRIM(?)) LIMIT 1', [admissionNumber]);
   if (!student) return res.status(404).json({ error: 'No student was found with that admission number.' });
   const [[existingRoleLink]] = await pool.query('SELECT parent_id AS parentId FROM parent_students WHERE student_id = ? AND relationship = ? LIMIT 1', [student.id, parentRole]);
   if (existingRoleLink) return res.status(409).json({ error: `A ${parentRole} account is already linked to this student. Contact administration if the link needs correction.` });
@@ -2581,6 +2675,7 @@ app.post('/api/public/parent-register', async (req, res) => {
   if (existingUser) return res.status(409).json({ error: 'This email or phone number is already registered.' });
   const username = `parent-${crypto.randomInt(100000, 1000000)}`;
   const connection = await pool.getConnection();
+  let committed = false;
   try {
     await connection.beginTransaction();
     const passwordHash = await bcrypt.hash(password, 12);
@@ -2593,7 +2688,12 @@ app.post('/api/public/parent-register', async (req, res) => {
     const registrationMessage = `Dear ${fullName}, you are now linked to ${student.fullName}. Your username is ${username}.`;
     await connection.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, NOW())", [userResult.insertId, 'Parent registration complete', registrationMessage]);
     await connection.commit();
-    await sendNotificationToUser({ recipientId: userResult.insertId, title: 'Parent registration complete', message: registrationMessage, context: 'FKAMS parent registration' });
+    committed = true;
+    try {
+      await sendNotificationToUser({ recipientId: userResult.insertId, title: 'Parent registration complete', message: registrationMessage, context: 'FKAMS parent registration' });
+    } catch (notificationError) {
+      console.error('[FKAMS parent registration] Notification delivery failed:', notificationError);
+    }
     const auth = await runWithSchoolContext({
       schoolId: student.schoolId,
       allowAuthLookup: true,
@@ -2601,7 +2701,11 @@ app.post('/api/public/parent-register', async (req, res) => {
       userId: userResult.insertId,
     }, () => signUser({ id: userResult.insertId, full_name: fullName, email, phone, role: 'parent', school_id: student.schoolId }));
     res.status(201).json({ message: 'Parent registered and linked to the student.', username, studentName: student.fullName, ...auth });
-  } catch (error) { await connection.rollback(); if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'This parent account or student link already exists.' }); throw error; } finally { connection.release(); }
+  } catch (error) {
+    if (!committed) await connection.rollback();
+    if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'This parent account or student link already exists.' });
+    throw error;
+  } finally { connection.release(); }
 });
 
 app.post('/api/public/applications/review', async (req, res) => {
@@ -6768,7 +6872,7 @@ function timetableSchoolId(user) {
   return Number.isSafeInteger(schoolId) && schoolId > 0 ? schoolId : null;
 }
 
-app.get('/api/school-timetables', requireAuth, authorize('school_admin', 'dos', 'teacher', 'student', 'parent', 'doc'), async (req, res) => {
+app.get('/api/school-timetables', requireAuth, authorize('school_admin', 'school_director', 'dos', 'teacher', 'student', 'parent', 'doc'), async (req, res) => {
   const schoolId = timetableSchoolId(req.user);
   if (!schoolId) return res.status(403).json({ error: 'This account is not linked to a school timetable.' });
   const [rows] = await pool.query(`SELECT id, title, level, columns_json AS columns, rows_json AS rows, created_at AS createdAt, updated_at AS updatedAt
@@ -6776,7 +6880,7 @@ app.get('/api/school-timetables', requireAuth, authorize('school_admin', 'dos', 
   res.json({ timetables: rows });
 });
 
-app.post('/api/school-timetables', requireAuth, authorize('school_admin', 'dos'), async (req, res) => {
+app.post('/api/school-timetables', requireAuth, authorize('school_admin', 'school_director', 'dos'), async (req, res) => {
   const schoolId = timetableSchoolId(req.user);
   if (!schoolId) return res.status(403).json({ error: 'This account is not linked to a school timetable.' });
   const { timetable, error } = normalizeSchoolTimetable(req.body);
@@ -6786,7 +6890,7 @@ app.post('/api/school-timetables', requireAuth, authorize('school_admin', 'dos')
   res.status(201).json({ id: result.insertId, message: 'Timetable created.' });
 });
 
-app.put('/api/school-timetables/:id', requireAuth, authorize('school_admin', 'dos'), async (req, res) => {
+app.put('/api/school-timetables/:id', requireAuth, authorize('school_admin', 'school_director', 'dos'), async (req, res) => {
   const schoolId = timetableSchoolId(req.user);
   const id = Number(req.params.id);
   if (!schoolId) return res.status(403).json({ error: 'This account is not linked to a school timetable.' });
@@ -6799,7 +6903,7 @@ app.put('/api/school-timetables/:id', requireAuth, authorize('school_admin', 'do
   res.json({ message: 'Timetable updated.' });
 });
 
-app.delete('/api/school-timetables/:id', requireAuth, authorize('school_admin', 'dos'), async (req, res) => {
+app.delete('/api/school-timetables/:id', requireAuth, authorize('school_admin', 'school_director', 'dos'), async (req, res) => {
   const schoolId = timetableSchoolId(req.user);
   const id = Number(req.params.id);
   if (!schoolId) return res.status(403).json({ error: 'This account is not linked to a school timetable.' });
@@ -6834,7 +6938,7 @@ app.get('/api/timetable', requireAuth, authorize('school_admin', 'school_directo
   res.json({ timetable: rows });
 });
 
-app.post('/api/timetable', requireAuth, authorize('school_admin', 'dos'), async (req, res) => {
+app.post('/api/timetable', requireAuth, authorize('school_admin', 'school_director', 'dos'), async (req, res) => {
   const ids = ['classId', 'subjectId', 'teacherId'].map((key) => Number(req.body?.[key]));
   const day = Number(req.body?.dayOfWeek);
   const startsAt = String(req.body?.startsAt || '');

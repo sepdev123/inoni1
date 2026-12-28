@@ -231,9 +231,12 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
     const [matches] = await runWithSchoolContext({ platformAdmin: true }, () => pool.query(`
       SELECT student.id, student.full_name AS fullName,
         student.admission_number AS admissionNumber, student.class_name AS className,
-        school.id AS schoolId, school.school_name AS schoolName, school.school_code AS schoolCode
+        COALESCE(NULLIF(student.photo_key, ''), NULLIF(student_user.photo_key, '')) AS photoKey,
+        school.id AS schoolId, school.school_name AS schoolName, school.school_code AS schoolCode,
+        school.logo_url AS logoUrl, school.address, school.phone, school.email
       FROM students student
       JOIN schools school ON school.id = student.school_id
+      LEFT JOIN users student_user ON student_user.id = student.user_id
       WHERE student.status = 'active' AND school.status = 'active'
         AND student.admission_number = ?
         AND (? = '' OR school.school_code = ?)
@@ -245,12 +248,21 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
       return { error: 'This admission number is used by more than one school. Open the school’s payment page or contact the school for help.', status: 409 };
     }
     const match = matches[0];
-    const school = { id: Number(match.schoolId), schoolName: match.schoolName, schoolCode: match.schoolCode };
+    const school = {
+      id: Number(match.schoolId),
+      schoolName: match.schoolName,
+      schoolCode: match.schoolCode,
+      logoUrl: match.logoUrl,
+      address: match.address,
+      phone: match.phone,
+      email: match.email,
+    };
     const student = {
       id: match.id,
       fullName: match.fullName,
       admissionNumber: match.admissionNumber,
       className: match.className,
+      photoKey: match.photoKey,
     };
     return runWithSchoolContext({ schoolId: school.id, authenticated: false }, () => callback(school, student));
   }
@@ -531,8 +543,20 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
       const products = category ? [category] : SCHOOL_PAYMENT_CATEGORIES;
       const balances = await Promise.all(products.map((key) => getProductBalance(student, school.id, key)));
       return res.json({
-        school: { schoolName: school.schoolName, schoolCode: school.schoolCode },
-        student: { fullName: student.fullName, admissionNumber: student.admissionNumber, className: student.className },
+        school: {
+          schoolName: school.schoolName,
+          schoolCode: school.schoolCode,
+          logoUrl: school.logoUrl,
+          address: school.address,
+          phone: school.phone,
+          email: school.email,
+        },
+        student: {
+          fullName: student.fullName,
+          admissionNumber: student.admissionNumber,
+          className: student.className,
+          photoKey: student.photoKey,
+        },
         balances,
       });
     }).then((result) => {
@@ -545,7 +569,14 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
     req.body?.studentNumber,
     req.body?.schoolCode,
     async (school, student) => res.json({
-      school: { schoolName: school.schoolName, schoolCode: school.schoolCode },
+      school: {
+        schoolName: school.schoolName,
+        schoolCode: school.schoolCode,
+        logoUrl: school.logoUrl,
+        address: school.address,
+        phone: school.phone,
+        email: school.email,
+      },
       student,
       currency: 'RWF',
     }),
@@ -642,7 +673,8 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
     return withPublicSchool(req.body?.schoolCode, async (school) => {
       const [transactions] = await pool.query(`
         SELECT id, category, amount, currency, status, provider_description AS description,
-          payment_reference AS reference, initiated_at AS initiatedAt, completed_at AS completedAt
+          provider_status AS providerStatus, payment_reference AS reference,
+          initiated_at AS initiatedAt, completed_at AS completedAt
         FROM mobile_payment_transactions
         WHERE id = ?::UUID AND school_id = ? AND parent_id IS NULL
           AND public_status_token_hash = ?`,
@@ -654,8 +686,58 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
         transaction.status = 'review_required';
         transaction.description ||= 'We could not confirm the payment result. Contact the school before retrying.';
       }
+      const providerStatus = String(transaction.providerStatus || '').toUpperCase();
+      if (['CANCELLED', 'CANCELED', 'REJECTED', 'DECLINED', 'FAILED', 'FAILURE'].includes(providerStatus)) {
+        transaction.status = 'failed';
+        transaction.description ||= 'The payment was cancelled or rejected. No receipt is available.';
+      }
       transaction.transactionId = transaction.id;
       return res.json({ transaction });
+    }).then((result) => {
+      if (result?.error) return res.status(result.status).json({ error: result.error });
+      return undefined;
+    });
+  });
+
+  router.post('/public/receipts', async (req, res) => {
+    const phoneNumber = normalizePhoneNumber(req.body?.phoneNumber);
+    if (!phoneNumber) return res.status(400).json({ error: 'Enter a valid Rwanda mobile-money phone number.' });
+    return withPublicStudent(req.body?.studentNumber, req.body?.schoolCode, async (school, student) => {
+      const [transactions] = await pool.query(`
+        SELECT id, category, amount, currency, status, phone_number AS phoneNumber,
+          payment_reference AS reference, initiated_at AS initiatedAt,
+          completed_at AS completedAt
+        FROM mobile_payment_transactions
+        WHERE school_id = ? AND student_id = ? AND parent_id IS NULL AND status = 'successful'
+        ORDER BY COALESCE(completed_at, initiated_at) DESC`,
+      [school.id, student.id]);
+      const receipts = transactions
+        .filter((transaction) => normalizePhoneNumber(transaction.phoneNumber) === phoneNumber)
+        .map((transaction) => ({
+          id: transaction.id,
+          category: transaction.category,
+          categoryLabel: PRODUCTS[transaction.category]?.label || transaction.category,
+          amount: transaction.amount,
+          currency: transaction.currency,
+          reference: transaction.reference,
+          paymentReference: transaction.reference,
+          initiatedAt: transaction.initiatedAt,
+          completedAt: transaction.completedAt,
+          status: 'successful',
+          transactionId: transaction.id,
+        }));
+      return res.json({
+        school: {
+          schoolName: school.schoolName,
+          schoolCode: school.schoolCode,
+          logoUrl: school.logoUrl,
+          address: school.address,
+          phone: school.phone,
+          email: school.email,
+        },
+        student,
+        receipts,
+      });
     }).then((result) => {
       if (result?.error) return res.status(result.status).json({ error: result.error });
       return undefined;

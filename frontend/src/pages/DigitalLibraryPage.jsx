@@ -29,7 +29,7 @@ export default function DigitalLibraryPage({ user, onBack, embedded = false }) {
   }, []);
 
   useEffect(() => {
-    void loadBooks();
+    void Promise.resolve().then(loadBooks);
   }, [loadBooks]);
 
   useEffect(() => () => {

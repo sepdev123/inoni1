@@ -33,15 +33,12 @@ export default function CompetenciesTab({ subject, user }) {
 
     useEffect(() => {
         if (!studentId) {
-            setItems([]);
             return;
         }
 
         let active = true;
         const loadCompetencies = async () => {
             try {
-                setLoading(true);
-                setError('');
                 const { data } = await api.get(`/grades?studentId=${studentId}`);
                 const ranked = (data.grades || [])
                     .filter((grade) => String(grade.subject) === String(subject?.subjectName) || String(grade.subjectId || '') === String(subject?.subjectId ?? subject?.id ?? ''))
@@ -71,7 +68,7 @@ export default function CompetenciesTab({ subject, user }) {
         return <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">{error}</div>;
     }
 
-    if (!items.length) {
+    if (!studentId || !items.length) {
         return <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-4 text-sm text-slate-500">No assessments or tests above 70% have been recorded yet for this subject.</div>;
     }
 

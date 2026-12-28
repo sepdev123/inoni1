@@ -49,8 +49,6 @@ export default function SchoolSettlementManagementPage({ onExit }) {
   const [settlementPeriod, setSettlementPeriod] = useState({ periodStart: monthStart, periodEnd: currentDate });
 
   const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
     try {
       const [dashboardResult, accountsResult, historyResult] = await Promise.all([
         api.get('/platform-admin/settlements/dashboard'),
@@ -67,7 +65,25 @@ export default function SchoolSettlementManagementPage({ onExit }) {
     }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      api.get('/platform-admin/settlements/dashboard'),
+      api.get('/platform-admin/settlements/accounts'),
+      api.get('/platform-admin/settlements/history'),
+    ]).then(([dashboardResult, accountsResult, historyResult]) => {
+      if (active) {
+        setDashboard(dashboardResult.data);
+        setAccounts(accountsResult.data.accounts || []);
+        setSettlements(historyResult.data.settlements || []);
+      }
+    }).catch((requestError) => {
+      if (active) setError(requestError.response?.data?.error || 'Unable to load school settlement data.');
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, []);
 
   const selectedSchoolData = dashboard.schools.find((school) => Number(school.schoolId) === Number(selectedSchool));
   const schoolsByBalance = useMemo(
@@ -82,6 +98,7 @@ export default function SchoolSettlementManagementPage({ onExit }) {
     setError('');
     try {
       await action();
+      setLoading(true);
       await load();
       setPage(successPage);
       return true;
@@ -185,7 +202,7 @@ export default function SchoolSettlementManagementPage({ onExit }) {
           <select aria-label="Settlement section" value={page} onChange={(event) => setPage(event.target.value)} className="max-w-36 rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs lg:hidden">
             {navigation.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
-          <button type="button" onClick={() => void load()} disabled={loading} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold hover:border-cyan-500 disabled:opacity-60"><RefreshCw size={14} className={loading ? 'animate-spin' : ''} />Refresh</button>
+          <button type="button" onClick={() => { setLoading(true); setError(''); void load(); }} disabled={loading} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold hover:border-cyan-500 disabled:opacity-60"><RefreshCw size={14} className={loading ? 'animate-spin' : ''} />Refresh</button>
         </div>
       </header>
       <div className="mx-auto max-w-[1500px] space-y-5 p-4 sm:p-7">

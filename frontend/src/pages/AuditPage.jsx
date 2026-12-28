@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Activity, ArrowLeft, Clock3, LogIn, LogOut, Users } from 'lucide-react';
+import { Activity, ArrowLeft, LogIn, Users } from 'lucide-react';
 import MetricCard from '../components/MetricCard';
 import api from '../lib/api';
 import roleDisplayName from '../lib/roleDisplayName';

@@ -347,7 +347,21 @@ function SdmsDashboardSection() {
       setError(requestError.response?.data?.error || 'Unable to load SDMS statistics.');
     } finally { setLoading(false); }
   }
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      api.get('/platform-admin/sdms/overview'),
+      api.get('/platform-admin/sdms/categories'),
+    ]).then(([{ data: overviewData }, { data: categoryData }]) => {
+      if (active) {
+        setData({ ...overviewData, catalog: (categoryData.categories || []).filter((category) => category.isActive) });
+        setSchoolCount(Number(overviewData.totalSchools || 0));
+      }
+    }).catch((requestError) => {
+      if (active) setError(requestError.response?.data?.error || 'Unable to load SDMS statistics.');
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
 
   const categoryStats = new Map(data.categories.map((category) => [category.categoryCode, category]));
   const charts = [
@@ -418,7 +432,19 @@ function PlatformSalarySection({ section }) {
     } catch (requestError) { setError(requestError.response?.data?.error || 'Unable to load salary platform data.'); }
     finally { setLoading(false); }
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    api.get('/payroll/platform/overview')
+      .then(({ data: response }) => {
+        if (active) {
+          setData(response);
+          setAmount(String(response.commission?.amount ?? 500));
+        }
+      })
+      .catch((requestError) => { if (active) setError(requestError.response?.data?.error || 'Unable to load salary platform data.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
 
   async function saveCommission(event) {
     event.preventDefault(); setBusy(true); setError(''); setNotice('');
@@ -497,7 +523,19 @@ function SdmsManagementSection({ mode }) {
     } catch (requestError) { setError(requestError.response?.data?.error || 'Unable to load the school list.'); }
     finally { setLoading(false); }
   }, [search, schoolPage, schoolPageSize]);
-  useEffect(() => { void loadSchools(); }, [loadSchools]);
+  useEffect(() => {
+    let active = true;
+    api.get('/platform-admin/sdms/schools', { params: { search, page: schoolPage, pageSize: schoolPageSize } })
+      .then(({ data }) => {
+        if (active) {
+          setSchools(data.schools || []);
+          setSchoolTotal(Number(data.total || 0));
+        }
+      })
+      .catch((requestError) => { if (active) setError(requestError.response?.data?.error || 'Unable to load the school list.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [search, schoolPage, schoolPageSize]);
 
   async function selectSchool(schoolId) {
     setSelectedId(String(schoolId)); setDetail(null); setConfiguration(null); setError(''); setNotice('');
@@ -686,7 +724,28 @@ function FinanceSection({ category }) {
     }
   }, [category, appliedFilters, page, pageSize, schoolPage, schoolSearch]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    const currentRequestId = ++requestId.current;
+    const categoryParams = category ? { category } : {};
+    Promise.all([
+      api.get('/platform-admin/finance/summary', { params: categoryParams }),
+      api.get('/platform-admin/finance/payments', { params: { ...categoryParams, ...appliedFilters, page, pageSize } }),
+      api.get('/platform-admin/finance/schools', { params: { ...categoryParams, search: schoolSearch, page: schoolPage, pageSize: 20 } }),
+    ]).then(([summaryResult, paymentResult, schoolResult]) => {
+      if (active && currentRequestId === requestId.current) {
+        setSummary(summaryResult.data);
+        setPayments(paymentResult.data);
+        setSchools(schoolResult.data);
+        setError('');
+      }
+    }).catch((requestError) => {
+      if (active && currentRequestId === requestId.current) setError(requestError.response?.data?.error || 'Unable to load platform finance records.');
+    }).finally(() => {
+      if (active && currentRequestId === requestId.current) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [category, appliedFilters, page, pageSize, schoolPage, schoolSearch]);
   const refresh = () => { setLoading(true); setError(''); void load(); };
   const changePage = (nextPage) => { setLoading(true); setError(''); setPage(nextPage); };
   const changeSchoolPage = (nextPage) => { setLoading(true); setError(''); setSchoolPage(nextPage); };
@@ -868,7 +927,14 @@ function DashboardSection({ onSection }) {
     catch (requestError) { setError(requestError.response?.data?.error || 'Unable to load the platform overview.'); }
     finally { setLoading(false); }
   }
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    let active = true;
+    api.get('/platform-admin/dashboard')
+      .then((response) => { if (active) setData({ ...emptyDashboard, ...response.data }); })
+      .catch((requestError) => { if (active) setError(requestError.response?.data?.error || 'Unable to load the platform overview.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
   const metrics = [
     ['Registered schools', data.schools.total, Building2, 'cyan', 'schools'],
     ['Active schools', data.schools.active, CheckCircle2, 'emerald', 'schools'],
@@ -1026,7 +1092,14 @@ function SchoolsSection({ applicationsOnly = false }) {
     } catch (requestError) { setError(requestError.response?.data?.error || 'Unable to load schools.'); }
     finally { setLoading(false); }
   }
-  useEffect(() => { load(); }, [search, status, province, district, sort, page, pageSize]);
+  useEffect(() => {
+    let active = true;
+    api.get('/platform-admin/schools', { params: { search, status, province, district, sort, page, pageSize } })
+      .then((response) => { if (active) setData(response.data); })
+      .catch((requestError) => { if (active) setError(requestError.response?.data?.error || 'Unable to load schools.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [search, status, province, district, sort, page, pageSize]);
 
   async function changeStatus(school, nextStatus) {
     let reason = '';
@@ -1265,23 +1338,34 @@ function SdmsAddRemoveSection() {
 
   useEffect(() => {
     let active = true;
-    loadCategories()
+    api.get('/platform-admin/sdms/categories')
+      .then(({ data }) => {
+        if (!active) return;
+        const items = data.categories || [];
+        setCategories(items);
+        setClassForm((current) => ({
+          ...current,
+          categoryCode: items.some((category) => category.isActive && category.categoryCode === current.categoryCode)
+            ? current.categoryCode : items.find((category) => category.isActive)?.categoryCode || '',
+        }));
+      })
       .catch((requestError) => {
         if (active) setError(requestError.response?.data?.error || requestError.message || 'Unable to load Add & Remove data.');
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [loadCategories]);
+  }, []);
 
   useEffect(() => {
     let active = true;
-    loadSchools()
+    api.get('/platform-admin/sdms/schools', { params: { search: schoolSearch, page: 1, pageSize: 50 } })
+      .then(({ data }) => { if (active) setSchools(data.schools || []); })
       .catch((requestError) => {
         if (active) setError(requestError.response?.data?.error || requestError.message || 'Unable to load the school list.');
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [loadSchools]);
+  }, [schoolSearch]);
 
   useEffect(() => {
     let active = true;
@@ -1504,7 +1588,13 @@ function PendingSdmsApprovals() {
     }
   }
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    let active = true;
+    api.get('/sdms/pending-classes')
+      .then(({ data }) => { if (active) setClasses(data.classes || []); })
+      .catch((requestError) => { if (active) setError(requestError.response?.data?.error || 'Unable to load pending class suffixes.'); });
+    return () => { active = false; };
+  }, []);
 
   async function approve(item) {
     setBusyId(item.id); setError(''); setNotice('');
@@ -1697,7 +1787,14 @@ function UsersSection() {
     catch (requestError) { setError(requestError.response?.data?.error || 'Unable to load platform users.'); }
     finally { setLoading(false); }
   }
-  useEffect(() => { load(); }, [search, role, schoolId, page, pageSize]);
+  useEffect(() => {
+    let active = true;
+    api.get('/platform-admin/users', { params: { search, role, schoolId, page, pageSize } })
+      .then((response) => { if (active) setData(response.data); })
+      .catch((requestError) => { if (active) setError(requestError.response?.data?.error || 'Unable to load platform users.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [search, role, schoolId, page, pageSize]);
   async function toggleStatus(person) {
     const action = person.isActive ? 'deactivate' : 'activate';
     if (!window.confirm(`Are you sure you want to ${action} ${person.fullName}?`)) return;
@@ -1764,7 +1861,14 @@ function ReportsSection() {
     catch (requestError) { setError(requestError.response?.data?.error || 'Unable to load platform reports.'); }
     finally { setLoading(false); }
   }, [appliedFilters]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    api.get('/platform-admin/reports', { params: appliedFilters })
+      .then((response) => { if (active) setData(response.data); })
+      .catch((requestError) => { if (active) setError(requestError.response?.data?.error || 'Unable to load platform reports.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [appliedFilters]);
   function exportCsv() {
     if (!data) return;
     const rows = [['Report', 'Name', 'Total'], ...Object.entries(data.summary).map(([name, total]) => ['School summary', name, total]), ...data.schoolsByProvince.map((item) => ['Schools by province', item.name, item.total]), ...data.schoolsByDistrict.map((item) => ['Schools by district', item.name, item.total]), ...data.usersByRole.map((item) => ['Users by role', item.role, item.total]), ...data.registrationTrend.map((item) => ['Registration trend', item.month, item.total])];
@@ -1817,7 +1921,21 @@ function NotificationsSection() {
     catch (requestError) { setError(requestError.response?.data?.error || 'Unable to load platform notifications.'); }
     finally { setLoading(false); }
   }
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      api.get('/platform-admin/notifications'),
+      api.get('/platform-admin/schools', { params: { pageSize: 50 } }),
+    ]).then(([history, schoolList]) => {
+      if (active) {
+        setItems(history.data.notifications);
+        setSchools(schoolList.data.schools);
+      }
+    }).catch((requestError) => {
+      if (active) setError(requestError.response?.data?.error || 'Unable to load platform notifications.');
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
   async function submit(event) {
     event.preventDefault(); setBusy(true); setError(''); setNotice('');
     try {
@@ -1845,7 +1963,14 @@ function AuditSection() {
     catch (requestError) { setError(requestError.response?.data?.error || 'Unable to load audit records.'); }
     finally { setLoading(false); }
   }
-  useEffect(() => { load(); }, [page, pageSize, search]);
+  useEffect(() => {
+    let active = true;
+    api.get('/platform-admin/audit', { params: { page, pageSize, search } })
+      .then((response) => { if (active) setData(response.data); })
+      .catch((requestError) => { if (active) setError(requestError.response?.data?.error || 'Unable to load audit records.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [page, pageSize, search]);
   return <div className="space-y-5"><div><p className="text-xs font-bold uppercase tracking-wider text-cyan-800">Read-only record</p><h2 className="mt-2 font-display text-2xl font-black">Administrative audit logs</h2></div>{error && <ErrorBox message={error} onRetry={load} />}<div className="flex flex-wrap gap-3 rounded-2xl border border-slate-200 bg-white p-4"><label className="relative min-w-56 flex-1"><Search size={15} className="absolute left-3 top-3 text-slate-400" /><input aria-label="Search action, actor, resource or school" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Search action, actor, resource or school" className="w-full rounded-xl border border-slate-200 py-2.5 pl-9 pr-3 text-xs outline-none focus:border-cyan-600" /></label><select aria-label="Audit rows per page" value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }} className="rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-semibold text-slate-600"><option value={5}>5 rows</option><option value={10}>10 rows</option><option value={20}>20 rows</option></select></div><div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">{loading ? <Loading /> : data.entries.length ? <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-xs"><thead className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500"><tr>{['When', 'Actor', 'Action', 'Resource', 'School', 'Details'].map((item) => <th key={item} className="px-4 py-3">{item}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{data.entries.map((entry) => <tr key={entry.id}><td className="px-4 py-3">{dateTime(entry.createdAt)}</td><td className="px-4 py-3">{entry.actorName || `User ${entry.actorId || 'removed'}`}</td><td className="px-4 py-3 font-bold">{entry.action}</td><td className="px-4 py-3">{entry.resourceType} {entry.resourceId || ''}</td><td className="px-4 py-3">{entry.schoolName || '—'}</td><td className="max-w-64 truncate px-4 py-3 text-slate-500">{JSON.stringify(entry.metadata || {})}</td></tr>)}</tbody></table></div> : <EmptyState title={search ? 'No matching audit records found' : 'No administrative activity yet'} />}{!loading && data.total > data.pageSize && <Paginator page={page} pageSize={data.pageSize} total={data.total} onChange={setPage} />}</div></div>;
 }
 

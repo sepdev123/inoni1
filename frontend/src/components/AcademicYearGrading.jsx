@@ -120,7 +120,9 @@ export default function AcademicYearGrading({ role }) {
             }));
         });
         socket.connect();
-        refreshPendingCount();
+        listPendingMarks()
+            .then((pendingMarks) => setPendingCount(pendingMarks.length))
+            .catch((storeError) => setError(storeError.message));
         const timers = timersRef.current;
         return () => {
             mounted = false;
@@ -165,25 +167,23 @@ export default function AcademicYearGrading({ role }) {
         return () => { mounted = false; };
     }, [classId, yearId]);
 
-    const loadGradebook = useCallback(async () => {
-        if (!classId || !subjectId || !yearId) {
-            return;
-        }
-        try {
-            const { data } = await api.get('/grading/gradebook', {
-                params: { classId, subjectId, academicYearId: yearId, term },
-            });
+    useEffect(() => {
+        if (!classId || !subjectId || !yearId) return undefined;
+        let mounted = true;
+        api.get('/grading/gradebook', {
+            params: { classId, subjectId, academicYearId: yearId, term },
+        }).then(({ data }) => {
+            if (!mounted) return;
             setGradebook(data);
             setAssessmentId((current) => data.assessments.some((assessment) => String(assessment.id) === current)
                 ? current
                 : String(data.assessments[0]?.id || ''));
             setError('');
-        } catch (requestError) {
-            setError(requestError.response?.data?.error || 'Unable to load the gradebook.');
-        }
+        }).catch((requestError) => {
+            if (mounted) setError(requestError.response?.data?.error || 'Unable to load the gradebook.');
+        });
+        return () => { mounted = false; };
     }, [classId, subjectId, term, yearId]);
-
-    useEffect(() => { loadGradebook(); }, [loadGradebook]);
 
     useEffect(() => {
         const socket = socketRef.current;

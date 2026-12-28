@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, ArrowLeft, ArrowUp, Brain, CheckCircle2, Eye, EyeOff, FilePlus, ListChecks, Loader2, Mic, MicOff, Plus, Sparkles, X, XCircle } from 'lucide-react';
 import api, { API_BASE_URL } from '../lib/api';
+import { AI_ENGINE_URL } from '../lib/aiEngine';
 import BookIllustration from '../components/BookIllustration';
 import PredictiveInsightsSection from './PredictiveInsightsSection';
 
-const AI_ENGINE_URL = import.meta.env.VITE_AI_ENGINE_URL || 'http://localhost:8001';
 const REQUEST_TIMEOUT_MS = 12000;
 const GENERATION_TIMEOUT_MS = 120000;
 const questionTypes = [
@@ -78,9 +78,11 @@ export default function AIEnginePage({ user, activePage = 'ai-engine', onBack, o
         setTrainingMessage('Question edit saved locally. Review it, then train the approved version.');
     };
 
-    const checkHealth = async () => {
-        setStatus('checking');
-        setError('');
+    const checkHealth = async (showChecking = true) => {
+        if (showChecking) {
+            setStatus('checking');
+            setError('');
+        }
         const controller = new AbortController();
         const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
         try {
@@ -102,7 +104,7 @@ export default function AIEnginePage({ user, activePage = 'ai-engine', onBack, o
     };
 
     useEffect(() => {
-        checkHealth();
+        void Promise.resolve().then(() => checkHealth(false));
     }, []);
 
     const totalRequested = useMemo(() => Object.values(counts).reduce((sum, count) => sum + Number(count || 0), 0), [counts]);

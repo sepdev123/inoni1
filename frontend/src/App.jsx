@@ -9,6 +9,7 @@ const AttendancePage = lazy(() => import('./pages/AttendancePage'));
 const AIEnginePage = lazy(() => import('./pages/AIEnginePage'));
 const AcademicYearPage = lazy(() => import('./pages/AcademicYearPage'));
 const AccountantDashboardPage = lazy(() => import('./pages/AccountantDashboardPage'));
+const BudgetMasterPage = lazy(() => import('./pages/money_in/BudgetMasterPage'));
 const ClientHomePage = lazy(() => import('./pages/clientView/ClientHomePage'));
 const AboutPage = lazy(() => import('./pages/clientView/AboutPage'));
 const AcademicsPage = lazy(() => import('./pages/clientView/AcademicsPage'));
@@ -263,13 +264,18 @@ function AppContent() {
 		if (verifiedReportCode) setRoute({ page: 'payment-category-change', subject: '', unit: '' });
 		else navigate('overview');
 	}
-	function logout() {
-		api.post('/audit/logout').catch(() => { });
-		localStorage.removeItem('fkams_token');
-		localStorage.removeItem('fkams_user');
-		setUser(null);
-		navigate('overview');
-		returnToPortal();
+	async function logout() {
+		try {
+			await api.post('/audit/logout');
+		} catch {
+			// Clear local credentials even if the server cannot be reached.
+		} finally {
+			localStorage.removeItem('fkams_token');
+			localStorage.removeItem('fkams_user');
+			setUser(null);
+			navigate('overview');
+			returnToPortal();
+		}
 	}
 	function updateUser(nextUser) {
 		const normalizedUser = normalizeUserRole(nextUser);
@@ -566,4 +572,3 @@ function AppContent() {
 export default function App() {
 	return <Suspense fallback={<AfricaLoadingScreen />}><AppContent /></Suspense>;
 }
-import BudgetMasterPage from './pages/money_in/BudgetMasterPage';

@@ -45,7 +45,7 @@ export default function SdmsWorkspacePage({ activePage, onNavigate }) {
     }
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { void Promise.resolve().then(load); }, []);
   useEffect(() => {
     if (!selectedClassId) return undefined;
     let active = true;

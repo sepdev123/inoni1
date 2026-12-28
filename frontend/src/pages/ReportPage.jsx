@@ -192,8 +192,8 @@ function ReportMetric({ icon: Icon, label, value, detail, tone }) {
 
 function DosReportEditor({ student, onBack }) {
     const [report, setReport] = useState(null); const [subjects, setSubjects] = useState([]); const [term, setTerm] = useState('Term 1'); const [academicYear, setAcademicYear] = useState(student.academicYear || '2025 / 2026'); const [subjectId, setSubjectId] = useState(''); const [score, setScore] = useState(''); const [maxScore, setMaxScore] = useState('100'); const [saving, setSaving] = useState(false); const [message, setMessage] = useState('');
-    const load = async () => { const [reportResponse, subjectsResponse] = await Promise.all([api.get(`/students/${student.id}/report`), api.get('/dos/report-subjects')]); setReport(reportResponse.data); setTerm(reportResponse.data.term || 'Term 1'); setAcademicYear(reportResponse.data.student?.academicYear || academicYear); setSubjects(subjectsResponse.data.subjects || []); };
-    useEffect(() => { load().catch((requestError) => setMessage(requestError.response?.data?.error || 'Unable to load report.')); }, [student.id]);
+    const load = useCallback(async () => { const [reportResponse, subjectsResponse] = await Promise.all([api.get(`/students/${student.id}/report`), api.get('/dos/report-subjects')]); setReport(reportResponse.data); setTerm(reportResponse.data.term || 'Term 1'); setAcademicYear((current) => reportResponse.data.student?.academicYear || current); setSubjects(subjectsResponse.data.subjects || []); }, [student.id]);
+    useEffect(() => { void Promise.resolve().then(load).catch((requestError) => setMessage(requestError.response?.data?.error || 'Unable to load report.')); }, [load]);
     const saveSettings = async () => { setSaving(true); try { await api.put(`/dos/reports/${student.id}/settings`, { term, academicYear }); setMessage('Report settings saved.'); await load(); } catch (requestError) { setMessage(requestError.response?.data?.error || 'Unable to save settings.'); } finally { setSaving(false); } };
     const addSubject = async (event) => { event.preventDefault(); setSaving(true); try { await api.post('/grades', { studentId: student.id, subjectId: Number(subjectId), score: Number(score), maxScore: Number(maxScore), assessmentName: `${term} report` }); setMessage('Subject added to report.'); setSubjectId(''); setScore(''); await load(); } catch (requestError) { setMessage(requestError.response?.data?.error || 'Unable to add subject.'); } finally { setSaving(false); } };
     const removeSubject = async (id) => { if (!window.confirm('Remove this subject and all its report marks?')) return; setSaving(true); try { await api.delete(`/dos/reports/${student.id}/subjects/${id}`); setMessage('Subject removed from report.'); await load(); } catch (requestError) { setMessage(requestError.response?.data?.error || 'Unable to remove subject.'); } finally { setSaving(false); } };
@@ -249,7 +249,7 @@ function StudentReportCard({ student, term = 'Term 1', grades: initialGrades, at
             setLoadError(requestError.response?.data?.error || 'Unable to load report card data.');
         }
     }, [initialGrades, student.id]);
-    useEffect(() => { load(); }, [load]);
+    useEffect(() => { void Promise.resolve().then(load); }, [load]);
     const grades = data.grades || [];
     const subjects = Object.values(grades.reduce((all, grade) => { const current = all[grade.subject] || { subject: grade.subject, score: 0, maxScore: 0 }; current.score += Number(grade.score || 0); current.maxScore += Number(grade.maxScore || 0); all[grade.subject] = current; return all; }, {})).map((row) => ({ ...row, average: row.maxScore ? (row.score / row.maxScore) * 100 : 0 }));
     const totalScore = subjects.reduce((sum, row) => sum + row.score, 0); const totalMax = subjects.reduce((sum, row) => sum + row.maxScore, 0); const overall = totalMax ? (totalScore / totalMax) * 100 : 0;

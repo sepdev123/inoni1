@@ -68,8 +68,34 @@ export default function SchoolFeesPage({ user, t, onBack, initialTab = 'payments
     }, [canManage, feeForm.academicYear, isParent]);
 
     useEffect(() => {
-        void load(false);
-    }, [load]);
+        let active = true;
+        const requests = [api.get('/finance/invoices'), api.get('/finance/payments')];
+        if (canManage || isParent) {
+            requests.push(api.get('/finance/fee-settings', { params: { academicYear: feeForm.academicYear } }));
+        }
+        if (canManage) requests.push(api.get('/finance/expenses'), api.get('/finance/budgets'));
+        Promise.all(requests).then((responses) => {
+            if (!active) return;
+            setInvoices(responses[0].data.invoices || []);
+            setPayments(responses[1].data.payments || []);
+            if (canManage || isParent) {
+                const settings = responses[2].data.settings || [];
+                setFeeSettings(Object.fromEntries(settings.map((setting) => [setting.className, {
+                    amount: Number(setting.amount),
+                    academicYear: setting.academicYear,
+                }])));
+            }
+            if (canManage) {
+                setExpenses(responses[3].data.expenses || []);
+                setBudgets(responses[4].data.budgets || []);
+            }
+        }).catch((requestError) => {
+            if (active) setError(requestError.response?.data?.error || 'Unable to load finance records.');
+        }).finally(() => {
+            if (active) setLoading(false);
+        });
+        return () => { active = false; };
+    }, [canManage, feeForm.academicYear, isParent]);
 
     useEffect(() => {
         if (canManage || isParent) {

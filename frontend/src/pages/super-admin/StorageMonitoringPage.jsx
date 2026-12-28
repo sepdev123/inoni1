@@ -87,7 +87,14 @@ function StorageDashboard() {
     } catch (requestError) { setError(requestError.response?.data?.error || 'Unable to load storage monitoring data.'); }
     finally { setLoading(false); }
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    api.get('/platform-admin/storage/overview')
+      .then(({ data: overview }) => { if (active) setData(overview); })
+      .catch((requestError) => { if (active) setError(requestError.response?.data?.error || 'Unable to load storage monitoring data.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
 
   const summary = data?.summary || {};
   const currentRows = data?.analytics?.[period] || [];
@@ -140,7 +147,13 @@ function StorageLimitSettings() {
       setSchools(await loadStorageSchools(search));
     } catch (requestError) { setError(requestError.response?.data?.error || 'Unable to load school storage policies.'); }
   }, [search]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    loadStorageSchools(search)
+      .then((nextSchools) => { if (active) setSchools(nextSchools); })
+      .catch((requestError) => { if (active) setError(requestError.response?.data?.error || 'Unable to load school storage policies.'); });
+    return () => { active = false; };
+  }, [search]);
   function choose(school) {
     setSelected(school); setLimit(school.limitBytes ? (Number(school.limitBytes) / (1024 ** 3)).toFixed(2) : '');
     setRate(school.pricePerGb ?? ''); setIsActive(Boolean(school.isActive)); setNotice(''); setError('');
@@ -184,7 +197,14 @@ function IncludedInfo() {
     catch (requestError) { setError(requestError.response?.data?.error || 'Unable to load storage inclusion settings.'); }
     finally { setLoading(false); }
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    api.get('/platform-admin/storage/included-categories')
+      .then(({ data }) => { if (active) setSelected(data.categories || []); })
+      .catch((requestError) => { if (active) setError(requestError.response?.data?.error || 'Unable to load storage inclusion settings.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
   function chooseAll(enabled) { setSelected(enabled ? categories.map(([id]) => id) : []); }
   async function save() {
     setBusy(true); setError(''); setNotice('');
@@ -213,7 +233,14 @@ function StorageIncome() {
     catch (requestError) { setError(requestError.response?.data?.error || 'Unable to load storage income.'); }
     finally { setLoading(false); }
   }, [period]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    api.get('/platform-admin/storage/income', { params: { period } })
+      .then(({ data: result }) => { if (active) setData(result); })
+      .catch((requestError) => { if (active) setError(requestError.response?.data?.error || 'Unable to load storage income.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [period]);
   const received = data?.received || [];
   const outstanding = data?.outstanding || [];
   const dates = [...new Set([...received, ...outstanding].map((item) => item.date))].sort();
@@ -247,7 +274,19 @@ function StoragePayments() {
     } catch (requestError) { setError(requestError.response?.data?.error || 'Unable to load storage payments.'); }
     finally { setLoading(false); }
   }, [search]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    api.get('/platform-admin/storage/payments', { params: { page: 1, pageSize: 50, search } })
+      .then(({ data }) => {
+        if (active) {
+          setPayments(data.payments || []);
+          setTotal(Number(data.total || 0));
+        }
+      })
+      .catch((requestError) => { if (active) setError(requestError.response?.data?.error || 'Unable to load storage payments.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [search]);
   const totalReceived = payments.reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
   return <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
     <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-100 p-4 sm:p-5"><div><h3 className="font-display text-lg font-bold">Storage payments received</h3></div><label className="relative block"><Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search school or reference" className="h-10 w-64 rounded-xl border border-slate-200 pl-9 pr-3 text-xs" /></label></div>
@@ -281,7 +320,14 @@ function StorageSupportAdmin() {
     catch (requestError) { setError(requestError.response?.data?.error || 'Unable to load support requests.'); }
     finally { setLoading(false); }
   }, []);
-  useEffect(() => { void loadSupport(); }, [loadSupport]);
+  useEffect(() => {
+    let active = true;
+    api.get('/platform-admin/storage/support')
+      .then(({ data }) => { if (active) setSupport(data.support || []); })
+      .catch((requestError) => { if (active) setError(requestError.response?.data?.error || 'Unable to load storage support content.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
   async function saveResource(event) {
     event.preventDefault(); setBusy(true); setError(''); setNotice('');
     try {
@@ -370,7 +416,13 @@ function BillingModal({ school, onClose, onSaved }) {
     try { const { data } = await api.get(`/platform-admin/storage/schools/${school.schoolId}`); setDetail(data); }
     catch (requestError) { setError(requestError.response?.data?.error || 'Unable to load school invoices.'); }
   }, [school.schoolId]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    api.get(`/platform-admin/storage/schools/${school.schoolId}`)
+      .then(({ data }) => { if (active) setDetail(data); })
+      .catch((requestError) => { if (active) setError(requestError.response?.data?.error || 'Unable to load school invoices.'); });
+    return () => { active = false; };
+  }, [school.schoolId]);
   async function recordPayment(event) {
     event.preventDefault(); if (!invoiceId) return;
     setBusy(true); setError('');
@@ -420,8 +472,19 @@ function StorageOptimization() {
       .finally(() => setLoading(false));
   }, []);
   useEffect(() => {
-    void loadOptimization();
-  }, [loadOptimization]);
+    let active = true;
+    if (!schoolId) return () => { active = false; };
+    api.get(`/platform-admin/storage/schools/${schoolId}/optimization`)
+      .then(({ data: result }) => {
+        if (active) {
+          setData(result);
+          setSelectedFiles({});
+        }
+      })
+      .catch((requestError) => { if (active) setError(requestError.response?.data?.error || 'Unable to analyze school storage.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [schoolId]);
   function toggleFile(file, kind) {
     setSelectedFiles((current) => {
       const next = { ...current };
@@ -504,8 +567,8 @@ function StorageHistory() {
       .finally(() => setLoading(false));
   }, []);
   useEffect(() => {
-    if (!schoolId) { setHistory([]); return; }
-    let active = true; setLoading(true); setError('');
+    if (!schoolId) return;
+    let active = true;
     api.get(`/platform-admin/storage/schools/${schoolId}/history`, { params: { period } })
       .then(({ data }) => { if (active) setHistory(data.history || []); })
       .catch((requestError) => { if (active) setError(requestError.response?.data?.error || 'Unable to load storage history.'); })
@@ -513,7 +576,7 @@ function StorageHistory() {
     return () => { active = false; };
   }, [schoolId, period]);
   const max = Math.max(1, ...history.map((item) => Number(item.usedBytes)));
-  return <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex flex-wrap items-end justify-between gap-3"><div><h3 className="font-display text-lg font-bold">Storage History</h3></div><div className="flex flex-wrap gap-2"><select aria-label="Select school" value={schoolId} onChange={(event) => setSchoolId(event.target.value)} className="rounded-xl border border-slate-200 px-3 py-2.5 text-xs"><option value="">Select a school</option>{schools.map((school) => <option key={school.schoolId} value={school.schoolId}>{school.schoolName}</option>)}</select><select aria-label="Storage history interval" value={period} onChange={(event) => setPeriod(event.target.value)} className="rounded-xl border border-slate-200 px-3 py-2.5 text-xs">{periods.map((item) => <option key={item} value={item}>{item}</option>)}</select></div></div>
+  return <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex flex-wrap items-end justify-between gap-3"><div><h3 className="font-display text-lg font-bold">Storage History</h3></div><div className="flex flex-wrap gap-2"><select aria-label="Select school" value={schoolId} onChange={(event) => { setError(''); setLoading(true); setSchoolId(event.target.value); }} className="rounded-xl border border-slate-200 px-3 py-2.5 text-xs"><option value="">Select a school</option>{schools.map((school) => <option key={school.schoolId} value={school.schoolId}>{school.schoolName}</option>)}</select><select aria-label="Storage history interval" value={period} onChange={(event) => { setError(''); setLoading(true); setPeriod(event.target.value); }} className="rounded-xl border border-slate-200 px-3 py-2.5 text-xs">{periods.map((item) => <option key={item} value={item}>{item}</option>)}</select></div></div>
     {error && <div className="mt-4"><ErrorNotice>{error}</ErrorNotice></div>}
     {!schoolId ? <div className="mt-5"><Empty title="Select a school" body="Choose a school and time interval to view its storage history." /></div> : loading ? <Loading /> : history.length ? <div className="mt-6 flex min-h-56 items-end gap-1 overflow-x-auto border-b border-slate-200 pb-2">{history.map((item) => <div key={item.date} title={`${dateLabel(item.date)} · ${gb(item.usedBytes)}`} className="flex min-w-6 flex-1 flex-col items-center justify-end gap-2"><div className="w-full max-w-10 rounded-t-md bg-gradient-to-t from-cyan-700 to-teal-400" style={{ height: `${Math.max(4, Number(item.usedBytes) * 180 / max)}px` }} /><span className="whitespace-nowrap text-[8px] text-slate-500">{dateLabel(item.date)}</span></div>)}</div> : <div className="mt-5"><Empty title="No history yet" body="A daily snapshot will appear after storage monitoring runs." /></div>}
   </section>;

@@ -224,8 +224,8 @@ function createPayrollRouter({
     router.get('/staff', requireAuth, authorize('school_admin', 'school_director', 'accountant'), async (req, res) => {
         const schoolId = getSchool(req, res);
         if (!schoolId) return;
-        const [staff] = await pool.query(`SELECT user.id, user.full_name AS "fullName", user.email,
-      user.role, setting.base_salary AS "baseSalary", setting.allowances,
+        const [staff] = await pool.query(`SELECT usr.id, usr.full_name AS "fullName", usr.email,
+      usr.role, setting.base_salary AS "baseSalary", setting.allowances,
       setting.savings_enabled AS "savingsEnabled", setting.savings_amount AS "savingsAmount",
       setting.manual_deduction AS "manualDeduction", setting.deduction_reason AS "deductionReason",
       setting.taxable_allowances AS "taxableAllowances", setting.tax_relief AS "taxRelief",
@@ -239,10 +239,10 @@ function createPayrollRouter({
       setting.payout_rail AS "payoutRail",
       setting.bank_name AS "bankName", setting.bank_account_name AS "bankAccountName",
       setting.bank_account_last4 AS "bankAccountLast4", (setting.id IS NOT NULL) AS "salaryConfigured"
-      FROM users user LEFT JOIN payroll_salary_settings setting
-        ON setting.user_id = user.id AND setting.school_id = user.school_id
-      WHERE user.school_id = ? AND user.is_active = TRUE AND user.role NOT IN ('student', 'parent', 'super_admin')
-      ORDER BY user.role, user.full_name`, [schoolId]);
+      FROM users usr LEFT JOIN payroll_salary_settings setting
+        ON setting.user_id = usr.id AND setting.school_id = usr.school_id
+      WHERE usr.school_id = ? AND usr.is_active = TRUE AND usr.role NOT IN ('student', 'parent', 'super_admin')
+      ORDER BY usr.role, usr.full_name`, [schoolId]);
         res.json({ staff });
     });
 
@@ -421,7 +421,7 @@ function createPayrollRouter({
             employeeClause = ' AND item.user_id = ?';
             params.push(req.user.sub);
         }
-        const [items] = await pool.query(`SELECT item.id, item.user_id AS "userId", user.full_name AS "fullName",
+        const [items] = await pool.query(`SELECT item.id, item.user_id AS "userId", usr.full_name AS "fullName",
       item.role, item.salary_amount AS salary, item.allowances, item.savings_amount AS savings,
       item.manual_deduction AS deduction, item.gross_amount AS gross, item.net_amount AS net,
       item.platform_fee AS "platformFee", item.bank_name AS "bankName",
@@ -436,7 +436,7 @@ function createPayrollRouter({
       item.bank_account_name AS "bankAccountName", item.bank_account_last4 AS "bankAccountLast4",
       item.bank_account_ciphertext AS "bankAccountCiphertext", item.bank_account_iv AS "bankAccountIv",
       item.bank_account_tag AS "bankAccountTag"
-      FROM payroll_run_items item JOIN users user ON user.id = item.user_id AND user.school_id = item.school_id
+      FROM payroll_run_items item JOIN users usr ON usr.id = item.user_id AND usr.school_id = item.school_id
       LEFT JOIN LATERAL (
         SELECT payout.status AS "payoutStatus", payout.provider_status AS "providerStatus",
           payout.failure_reason AS "payoutFailureReason", payout.submitted_at AS "payoutSubmittedAt"
@@ -444,7 +444,7 @@ function createPayrollRouter({
         WHERE payout.run_item_id = item.id AND payout.school_id = item.school_id
         ORDER BY payout.id DESC LIMIT 1
       ) payout ON TRUE
-      WHERE item.run_id = ? AND item.school_id = ?${employeeClause} ORDER BY user.role, user.full_name`, params);
+      WHERE item.run_id = ? AND item.school_id = ?${employeeClause} ORDER BY usr.role, usr.full_name`, params);
         const visibleItems = items.map((item) => {
             const { bankAccountCiphertext, bankAccountIv, bankAccountTag, ...visible } = item;
             if (canOperate(req.user.role) && run.status === 'approved' && item.bankAccountCiphertext) {
@@ -484,9 +484,9 @@ function createPayrollRouter({
       item.employee_maternity AS "employeeMaternity", item.employer_maternity AS "employerMaternity",
       item.employee_medical AS "employeeMedical", item.employer_medical AS "employerMedical",
       item.employee_cbhi AS "employeeCbhi", item.employer_cbhi AS "employerCbhi",
-      item.gross_amount AS gross, item.net_amount AS net, user.full_name AS "fullName", school.school_name AS "schoolName"
+      item.gross_amount AS gross, item.net_amount AS net, usr.full_name AS "fullName", school.school_name AS "schoolName"
       FROM payroll_run_items item JOIN payroll_runs run ON run.id = item.run_id AND run.school_id = item.school_id
-      JOIN users user ON user.id = item.user_id AND user.school_id = item.school_id
+      JOIN users usr ON usr.id = item.user_id AND usr.school_id = item.school_id
       JOIN schools school ON school.id = item.school_id
       WHERE item.run_id = ? AND item.school_id = ? AND item.user_id = ? AND run.status = 'paid' LIMIT 1`, [runId, schoolId, requestedUserId]);
         if (!payslip) return res.status(404).json({ error: 'Paid payslip not found.' });
@@ -524,12 +524,12 @@ function createPayrollRouter({
         const [[run]] = await pool.query(`SELECT period_month AS "periodMonth", scheduled_payment_date AS "scheduledPaymentDate", status
           FROM payroll_runs WHERE id = ? AND school_id = ? LIMIT 1`, [runId, schoolId]);
         if (!run || run.status !== 'approved') return res.status(run ? 409 : 404).json({ error: run ? 'Only approved payroll can be exported.' : 'Payroll run not found.' });
-        const [items] = await pool.query(`SELECT user.full_name AS "fullName", item.role,
+        const [items] = await pool.query(`SELECT usr.full_name AS "fullName", item.role,
           item.payout_rail AS "payoutRail", item.bank_name AS "bankName", item.bank_account_name AS "bankAccountName",
           item.bank_account_ciphertext AS "bankAccountCiphertext", item.bank_account_iv AS "bankAccountIv",
           item.bank_account_tag AS "bankAccountTag", item.net_amount AS "netAmount"
-          FROM payroll_run_items item JOIN users user ON user.id = item.user_id AND user.school_id = item.school_id
-          WHERE item.run_id = ? AND item.school_id = ? ORDER BY user.role, user.full_name`, [runId, schoolId]);
+          FROM payroll_run_items item JOIN users usr ON usr.id = item.user_id AND usr.school_id = item.school_id
+          WHERE item.run_id = ? AND item.school_id = ? ORDER BY usr.role, usr.full_name`, [runId, schoolId]);
         if (!items.length || items.some((item) => !item.bankAccountCiphertext)) {
             return res.status(409).json({ error: 'Every payroll recipient needs a saved payout account before export.' });
         }
@@ -652,8 +652,8 @@ function createPayrollRouter({
         const params = [schoolId];
         let filter = '';
         if (userIds.length) { filter += ' AND setting.user_id = ANY(?)'; params.push(userIds); }
-        if (roles.length) { filter += ' AND user.role = ANY(?)'; params.push(roles); }
-        const [salaryRows] = await pool.query(`SELECT setting.user_id AS "userId", user.role,
+        if (roles.length) { filter += ' AND usr.role = ANY(?)'; params.push(roles); }
+        const [salaryRows] = await pool.query(`SELECT setting.user_id AS "userId", usr.role,
         setting.payment_day AS "paymentDay",
       setting.base_salary AS salary, setting.allowances, setting.savings_enabled AS "savingsEnabled",
       setting.savings_amount AS savings, setting.manual_deduction AS deduction,
@@ -667,9 +667,9 @@ function createPayrollRouter({
       setting.payout_rail AS "payoutRail", setting.bank_name AS "bankName", setting.bank_account_name AS "bankAccountName",
       setting.bank_account_last4 AS "bankAccountLast4", setting.bank_account_ciphertext AS "bankAccountCiphertext",
       setting.bank_account_iv AS "bankAccountIv", setting.bank_account_tag AS "bankAccountTag"
-      FROM payroll_salary_settings setting JOIN users user ON user.id = setting.user_id AND user.school_id = setting.school_id
-      WHERE setting.school_id = ? AND user.is_active = TRUE${filter}
-      ORDER BY user.role, user.full_name`, params);
+      FROM payroll_salary_settings setting JOIN users usr ON usr.id = setting.user_id AND usr.school_id = setting.school_id
+      WHERE setting.school_id = ? AND usr.is_active = TRUE${filter}
+      ORDER BY usr.role, usr.full_name`, params);
         if (!salaryRows.length) return res.status(400).json({ error: 'No active staff with saved salary settings match this payroll.' });
         const defaultPaymentDay = Number(salaryRows[0].paymentDay || 1);
         const requestedPaymentDate = req.body?.scheduledPaymentDate
@@ -1139,11 +1139,11 @@ function createPayrollRouter({
         const params = [schoolId];
         let employeeClause = '';
         if (!canManage(req.user.role)) { employeeClause = ' AND claim.user_id = ?'; params.push(req.user.sub); }
-        const [reclamations] = await pool.query(`SELECT claim.id, claim.user_id AS "userId", user.full_name AS "fullName",
+        const [reclamations] = await pool.query(`SELECT claim.id, claim.user_id AS "userId", usr.full_name AS "fullName",
       claim.payroll_run_id AS "payrollRunId", claim.title, claim.details, claim.status,
       claim.reviewer_comment AS "reviewerComment", claim.created_at AS "createdAt",
       claim.reviewed_at AS "reviewedAt", run.period_month AS "periodMonth"
-      FROM payroll_reclamations claim JOIN users user ON user.id = claim.user_id AND user.school_id = claim.school_id
+      FROM payroll_reclamations claim JOIN users usr ON usr.id = claim.user_id AND usr.school_id = claim.school_id
       LEFT JOIN payroll_runs run ON run.id = claim.payroll_run_id AND run.school_id = claim.school_id
       WHERE claim.school_id = ?${employeeClause} ORDER BY claim.created_at DESC LIMIT 100`, params);
         res.json({ reclamations });
@@ -1203,8 +1203,8 @@ function createPayrollRouter({
       GROUP BY school.id, school.school_name ORDER BY total DESC LIMIT 12`);
         const [settings] = await pool.query('SELECT commission_per_employee AS amount, updated_at AS "updatedAt" FROM payroll_platform_settings WHERE id = 1');
         const [history] = await pool.query(`SELECT history.id, history.previous_amount AS "previousAmount",
-      history.next_amount AS "nextAmount", history.created_at AS "createdAt", user.full_name AS "changedBy"
-      FROM payroll_commission_history history LEFT JOIN users user ON user.id = history.changed_by
+      history.next_amount AS "nextAmount", history.created_at AS "createdAt", usr.full_name AS "changedBy"
+      FROM payroll_commission_history history LEFT JOIN users usr ON usr.id = history.changed_by
       ORDER BY history.created_at DESC LIMIT 20`);
         res.json({ totals: totals[0], bySchool, commission: settings[0] || { amount: 500 }, history });
     });

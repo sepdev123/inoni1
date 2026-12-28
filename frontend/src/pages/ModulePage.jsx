@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, BookOpen, Bus, CalendarDays, Check, CircleDollarSign, Download, Eye, FileText, GraduationCap, Image as ImageIcon, Library, Newspaper, Package, PlayCircle, Plus, Search, UserCheck, Users, Video, X } from 'lucide-react';
+import { ArrowLeft, BookOpen, Bus, CalendarDays, CircleDollarSign, Download, FileText, GraduationCap, Image as ImageIcon, Library, Newspaper, Package, PlayCircle, Plus, UserCheck, Video } from 'lucide-react';
 import DataTable from '../components/DataTable';
 import api from '../lib/api';
 import AdmissionsReviewModule from '../components/AdmissionsReviewModule';
@@ -20,8 +20,46 @@ const config = {
 };
 
 export default function ModulePage({ page, user, t, onBack }) {
-  const item = config[page] || config.students; const Icon = item.icon; const [rows, setRows] = useState([]); const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [showForm, setShowForm] = useState(false); const [saving, setSaving] = useState(false); const [formError, setFormError] = useState('');
-  useEffect(() => { let active = true; setLoading(true); setError(''); const load = async () => { let endpoint = item.endpoint; if (page === 'attendance') { const studentId = await resolveStudentId(user); if (!studentId) throw new Error('No student record is available for attendance.'); endpoint = `/attendance?studentId=${studentId}`; } const { data } = await api.get(endpoint); if (active) setRows(data[item.key] || []); }; load().catch((requestError) => active && setError(requestError.response?.data?.error || requestError.message || 'Connect the backend or add records to view this module.')).finally(() => active && setLoading(false)); return () => { active = false; }; }, [item.endpoint, item.key, page, user]);
+  const item = config[page] || config.students;
+  const Icon = item.icon;
+  const requestKey = `${page}:${user?.role || ''}`;
+  const [rows, setRows] = useState([]);
+  const [loadedKey, setLoadedKey] = useState('');
+  const [requestError, setRequestError] = useState({ key: '', message: '' });
+  const [showForm, setShowForm] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
+  const loading = loadedKey !== requestKey;
+  const error = loadedKey === requestKey && requestError.key === requestKey ? requestError.message : '';
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        let endpoint = item.endpoint;
+        if (page === 'attendance') {
+          const studentId = await resolveStudentId(user?.role);
+          if (!studentId) throw new Error('No student record is available for attendance.');
+          endpoint = `/attendance?studentId=${studentId}`;
+        }
+        const { data } = await api.get(endpoint);
+        if (active) {
+          setRows(data[item.key] || []);
+          setRequestError({ key: requestKey, message: '' });
+        }
+      } catch (loadError) {
+        if (active) {
+          setRequestError({
+            key: requestKey,
+            message: loadError.response?.data?.error || loadError.message || 'Connect the backend or add records to view this module.',
+          });
+        }
+      } finally {
+        if (active) setLoadedKey(requestKey);
+      }
+    };
+    void load();
+    return () => { active = false; };
+  }, [item.endpoint, item.key, page, requestKey, user?.role]);
   const addRecord = async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -88,17 +126,6 @@ export default function ModulePage({ page, user, t, onBack }) {
   </div>;
 }
 
-function AdmissionsModule({ rows, loading, error, t, onBack }) {
-  const [localRows, setLocalRows] = useState(rows); const [filter, setFilter] = useState('all'); const [search, setSearch] = useState(''); const [selected, setSelected] = useState(null); const [comment, setComment] = useState(''); const [processing, setProcessing] = useState(false); const [actionError, setActionError] = useState('');
-  useEffect(() => setLocalRows(rows), [rows]);
-  const visible = localRows.filter((application) => (filter === 'all' || application.status === filter) && (!search.trim() || [application.applicant_name, application.parent_email, application.parent_phone, application.desired_class].some((value) => String(value || '').toLowerCase().includes(search.toLowerCase()))));
-  const review = async (status) => { if (!selected) return; setProcessing(true); setActionError(''); try { await api.patch(`/applications/${selected.id}/status`, { status, comment }); setLocalRows((current) => current.map((application) => application.id === selected.id ? { ...application, status, reviewer_comment: comment } : application)); setSelected(null); setComment(''); } catch (requestError) { setActionError(requestError.response?.data?.error || 'Unable to update this application.'); } finally { setProcessing(false); } };
-  const badge = { pending: 'bg-amber-100 text-amber-700', approved: 'bg-emerald-100 text-emerald-700', rejected: 'bg-rose-100 text-rose-700' };
-  return <div className="space-y-6"><button onClick={onBack} className="flex items-center gap-2 text-xs font-bold text-cyan-700 hover:text-cyan-900"><ArrowLeft size={16} />{t.overview}</button><section className="inoni-page-heading rounded-3xl p-6 text-white shadow-xl sm:p-8"><div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-center"><div><p className="inoni-page-heading-eyebrow">Admissions</p><h1 className="inoni-page-heading-title font-display">Review applications</h1><p className="inoni-page-heading-description">Admin and DOS can review, approve, or reject new student applications.</p></div><div className="flex gap-3 text-xs"><span className="rounded-xl bg-white/10 px-4 py-3">All <b>{rows.length}</b></span><span className="rounded-xl bg-white/10 px-4 py-3">Pending <b className="text-amber-300">{rows.filter((item) => item.status === 'pending').length}</b></span></div></div></section><section className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:flex-row"><label className="relative flex-1"><Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search applicant, phone or class" className="w-full rounded-xl border border-slate-200 py-3 pl-10 pr-3 text-xs outline-none focus:border-cyan-600" /></label><div className="flex gap-2">{['all', 'pending', 'approved', 'rejected'].map((value) => <button key={value} onClick={() => setFilter(value)} className={`rounded-xl px-3 py-2 text-xs font-bold capitalize ${filter === value ? 'bg-cyan-700 text-white' : 'bg-slate-100 text-slate-600'}`}>{value}</button>)}</div></section>{error && <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">{error}</div>}{loading ? <div className="rounded-2xl border border-slate-200 bg-white p-14 text-center text-xs text-slate-400">{t.loading}</div> : <DataTable columns={[{ key: 'applicant_name', label: 'Applicant' }, { key: 'desired_class', label: 'Class' }, { key: 'parent_phone', label: 'Parent phone' }, { key: 'status', label: 'Status', render: (row) => <span className={`rounded-full px-3 py-1 text-[10px] font-bold capitalize ${badge[row.status] || badge.pending}`}>{row.status}</span> }, { key: 'action', label: 'Action', render: (row) => <button onClick={() => { setSelected(row); setComment(row.reviewer_comment || ''); setActionError(''); }} className="flex items-center gap-1 font-bold text-cyan-700 hover:text-cyan-900"><Eye size={15} /> Review</button> }]} rows={visible} emptyLabel={t.noData} />}{selected && <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/50 p-4"><div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white shadow-2xl"><div className="flex items-start justify-between border-b border-slate-100 p-6"><div><h2 className="font-display text-xl font-bold text-slate-800">{selected.applicant_name}</h2><p className="mt-1 text-xs text-slate-500">Application for {selected.desired_class}</p></div><button onClick={() => setSelected(null)} aria-label="Close review" className="text-slate-400 hover:text-slate-700"><X size={19} /></button></div><div className="grid gap-3 p-6 text-sm text-slate-600 sm:grid-cols-2"><Detail label="Parent phone" value={selected.parent_phone} /><Detail label="Gender" value={selected.gender} /><Detail label="Birthday" value={selected.birthday} /><Detail label="Academic year" value={selected.academic_year} /><Detail label="Province" value={selected.province} /><Detail label="Previous school" value={selected.previous_school} /></div><div className="px-6 pb-6"><label className="block text-xs font-bold text-slate-600">Review comment<textarea value={comment} onChange={(event) => setComment(event.target.value)} rows="4" placeholder="Write a note for this application" className="mt-2 w-full rounded-xl border border-slate-200 px-3 py-3 text-xs outline-none focus:border-cyan-600" /></label>{actionError && <p className="mt-3 text-xs text-rose-600">{actionError}</p>}<div className="mt-5 flex gap-3">{selected.status === 'pending' && <><button disabled={processing} onClick={() => review('rejected')} className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-3 text-xs font-bold text-white disabled:opacity-50"><X size={16} /> Reject</button><button disabled={processing} onClick={() => review('approved')} className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-xs font-bold text-white disabled:opacity-50"><Check size={16} /> Approve</button></>}</div></div></div></div>}</div>;
-}
-
-function Detail({ label, value }) { return <div><span className="block text-[10px] font-bold uppercase tracking-wide text-slate-400">{label}</span><span className="mt-1 block">{value || '-'}</span></div>; }
-
 function formatFileSize(value) {
   const bytes = Number(value || 0);
   if (!bytes) return '—';
@@ -106,9 +133,9 @@ function formatFileSize(value) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-async function resolveStudentId(user) {
-  if (user?.role === 'student') { const { data } = await api.get('/student/profile'); return data.profile?.id; }
-  if (user?.role === 'parent') { const { data } = await api.get('/parent/summary'); return data.children?.[0]?.id; }
+async function resolveStudentId(role) {
+  if (role === 'student') { const { data } = await api.get('/student/profile'); return data.profile?.id; }
+  if (role === 'parent') { const { data } = await api.get('/parent/summary'); return data.children?.[0]?.id; }
   const { data } = await api.get('/students'); return data.students?.[0]?.id;
 }
 

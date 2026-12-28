@@ -46,7 +46,7 @@ export default function SchoolStoragePage({ user, onBack }) {
   }, [accessHeaders, accessToken]);
 
   useEffect(() => {
-    if (accessToken) { setStep('dashboard'); void loadStorageData(); }
+    if (accessToken) void Promise.resolve().then(loadStorageData);
   }, [accessToken, loadStorageData]);
 
   const loadSupportRequests = useCallback(async () => {

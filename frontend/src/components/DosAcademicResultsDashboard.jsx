@@ -220,7 +220,7 @@ export default function DosAcademicResultsDashboard() {
 }
 
 function MetricCard({ title, value, detail, icon: Icon, selected, onClick, tone }) {
-    return <OverviewMetricCard label={title} value={value} detail={detail} icon={Icon} tone={tone} onClick={onClick} ariaLabel={title} />;
+    return <OverviewMetricCard label={title} value={value} detail={detail} icon={Icon} tone={tone} onClick={onClick} selected={selected} ariaLabel={title} />;
 }
 
 function Panel({ title, description, children }) {

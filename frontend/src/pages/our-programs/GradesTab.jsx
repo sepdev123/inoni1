@@ -22,8 +22,9 @@ export default function GradesTab({ subject, user }) {
     const subjectId = Number(subject?.subjectId ?? subject?.id ?? 0);
 
     const filteredGrades = useMemo(() => {
+        if (!selectedStudentId) return [];
         return (grades || []).filter((grade) => grade.subject === subject?.subjectName || !subject?.subjectName || String(grade.subjectId || '') === String(subjectId));
-    }, [grades, subject, subjectId]);
+    }, [grades, selectedStudentId, subject, subjectId]);
     const gradesPagination = useTablePagination(filteredGrades.length);
     const visibleGrades = filteredGrades.slice(gradesPagination.startIndex, gradesPagination.endIndex);
 
@@ -59,15 +60,12 @@ export default function GradesTab({ subject, user }) {
 
     useEffect(() => {
         if (!selectedStudentId) {
-            setGrades([]);
             return;
         }
 
         let active = true;
         const loadGrades = async () => {
             try {
-                setLoading(true);
-                setError('');
                 const { data } = await api.get(`/grades?studentId=${selectedStudentId}`);
                 if (active) setGrades(data.grades || []);
             } catch (requestError) {
@@ -185,7 +183,7 @@ export default function GradesTab({ subject, user }) {
                     <tbody>
                         {loading ? (
                             <tr><td colSpan={4} className="px-4 py-5 text-center text-slate-500">Loading grades...</td></tr>
-                        ) : filteredGrades.length ? visibleGrades.map((row) => {
+                        ) : selectedStudentId && filteredGrades.length ? visibleGrades.map((row) => {
                             const percentage = row.maxScore ? Math.round((Number(row.score || 0) / Number(row.maxScore || 1)) * 100) : 0;
                             return (
                                 <tr key={row.id} className="border-t border-slate-200">
@@ -195,7 +193,7 @@ export default function GradesTab({ subject, user }) {
                                     <td className="px-4 py-3 font-bold text-emerald-700">{getGradeBand(percentage)}</td>
                                 </tr>
                             );
-                        }) : (
+                        }                        ) : (
                             <tr><td colSpan={4} className="px-4 py-5 text-center text-slate-500">No grades recorded for this subject yet.</td></tr>
                         )}
                     </tbody>

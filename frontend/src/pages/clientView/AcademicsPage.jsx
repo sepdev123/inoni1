@@ -1,4 +1,4 @@
-import ClientContentPage from './ClientContentPage';
+
 import { BookOpen, Download, Folder, Search } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import ClientNavbar from './ClientNavbar';

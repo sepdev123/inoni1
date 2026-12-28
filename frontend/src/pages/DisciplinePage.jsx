@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Download, Plus, RefreshCw, Search, Shield, Trash2, Users, X } from 'lucide-react';
 import api from '../lib/api';
 
@@ -23,7 +23,7 @@ export default function DisciplinePage({ user, t, onBack }) {
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
 
-    const load = async () => {
+    const load = useCallback(async () => {
         setLoading(true);
         setError('');
         try {
@@ -41,6 +41,7 @@ export default function DisciplinePage({ user, t, onBack }) {
             }));
             const nextScores = Object.fromEntries(loaded.map(({ student, score }) => [student.id, score]));
             const loadedRecords = loaded.flatMap(({ student, records: studentRecords }) => studentRecords.map((record) => ({ ...record, student })));
+            setError('');
             setStudents(scopedStudents);
             setScores(nextScores);
             setRecords(loadedRecords);
@@ -49,9 +50,9 @@ export default function DisciplinePage({ user, t, onBack }) {
         } finally {
             setLoading(false);
         }
-    };
+    }, [isStudent]);
 
-    useEffect(() => { load(); }, [user?.role]);
+    useEffect(() => { void Promise.resolve().then(load); }, [load]);
     const normalizedSearch = search.trim().toLocaleLowerCase();
     const filteredRecords = records.filter((record) => {
         if (!normalizedSearch) return true;

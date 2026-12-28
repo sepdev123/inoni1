@@ -89,7 +89,7 @@ export default function LibraryPage({ user, initialSection = 'library' }) {
     }
   }, [isManager, search, section]);
 
-  useEffect(() => { void load(); }, [load, refreshKey]);
+  useEffect(() => { void Promise.resolve().then(load); }, [load, refreshKey]);
 
   const submit = async (event, endpoint, method = 'post', transform = (form) => Object.fromEntries(form.entries())) => {
     event.preventDefault();

@@ -35,12 +35,6 @@ export default function OurProgramsPage({ onBack, user, autoOpenSubjects = false
     const [showProgramSubjects, setShowProgramSubjects] = useState(shouldAutoOpenSubjects);
 
     useEffect(() => {
-        if (shouldAutoOpenSubjects && selectedProgram === 'Blended Learning') {
-            setShowProgramSubjects(true);
-        }
-    }, [shouldAutoOpenSubjects, selectedProgram]);
-
-    useEffect(() => {
         let active = true;
         const loadProgramData = async () => {
             if (selectedProgram !== 'Blended Learning') {

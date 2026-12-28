@@ -33,7 +33,7 @@ export default function SchoolSettlementAccountsPage({ user }) {
     }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
   const submitAccount = async (event) => {
     event.preventDefault();

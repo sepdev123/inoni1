@@ -51,12 +51,7 @@ export default function SchoolCommunicationsPageFixed({ user, onBack }) {
       return person.role === role;
     });
   }, [allUsers, form.audienceRole]);
-
-  useEffect(() => {
-    if (form.audienceScope === 'selected' && !form.selectedUserId && audienceUsers[0]) {
-      setForm((current) => ({ ...current, selectedUserId: String(audienceUsers[0].id) }));
-    }
-  }, [form.audienceScope, form.selectedUserId, audienceUsers]);
+  const selectedUserId = form.selectedUserId || (form.audienceScope === 'selected' ? String(audienceUsers[0]?.id || '') : '');
 
   const load = async () => {
     try {
@@ -86,10 +81,12 @@ export default function SchoolCommunicationsPageFixed({ user, onBack }) {
   };
 
   useEffect(() => {
-    load();
-    loadClasses();
-    if (manager) loadUsers();
-  }, []);
+    void Promise.resolve().then(() => {
+      load();
+      loadClasses();
+      if (manager) loadUsers();
+    });
+  }, [manager]);
 
   const visible = useMemo(
     () => messages.filter((item) => `${item.title} ${item.body} ${item.messageType}`.toLowerCase().includes(query.toLowerCase())),
@@ -113,7 +110,7 @@ export default function SchoolCommunicationsPageFixed({ user, onBack }) {
 
     try {
       const data = new FormData();
-      Object.entries(form).forEach(([key, value]) => {
+      Object.entries({ ...form, selectedUserId }).forEach(([key, value]) => {
         if (value === null || value === undefined || value === '') return;
         if (key === 'className' && form.audienceScope !== 'class') return;
         if (key === 'selectedUserId' && form.audienceScope !== 'selected') return;
@@ -442,7 +439,7 @@ function Composer({ form, setForm, update, file, setFile, submit, saving, roleOp
           <Field label="Select recipient">
             <select
               required
-              value={form.selectedUserId}
+              value={selectedUserId}
               onChange={update('selectedUserId')}
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-700 outline-none transition focus:border-cyan-500 focus:bg-white"
             >

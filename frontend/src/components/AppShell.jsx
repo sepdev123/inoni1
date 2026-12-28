@@ -802,8 +802,8 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
 }
 
 function Avatar({ src, initials }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [src]);
+  const [failedSrc, setFailedSrc] = useState('');
+  const failed = failedSrc === src;
   const imageUrl = src && (src.startsWith('http://') || src.startsWith('https://') ? src : `${API_ORIGIN}/${src.replace(/^\//, '')}`);
-  return imageUrl && !failed ? <img src={imageUrl} alt="" onError={() => setFailed(true)} className="h-8 w-8 rounded-full object-cover" /> : <span className="grid h-8 w-8 place-items-center rounded-full bg-amber-100 text-[10px] font-extrabold text-amber-800">{initials}</span>;
+  return imageUrl && !failed ? <img src={imageUrl} alt="" onError={() => setFailedSrc(src)} className="h-8 w-8 rounded-full object-cover" /> : <span className="grid h-8 w-8 place-items-center rounded-full bg-amber-100 text-[10px] font-extrabold text-amber-800">{initials}</span>;
 }

@@ -92,7 +92,28 @@ export default function SchoolUniformPage({ user, t, onBack, category, title }) 
     }
   }, [financeEndpoint, chargeLabel]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    api.get(financeEndpoint, { toastDisabled: true })
+      .then(({ data: result }) => {
+        if (!active) return;
+        if (!result || !Array.isArray(result.students) || !Array.isArray(result.settings)
+          || !Array.isArray(result.invoices) || !Array.isArray(result.payments)) {
+          throw new Error('The finance response is incomplete. Please refresh and try again.');
+        }
+        setData({
+          students: result.students,
+          settings: result.settings,
+          invoices: result.invoices,
+          payments: result.payments,
+        });
+      })
+      .catch((requestError) => {
+        if (active) notifyToast(requestErrorMessage(requestError, `Unable to load school ${chargeLabel} finance.`), 'error');
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [financeEndpoint, chargeLabel]);
 
   const classes = useMemo(() => [...new Set(data.students.map((student) => student.className || 'Unassigned'))].sort(), [data.students]);
   const feeForStudent = (student, className = student.className || 'Unassigned') => {

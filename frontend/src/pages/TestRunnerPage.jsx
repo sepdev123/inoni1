@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Clock3, Eye, FileCheck2, GripVertical, ShieldAlert } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, Eye, FileCheck2, GripVertical, ShieldAlert } from 'lucide-react';
 import api from '../lib/api';
+import { AI_ENGINE_URL } from '../lib/aiEngine';
 import BookIllustration from '../components/BookIllustration';
-
-const AI_ENGINE_URL = import.meta.env.VITE_AI_ENGINE_URL || 'http://localhost:8001';
 
 export default function TestRunnerPage({ onBack }) {
     const [tests, setTests] = useState([]);
@@ -22,16 +21,6 @@ export default function TestRunnerPage({ onBack }) {
     useEffect(() => {
         api.get('/tests').then(({ data }) => setTests(data.tests || [])).catch((requestError) => setError(requestError.response?.data?.error || 'Unable to load tests.'));
     }, []);
-
-    useEffect(() => {
-        if (!attempt || seconds <= 0) return undefined;
-        const timer = window.setInterval(() => setSeconds((value) => value - 1), 1000);
-        return () => window.clearInterval(timer);
-    }, [attempt, seconds]);
-
-    useEffect(() => {
-        if (attempt && seconds === 0 && !submitting.current) submit();
-    }, [attempt, seconds]);
 
     useEffect(() => {
         if (!attempt) return undefined;
@@ -53,15 +42,24 @@ export default function TestRunnerPage({ onBack }) {
         } catch (requestError) { setError(requestError.response?.data?.error || 'Unable to start this test.'); }
     };
 
-    const submit = async () => {
+    const submit = useCallback(async () => {
         if (!attempt || submitting.current) return;
         submitting.current = true;
         try { const { data } = await api.post(`/test-attempts/${attempt.id}/submit`, { answers }); setResult(data); setAttempt(null); setWarning(''); } catch (requestError) { setError(requestError.response?.data?.error || 'Unable to submit test.'); submitting.current = false; }
-    };
+    }, [attempt, answers]);
+
+    useEffect(() => {
+        if (!attempt || seconds <= 0) return undefined;
+        const timer = window.setInterval(() => setSeconds((value) => value - 1), 1000);
+        return () => window.clearInterval(timer);
+    }, [attempt, seconds]);
+
+    useEffect(() => {
+        if (attempt && seconds === 0 && !submitting.current) submit();
+    }, [attempt, seconds, submit]);
 
     const groups = tests.reduce((all, test) => { const subject = test.subjectName || 'Other subjects'; all[subject] = [...(all[subject] || []), test]; return all; }, {});
     const current = questions[questionIndex];
-    const unanswered = questions.filter((question) => answers[question.id] === undefined).length;
 
     if (result) return <Results test={selectedTest} result={result} questions={questions} onBack={() => { setResult(null); setSelectedTest(null); }} />;
 

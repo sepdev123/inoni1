@@ -12,7 +12,6 @@ export default function InventoryPage({ user, t, onBack, initialCategory = '', w
     const canManage = managerRoles.includes(user?.role);
     const [products, setProducts] = useState([]);
     const [transactions, setTransactions] = useState([]);
-    const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [activeSection, setActiveSection] = useState('dashboard');
     const [search, setSearch] = useState('');
@@ -22,16 +21,14 @@ export default function InventoryPage({ user, t, onBack, initialCategory = '', w
     const [saving, setSaving] = useState(false);
 
     const load = async () => {
-        setLoading(true); setError('');
         try {
             const [itemsResponse, transactionsResponse] = await Promise.all([api.get('/inventory'), api.get('/inventory/transactions')]);
             setProducts(itemsResponse.data.items || []);
             setTransactions(transactionsResponse.data.transactions || []);
         } catch (requestError) { setError(requestError.response?.data?.error || 'Unable to load inventory records.'); }
-        finally { setLoading(false); }
     };
 
-    useEffect(() => { load(); }, [user?.role]);
+    useEffect(() => { void Promise.resolve().then(load); }, [user?.role]);
     const scopedProducts = useMemo(() => initialCategory ? products.filter((product) => product.category === initialCategory) : products, [products, initialCategory]);
     const categories = useMemo(() => [...new Set([initialCategory, ...scopedProducts.map((product) => product.category)].filter(Boolean))].sort(), [scopedProducts, initialCategory]);
     const scopedTransactions = useMemo(() => initialCategory ? transactions.filter((transaction) => scopedProducts.some((product) => String(product.id) === String(transaction.itemId ?? transaction.productId) || product.name === transaction.productName)) : transactions, [transactions, scopedProducts, initialCategory]);

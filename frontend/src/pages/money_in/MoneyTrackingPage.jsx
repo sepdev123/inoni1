@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ArrowRight, BarChart3, BellRing, CheckCircle2, ChevronLeft, ChevronRight, CircleDollarSign, Download, LoaderCircle, Phone, RefreshCw, Save, Search, TrendingUp, Users, Wallet, X } from 'lucide-react';
+import { AlertTriangle, BarChart3, BellRing, CheckCircle2, ChevronLeft, ChevronRight, CircleDollarSign, Download, LoaderCircle, Phone, RefreshCw, Save, Search, TrendingUp, Users, Wallet, X } from 'lucide-react';
 import ChartPair from '../../components/ChartPair';
 import OverviewMetricCard from '../../components/OverviewMetricCard';
 import api from '../../lib/api';

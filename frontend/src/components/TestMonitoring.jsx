@@ -5,7 +5,7 @@
  * 2. View final scores and analytics
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, Users, CheckCircle2, Clock3, Loader, AlertCircle } from 'lucide-react';
 import api from '../lib/api';
 
@@ -13,26 +13,14 @@ import api from '../lib/api';
  * TestProgressMonitor Component
  * Shows real-time progress of students taking the test
  */
-export function TestProgressMonitor({ test, onBack, t }) {
+export function TestProgressMonitor({ test, onBack }) {
     const [progress, setProgress] = useState(null);
     const [stats, setStats] = useState(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [autoRefresh, setAutoRefresh] = useState(true);
 
-    useEffect(() => {
-        loadProgress();
-
-        // Auto-refresh every 5 seconds if test is in progress
-        let interval;
-        if (autoRefresh) {
-            interval = setInterval(loadProgress, 5000);
-        }
-
-        return () => clearInterval(interval);
-    }, [test.id, autoRefresh]);
-
-    const loadProgress = async () => {
+    const loadProgress = useCallback(async () => {
         try {
             const { data } = await api.get(`/teacher/tests/${test.id}/progress`);
             setStats(data.stats);
@@ -43,7 +31,26 @@ export function TestProgressMonitor({ test, onBack, t }) {
         } finally {
             setLoading(false);
         }
-    };
+    }, [test.id]);
+
+    useEffect(() => {
+        api.get(`/teacher/tests/${test.id}/progress`)
+            .then(({ data }) => {
+                setStats(data.stats);
+                setProgress(data.progress || []);
+                setError('');
+            })
+            .catch((err) => setError(err.response?.data?.error || 'Unable to load progress.'))
+            .finally(() => setLoading(false));
+
+        // Auto-refresh every 5 seconds if test is in progress
+        let interval;
+        if (autoRefresh) {
+            interval = setInterval(loadProgress, 5000);
+        }
+
+        return () => clearInterval(interval);
+    }, [autoRefresh, loadProgress, test.id]);
 
     const getStatusColor = (status) => {
         switch (status) {
@@ -208,7 +215,7 @@ export function TestProgressMonitor({ test, onBack, t }) {
  * TestResultsPage Component
  * Shows detailed results and analytics after test completion
  */
-export function TestResultsPage({ test, onBack, t }) {
+export function TestResultsPage({ test, onBack }) {
     const [results, setResults] = useState(null);
     const [stats, setStats] = useState(null);
     const [loading, setLoading] = useState(true);
@@ -217,11 +224,7 @@ export function TestResultsPage({ test, onBack, t }) {
     const [reportEntries, setReportEntries] = useState({});
     const [selectedResult, setSelectedResult] = useState(null);
 
-    useEffect(() => {
-        loadResults();
-    }, [test.id]);
-
-    const loadResults = async () => {
+    const loadResults = useCallback(async () => {
         try {
             const { data } = await api.get(`/teacher/tests/${test.id}/results`);
             setStats(data.statistics);
@@ -233,7 +236,19 @@ export function TestResultsPage({ test, onBack, t }) {
         } finally {
             setLoading(false);
         }
-    };
+    }, [test.id]);
+
+    useEffect(() => {
+        api.get(`/teacher/tests/${test.id}/results`)
+            .then(({ data }) => {
+                setStats(data.statistics);
+                setResults(data.results || []);
+                setReportEntries(Object.fromEntries((data.results || []).filter((item) => item.reportEntryId).map((item) => [item.attemptId, item.reportEntryId])));
+                setError('');
+            })
+            .catch((err) => setError(err.response?.data?.error || 'Unable to load results.'))
+            .finally(() => setLoading(false));
+    }, [loadResults, test.id]);
 
     const getSortedResults = () => {
         if (!results) return [];
@@ -370,7 +385,7 @@ export function TestResultsPage({ test, onBack, t }) {
                     </div>
                 ) : (
                     <div className="space-y-2 max-h-96 overflow-y-auto">
-                        {sortedResults.map((result, idx) => {
+                        {sortedResults.map((result) => {
                             const percentage = result.score !== null
                                 ? Number(result.percentage ?? getScorePercentage(result.score, result.maxScore || 100))
                                 : 0;

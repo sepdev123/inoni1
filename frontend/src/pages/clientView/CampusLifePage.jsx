@@ -1,4 +1,4 @@
-import { CalendarDays, Camera, Dumbbell, FolderOpen, Home, MapPin, Music, Users, X } from 'lucide-react';
+import { CalendarDays, Camera, Dumbbell, Home, MapPin, Users, X } from 'lucide-react';
 import { useState } from 'react';
 import ClientNavbar from './ClientNavbar';
 import ClientFooter from './ClientFooter';

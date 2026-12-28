@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, CheckCircle2, Clock3, DoorOpen, ImagePlus, Mail, Phone, Search, ShieldCheck, UploadCloud, UserPlus, Users, XCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock3, DoorOpen, ImagePlus, Mail, Phone, Search, ShieldCheck, UserPlus, Users, XCircle } from 'lucide-react';
 import api from '../lib/api';
 import TablePaginationControls from '../components/TablePagination';
 import useTablePagination from '../components/useTablePagination';
@@ -77,7 +77,10 @@ export default function SecurityGuardPage({ user, onBack, language = 'en' }) {
   const [search, setSearch] = useState('');
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
-  const [guardAssignment, setGuardAssignment] = useState({ title: '', description: '', permissionStart: toDateTimeLocalValue(), permissionEnd: toDateTimeLocalValue(Date.now() + 30 * 86400000) });
+  const [guardAssignment, setGuardAssignment] = useState(() => {
+    const now = Date.now();
+    return { title: '', description: '', permissionStart: toDateTimeLocalValue(now), permissionEnd: toDateTimeLocalValue(now + 30 * 86400000) };
+  });
   const [guardAssignments, setGuardAssignments] = useState(() => {
     try {
       const raw = localStorage.getItem('fkams_security_guard_assignments');
@@ -138,7 +141,7 @@ export default function SecurityGuardPage({ user, onBack, language = 'en' }) {
     };
 
     loadServerState();
-  }, []);
+  }, [locale]);
 
   useEffect(() => {
     saveRequests(requests);
@@ -296,7 +299,7 @@ export default function SecurityGuardPage({ user, onBack, language = 'en' }) {
       setGuardAssignment({ title: '', description: '', permissionStart: toDateTimeLocalValue(), permissionEnd: toDateTimeLocalValue(Date.now() + 30 * 86400000) });
       setNotice(`Security guard review permission granted from ${item.permissionStart} to ${item.permissionEnd}. The guard can approve or reject visitor requests during this period.`);
       setError('');
-    } catch (requestError) {
+    } catch  {
       const item = {
         id: `guard-${Date.now()}`,
         title: guardAssignment.title,

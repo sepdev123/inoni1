@@ -31,7 +31,7 @@ const schoolLogoSource = (logoUrl) => {
 };
 
 function ClassSchedulePanel({ user }) {
-  const canCreate = ['school_admin', 'dos'].includes(user?.role);
+  const canCreate = ['school_admin', 'school_director', 'dos'].includes(user?.role);
   const [entries, setEntries] = useState([]);
   const [classes, setClasses] = useState([]);
   const [teachers, setTeachers] = useState([]);
@@ -169,8 +169,13 @@ function ClassSchedulePanel({ user }) {
   </section>;
 }
 
+async function fetchSchoolTimetables() {
+  const { data } = await api.get('/school-timetables');
+  return Array.isArray(data.timetables) ? data.timetables : [];
+}
+
 export default function SchoolTimetablePage({ user, onBack, onViewExample }) {
-  const canManage = ['school_admin', 'dos'].includes(user?.role);
+  const canManage = ['school_admin', 'school_director', 'dos'].includes(user?.role);
   const [timetables, setTimetables] = useState([]);
   const [school, setSchool] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
@@ -183,8 +188,7 @@ export default function SchoolTimetablePage({ user, onBack, onViewExample }) {
 
   const load = useCallback(async () => {
     try {
-      const { data } = await api.get('/school-timetables');
-      const records = Array.isArray(data.timetables) ? data.timetables : [];
+      const records = await fetchSchoolTimetables();
       setTimetables(records);
       setSelectedId((current) => records.some((item) => String(item.id) === String(current)) ? current : records[0]?.id ?? null);
     } catch (requestError) {
@@ -195,21 +199,21 @@ export default function SchoolTimetablePage({ user, onBack, onViewExample }) {
   }, []);
 
   useEffect(() => {
-    if (!canManage) return undefined;
     let active = true;
-    api.get('/school-timetables')
-      .then(({ data }) => {
+    fetchSchoolTimetables()
+      .then((records) => {
         if (!active) return;
-        const records = Array.isArray(data.timetables) ? data.timetables : [];
         setTimetables(records);
-        setSelectedId(records[0]?.id ?? null);
+        setSelectedId((current) => records.some((item) => String(item.id) === String(current)) ? current : records[0]?.id ?? null);
       })
       .catch((requestError) => {
         if (active) setError(requestError.response?.data?.error || 'Unable to load school timetables.');
       })
-      .finally(() => { if (active) setLoading(false); });
+      .finally(() => {
+        if (active) setLoading(false);
+      });
     return () => { active = false; };
-  }, [canManage]);
+  }, []);
 
   useEffect(() => {
     let active = true;

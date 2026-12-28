@@ -1,11 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import api from '../lib/api';
 import OverviewMetricCard from '../components/OverviewMetricCard';
 import {
-    Calendar, Plus, Loader2, CheckCircle, Clock, Lock, ChevronRight,
-    Award, GraduationCap, Users, RefreshCcw, AlertTriangle, X,
+    Calendar, Plus, Loader2, CheckCircle, Lock, GraduationCap, Users, RefreshCcw, AlertTriangle, X,
     PlayCircle, FileText, History, Sparkles, Trash2, Edit3, RotateCcw,
-    Eye, BarChart3, TrendingUp, DollarSign, ShieldAlert, ClipboardList
+    Eye, DollarSign
 } from 'lucide-react';
 
 const STATUS_BADGE = {
@@ -16,7 +15,6 @@ const STATUS_BADGE = {
     ended: 'bg-blue-100  text-blue-700   border-blue-200',
 };
 
-const todayISO = () => new Date().toISOString().split('T')[0];
 const yearList = (response) => Array.isArray(response?.data) ? response.data : (response?.data?.years || []);
 const normalizeYear = (year) => year ? {
     ...year,
@@ -30,6 +28,22 @@ const normalizeYear = (year) => year ? {
         end_date: term.end_date || term.endDate,
     })),
 } : null;
+
+async function fetchAcademicYearSnapshot(activeYearId) {
+    const [yearsRes, currentRes] = await Promise.all([
+        api.get('/academic-years'),
+        api.get('/academic-years/current'),
+    ]);
+    const availableYears = yearList(yearsRes);
+    const targetId = activeYearId || currentRes.data?.id || (availableYears[0]?.id ?? null);
+    const detail = targetId ? await api.get(`/academic-years/${targetId}`) : null;
+    return {
+        years: availableYears.map(normalizeYear),
+        currentYear: normalizeYear(currentRes.data),
+        activeYearId: targetId,
+        yearDetail: normalizeYear(detail?.data),
+    };
+}
 
 function emptyYearForm() {
     const year = new Date().getFullYear();
@@ -66,7 +80,7 @@ const toApiYearForm = (form) => ({
     })),
 });
 
-const AcademicYear = ({ user, t = {}, platformMode = false }) => {
+const AcademicYear = ({ user, platformMode = false }) => {
     const isAdminOrDirector = ['school_admin', 'school_director', 'dos', 'super_admin'].includes(user?.role);
     const canCloseYear = platformMode && user?.role === 'super_admin';
     const [loading, setLoading] = useState(true);
@@ -86,7 +100,7 @@ const AcademicYear = ({ user, t = {}, platformMode = false }) => {
     const [nextYearForm, setNextYearForm] = useState(emptyYearForm());
     const [confirmClose, setConfirmClose] = useState(false);
 
-    const [history, setHistory] = useState([]);
+    const history = [];
     const [archiveSnapshot, setArchiveSnapshot] = useState(null);
     const [archiveTable, setArchiveTable] = useState('');
     /* ─── Edit / Delete / Reopen / Term Detail state ──────────── */
@@ -100,24 +114,11 @@ const AcademicYear = ({ user, t = {}, platformMode = false }) => {
     const loadAll = async () => {
         setLoading(true);
         try {
-            const [yearsRes, currentRes] = await Promise.all([
-                api.get('/academic-years'),
-                api.get('/academic-years/current'),
-            ]);
-            const availableYears = yearList(yearsRes);
-            setYears(availableYears.map(normalizeYear));
-            setCurrent(normalizeYear(currentRes.data));
-
-            const targetId = activeYearId
-                || currentRes.data?.id
-                || (availableYears[0]?.id ?? null);
-            if (targetId) {
-                setActiveId(targetId);
-                const detail = await api.get(`/academic-years/${targetId}`);
-                setYearDetail(normalizeYear(detail.data));
-            } else {
-                setYearDetail(null);
-            }
+            const snapshot = await fetchAcademicYearSnapshot(activeYearId);
+            setYears(snapshot.years);
+            setCurrent(snapshot.currentYear);
+            if (snapshot.activeYearId) setActiveId(snapshot.activeYearId);
+            setYearDetail(snapshot.yearDetail);
         } catch (err) {
             console.error('Failed to load academic years:', err);
         } finally {
@@ -125,7 +126,24 @@ const AcademicYear = ({ user, t = {}, platformMode = false }) => {
         }
     };
 
-    useEffect(() => { loadAll(); /* eslint-disable-next-line */ }, []);
+    useEffect(() => {
+        let active = true;
+        fetchAcademicYearSnapshot(null)
+            .then((snapshot) => {
+                if (!active) return;
+                setYears(snapshot.years);
+                setCurrent(snapshot.currentYear);
+                if (snapshot.activeYearId) setActiveId(snapshot.activeYearId);
+                setYearDetail(snapshot.yearDetail);
+            })
+            .catch((err) => {
+                if (active) console.error('Failed to load academic years:', err);
+            })
+            .finally(() => {
+                if (active) setLoading(false);
+            });
+        return () => { active = false; };
+    }, []);
 
     const switchYear = async (id) => {
         const selectedYear = years.find((year) => Number(year.id) === Number(id));
@@ -390,10 +408,7 @@ const AcademicYear = ({ user, t = {}, platformMode = false }) => {
     };
 
     /* ─── derived ─────────────────────────────────────────────── */
-    const allTermsEnded = useMemo(
-        () => yearDetail?.terms?.length === 3 && yearDetail.terms.every(t => t.status === 'ended'),
-        [yearDetail]
-    );
+    const allTermsEnded = yearDetail?.terms?.length === 3 && yearDetail.terms.every(t => t.status === 'ended');
     const nextTermToEnd = yearDetail?.terms?.find((term) => term.status !== 'ended')?.term_number;
 
     return (

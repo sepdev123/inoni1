@@ -90,34 +90,52 @@ export default function TeacherPlanBlendedCourse({ subject, user }) {
         }
     };
 
-    const loadContent = async () => {
-        if (!subjectId) return;
-        setLoading(true);
-        setError('');
-        try {
-            const { data } = await api.get(`/subjects/${subjectId}/teacher-plan-content`);
-            const nextUnits = data.units || [];
-            setUnits(nextUnits);
-            if (selectedUnit) setSelectedUnit(nextUnits.find((unit) => Number(unit.id) === Number(selectedUnit.id)) || null);
-            if (selectedSubtopic) {
-                const nextSubtopic = nextUnits.flatMap((unit) => unit.subtopics).find((subtopic) => Number(subtopic.id) === Number(selectedSubtopic.id));
-                setSelectedSubtopic(nextSubtopic || null);
-            }
-        } catch (requestError) {
-            setError(requestError.response?.data?.error || 'Unable to load Teacher Plan lessons.');
-        } finally {
-            setLoading(false);
-        }
-    };
+    const loadContent = useCallback(async () => {
+        const { data } = await api.get(`/subjects/${subjectId}/teacher-plan-content`);
+        return data.units || [];
+    }, [subjectId]);
 
-    useEffect(() => { void loadContent(); }, [subjectId]);
+    useEffect(() => {
+        let active = true;
+        const fetchContent = async () => {
+            if (!subjectId) return;
+            try {
+                const nextUnits = await loadContent();
+                if (active) {
+                    setUnits(nextUnits);
+                    setSelectedUnit((current) => current
+                        ? nextUnits.find((unit) => Number(unit.id) === Number(current.id)) || null
+                        : current);
+                    setSelectedSubtopic((current) => current
+                        ? nextUnits.flatMap((unit) => unit.subtopics).find((subtopic) => Number(subtopic.id) === Number(current.id)) || null
+                        : current);
+                }
+            } catch (requestError) {
+                if (active) setError(requestError.response?.data?.error || 'Unable to load Teacher Plan lessons.');
+            } finally {
+                if (active) setLoading(false);
+            }
+        };
+        void fetchContent();
+        return () => { active = false; };
+    }, [loadContent, subjectId]);
 
     const unitTopicCount = useMemo(() => units.reduce((total, unit) => total + unit.subtopics.length, 0), [units]);
     const closeReader = () => {
         setReaderLesson(null);
         setPageIndex(0);
         setFinished(false);
-        if (user?.role === 'student') void loadContent();
+        if (user?.role === 'student') {
+            loadContent().then((nextUnits) => {
+                setUnits(nextUnits);
+                setSelectedUnit((current) => current
+                    ? nextUnits.find((unit) => Number(unit.id) === Number(current.id)) || null
+                    : current);
+                setSelectedSubtopic((current) => current
+                    ? nextUnits.flatMap((unit) => unit.subtopics).find((subtopic) => Number(subtopic.id) === Number(current.id)) || null
+                    : current);
+            }).catch((requestError) => setError(requestError.response?.data?.error || 'Unable to load Teacher Plan lessons.'));
+        }
     };
     const openEditor = (lesson = null) => {
         const pages = lesson?.pages?.length ? lesson.pages.map((page) => ({ ...page })) : [emptyPage()];

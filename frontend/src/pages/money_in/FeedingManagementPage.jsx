@@ -314,7 +314,13 @@ export default function FeedingManagementPage({ user, t, onBack, activePage, onN
     ? ['feeding-parent', 'feeding-parent-finance', 'feeding-parent-plans'].includes(activePage) ? activePage : 'feeding-parent'
     : activePage === 'feeding' && isTeacher ? 'feeding-daily'
     : NAV_ITEMS.some(([id]) => id === activePage) ? activePage : 'feeding-dashboard';
-  const [section, setSection] = useState(initialSection);
+  const [localSection, setLocalSection] = useState(initialSection);
+  const externalSection = activePage && activePage !== 'feeding' && NAV_ITEMS.some(([id]) => id === activePage)
+    ? isParent
+      ? ['feeding-parent', 'feeding-parent-finance', 'feeding-parent-plans'].includes(activePage) ? activePage : 'feeding-parent'
+      : activePage === 'feeding-parent' || activePage === 'feeding-parent-plans' ? 'feeding-dashboard' : activePage
+    : null;
+  const section = externalSection || localSection;
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -345,139 +351,156 @@ export default function FeedingManagementPage({ user, t, onBack, activePage, onN
   const [parentClassName, setParentClassName] = useState('');
 
   const navigate = useCallback((next) => {
-    setSection(next);
+    setLocalSection(next);
     setSearch('');
     setError('');
     setNotice('');
     if (onNavigate) onNavigate(next);
   }, [onNavigate]);
 
-  useEffect(() => {
-    if (activePage && activePage !== 'feeding' && NAV_ITEMS.some(([id]) => id === activePage)) {
-      setSection(isParent
-        ? ['feeding-parent', 'feeding-parent-finance', 'feeding-parent-plans'].includes(activePage) ? activePage : 'feeding-parent'
-        : activePage === 'feeding-parent' || activePage === 'feeding-parent-plans' ? 'feeding-dashboard' : activePage);
+  const fetchSectionData = useCallback(async () => {
+    if (section === 'feeding-parent' || section === 'feeding-parent-finance' || section === 'feeding-parent-plans') {
+      const from = section === 'feeding-parent-plans' ? parentPlanWeekStart : parentFrom;
+      const to = section === 'feeding-parent-plans' ? addDays(parentPlanWeekStart, 6) : parentTo;
+      const { data: result } = await api.get('/feeding/parent', { params: { from, to } });
+      return { data: { parentFeeding: result } };
     }
-  }, [activePage, isParent]);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      if (section === 'feeding-parent' || section === 'feeding-parent-finance' || section === 'feeding-parent-plans') {
-        const from = section === 'feeding-parent-plans' ? parentPlanWeekStart : parentFrom;
-        const to = section === 'feeding-parent-plans' ? addDays(parentPlanWeekStart, 6) : parentTo;
-        const { data: result } = await api.get('/feeding/parent', {
-          params: { from, to },
-        });
-        setData((current) => ({ ...current, parentFeeding: result }));
-      } else if (section === 'feeding-dashboard') {
-        const dashboardRequest = api.get('/feeding/dashboard');
-        if (canManageFinance) {
-          const [dashboardResult, paymentResult, invoiceResult, budgetResult, settingsResult, studentResult] = await Promise.all([
-            dashboardRequest,
-            api.get('/feeding/finance/payments'),
-            api.get('/feeding/finance/invoices'),
-            api.get('/feeding/finance/budgets'),
-            api.get('/feeding/finance/settings'),
-            api.get('/feeding/finance/students'),
-          ]);
-          setData({
-            ...dashboardResult.data,
-            financePayments: paymentResult.data.payments || [],
-            financeInvoices: invoiceResult.data.invoices || [],
-            financeBudgets: budgetResult.data.budgets || [],
-            financeSettings: settingsResult.data.settings || [],
-            financeStudents: studentResult.data.students || [],
-          });
-        } else {
-          const { data: result } = await dashboardRequest;
-          setData(result);
-        }
-      } else if (section === 'feeding-daily') {
-        const classRequest = isParent ? Promise.resolve(null) : api.get('/feeding/classes');
-        if (!isParent && !dailyClass) {
-          const classResult = await classRequest;
-          setData((current) => ({ ...current, students: [], classes: classResult.data.classes || [] }));
-          return;
-        }
-        const [dailyResult, classResult] = await Promise.all([
-          api.get('/feeding/daily', { params: { date: dailyDate, mealType: dailyMeal, className: dailyClass || undefined } }),
-          classRequest,
-        ]);
-        setData((current) => ({ ...current, students: dailyResult.data.students || [], classes: classResult?.data.classes || current.classes || [] }));
-        setDailyNotes(dailyResult.data.students?.find((student) => student.notes)?.notes || '');
-      } else if (section === 'feeding-meal-plans') {
-        const [{ data: planData }, { data: itemData }] = await Promise.all([
-          api.get('/feeding/meal-plans', { params: { from: planWeekStart, to: addDays(planWeekStart, 6) } }),
-          api.get('/feeding/food-items'),
-        ]);
-        setData((current) => ({ ...current, plans: planData.plans || [], items: itemData.items || [] }));
-      } else if (section === 'feeding-food-items') {
-        const [{ data: itemData }, { data: supplierData }] = await Promise.all([api.get('/feeding/food-items'), api.get('/feeding/suppliers')]);
-        setData((current) => ({ ...current, items: itemData.items || [], suppliers: supplierData.suppliers || [] }));
-      } else if (section === 'feeding-stock') {
-        const [{ data: stockData }, { data: transactionData }, { data: supplierData }] = await Promise.all([
-          api.get('/feeding/stock'), api.get('/feeding/stock/transactions'), api.get('/feeding/suppliers'),
-        ]);
-        setData((current) => ({ ...current, stock: stockData.stock || [], stockSummary: stockData.summary || {}, transactions: transactionData.transactions || [], suppliers: supplierData.suppliers || [] }));
-      } else if (section === 'feeding-suppliers') {
-        const { data: result } = await api.get('/feeding/suppliers');
-        setData((current) => ({ ...current, suppliers: result.suppliers || [] }));
-      } else if (section === 'feeding-expenses') {
-        const [{ data: expenseData }, { data: supplierData }, { data: transactionData }] = await Promise.all([
-          api.get('/feeding/expenses', { params: { from: expenseFrom, to: expenseTo, category: expenseCategory || undefined } }),
-          api.get('/feeding/suppliers'),
-          api.get('/feeding/stock/transactions', { params: { from: expenseFrom, to: expenseTo } }),
-        ]);
-        setData((current) => ({
-          ...current,
-          expenses: expenseData.expenses || [],
-          expenseSummary: expenseData.summary || {},
-          expenseFoodItems: expenseData.foodItems || [],
-          expenseOperations: transactionData.transactions || [],
-          expenseOperationSummary: transactionData.summary || {},
-          suppliers: supplierData.suppliers || [],
-        }));
-      } else if (['feeding-finance', 'feeding-payments', 'feeding-invoices', 'feeding-budgets'].includes(section)) {
-        const [paymentResult, invoiceResult, budgetResult, studentResult, expenseResult, settingsResult] = await Promise.all([
+    if (section === 'feeding-dashboard') {
+      const dashboardRequest = api.get('/feeding/dashboard');
+      if (canManageFinance) {
+        const [dashboardResult, paymentResult, invoiceResult, budgetResult, settingsResult, studentResult] = await Promise.all([
+          dashboardRequest,
           api.get('/feeding/finance/payments'),
           api.get('/feeding/finance/invoices'),
           api.get('/feeding/finance/budgets'),
-          api.get('/feeding/finance/students'),
-          api.get('/feeding/expenses'),
           api.get('/feeding/finance/settings'),
+          api.get('/feeding/finance/students'),
         ]);
-        setData((current) => ({
-          ...current,
+        return { replace: {
+          ...dashboardResult.data,
           financePayments: paymentResult.data.payments || [],
           financeInvoices: invoiceResult.data.invoices || [],
           financeBudgets: budgetResult.data.budgets || [],
           financeSettings: settingsResult.data.settings || [],
           financeStudents: studentResult.data.students || [],
-          expenses: expenseResult.data.expenses || [],
-          financeExpenseSummary: expenseResult.data.summary || {},
-        }));
-      } else if (section === 'feeding-reports') {
-        const { data: result } = await api.get('/feeding/reports', {
-          params: { from: reportFrom, to: reportTo, ...reportFilters },
-        });
-        const [{ data: itemData }, { data: supplierData }, { data: classData }] = await Promise.all([
-          api.get('/feeding/food-items'), api.get('/feeding/suppliers'), api.get('/feeding/classes'),
-        ]);
-        setData((current) => ({
-          ...current, report: result, items: itemData.items || [],
-          suppliers: supplierData.suppliers || [], classes: classData.classes || [],
-        }));
+        } };
       }
+      const { data: result } = await dashboardRequest;
+      return { replace: result };
+    }
+    if (section === 'feeding-daily') {
+      const classRequest = isParent ? Promise.resolve(null) : api.get('/feeding/classes');
+      if (!isParent && !dailyClass) {
+        const classResult = await classRequest;
+        return { data: { students: [], classes: classResult.data.classes || [] } };
+      }
+      const [dailyResult, classResult] = await Promise.all([
+        api.get('/feeding/daily', { params: { date: dailyDate, mealType: dailyMeal, className: dailyClass || undefined } }),
+        classRequest,
+      ]);
+      const nextData = { students: dailyResult.data.students || [] };
+      if (classResult) nextData.classes = classResult.data.classes || [];
+      return {
+        data: nextData,
+        dailyNotes: dailyResult.data.students?.find((student) => student.notes)?.notes || '',
+      };
+    }
+    if (section === 'feeding-meal-plans') {
+      const [{ data: planData }, { data: itemData }] = await Promise.all([
+        api.get('/feeding/meal-plans', { params: { from: planWeekStart, to: addDays(planWeekStart, 6) } }),
+        api.get('/feeding/food-items'),
+      ]);
+      return { data: { plans: planData.plans || [], items: itemData.items || [] } };
+    }
+    if (section === 'feeding-food-items') {
+      const [{ data: itemData }, { data: supplierData }] = await Promise.all([api.get('/feeding/food-items'), api.get('/feeding/suppliers')]);
+      return { data: { items: itemData.items || [], suppliers: supplierData.suppliers || [] } };
+    }
+    if (section === 'feeding-stock') {
+      const [{ data: stockData }, { data: transactionData }, { data: supplierData }] = await Promise.all([
+        api.get('/feeding/stock'), api.get('/feeding/stock/transactions'), api.get('/feeding/suppliers'),
+      ]);
+      return { data: { stock: stockData.stock || [], stockSummary: stockData.summary || {}, transactions: transactionData.transactions || [], suppliers: supplierData.suppliers || [] } };
+    }
+    if (section === 'feeding-suppliers') {
+      const { data: result } = await api.get('/feeding/suppliers');
+      return { data: { suppliers: result.suppliers || [] } };
+    }
+    if (section === 'feeding-expenses') {
+      const [{ data: expenseData }, { data: supplierData }, { data: transactionData }] = await Promise.all([
+        api.get('/feeding/expenses', { params: { from: expenseFrom, to: expenseTo, category: expenseCategory || undefined } }),
+        api.get('/feeding/suppliers'),
+        api.get('/feeding/stock/transactions', { params: { from: expenseFrom, to: expenseTo } }),
+      ]);
+      return { data: {
+        expenses: expenseData.expenses || [],
+        expenseSummary: expenseData.summary || {},
+        expenseFoodItems: expenseData.foodItems || [],
+        expenseOperations: transactionData.transactions || [],
+        expenseOperationSummary: transactionData.summary || {},
+        suppliers: supplierData.suppliers || [],
+      } };
+    }
+    if (['feeding-finance', 'feeding-payments', 'feeding-invoices', 'feeding-budgets'].includes(section)) {
+      const [paymentResult, invoiceResult, budgetResult, studentResult, expenseResult, settingsResult] = await Promise.all([
+        api.get('/feeding/finance/payments'),
+        api.get('/feeding/finance/invoices'),
+        api.get('/feeding/finance/budgets'),
+        api.get('/feeding/finance/students'),
+        api.get('/feeding/expenses'),
+        api.get('/feeding/finance/settings'),
+      ]);
+      return { data: {
+        financePayments: paymentResult.data.payments || [],
+        financeInvoices: invoiceResult.data.invoices || [],
+        financeBudgets: budgetResult.data.budgets || [],
+        financeSettings: settingsResult.data.settings || [],
+        financeStudents: studentResult.data.students || [],
+        expenses: expenseResult.data.expenses || [],
+        financeExpenseSummary: expenseResult.data.summary || {},
+      } };
+    }
+    if (section === 'feeding-reports') {
+      const { data: result } = await api.get('/feeding/reports', { params: { from: reportFrom, to: reportTo, ...reportFilters } });
+      const [{ data: itemData }, { data: supplierData }, { data: classData }] = await Promise.all([
+        api.get('/feeding/food-items'), api.get('/feeding/suppliers'), api.get('/feeding/classes'),
+      ]);
+      return { data: { report: result, items: itemData.items || [], suppliers: supplierData.suppliers || [], classes: classData.classes || [] } };
+    }
+    return { data: {} };
+  }, [section, dailyDate, dailyMeal, dailyClass, isParent, canManageFinance, reportFrom, reportTo, reportFilters, expenseFrom, expenseTo, expenseCategory, planWeekStart, parentFrom, parentTo, parentPlanWeekStart]);
+
+  const applySectionData = (result) => {
+    if (result.replace) setData(result.replace);
+    else setData((current) => ({ ...current, ...result.data }));
+    if (Object.prototype.hasOwnProperty.call(result, 'dailyNotes')) setDailyNotes(result.dailyNotes);
+  };
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      applySectionData(await fetchSectionData());
     } catch (requestError) {
       setError(errorMessage(requestError, 'Could not load Feeding data. Please try again.'));
     } finally {
       setLoading(false);
     }
-  }, [section, dailyDate, dailyMeal, dailyClass, isParent, canManageFinance, reportFrom, reportTo, reportFilters, expenseFrom, expenseTo, expenseCategory, planWeekStart, parentFrom, parentTo, parentPlanWeekStart]);
+  }, [fetchSectionData]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    fetchSectionData().then((result) => {
+      if (active) {
+        if (result.replace) setData(result.replace);
+        else setData((current) => ({ ...current, ...result.data }));
+        if (Object.prototype.hasOwnProperty.call(result, 'dailyNotes')) setDailyNotes(result.dailyNotes);
+      }
+    }).catch((requestError) => {
+      if (active) setError(errorMessage(requestError, 'Could not load Feeding data. Please try again.'));
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [fetchSectionData]);
 
   const act = async (request, fallback, onSuccess) => {
     setBusy(true);

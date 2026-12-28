@@ -95,7 +95,7 @@ export default function AdminDashboardPage({ t, user, onNavigate }) {
   }, []);
 
   useEffect(() => {
-    void loadDashboard();
+    void Promise.resolve().then(loadDashboard);
   }, [loadDashboard]);
 
   const attendance = useMemo(() => getAttendanceCharts(data.attendance), [data.attendance]);

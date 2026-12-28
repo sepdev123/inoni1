@@ -50,7 +50,7 @@ export default function PredictiveInsightsSection({ user }) {
     setLoading(false);
   }, [user?.role]);
 
-  useEffect(() => { load(false); }, [load]);
+  useEffect(() => { void Promise.resolve().then(() => load(false)); }, [load]);
 
   const risks = attendance?.risks || [];
   const urgentCount = risks.filter((risk) => risk.risk_level === 'high').length;
