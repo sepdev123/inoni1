@@ -37,6 +37,22 @@ export default function AcademicYearGrading({ role }) {
     const timersRef = useRef(new Map());
     const roomRef = useRef('');
     const dosRole = role === 'dos' || role === 'school_admin' || role === 'school_director';
+    const loadGradebook = useCallback(async (signal) => {
+        if (!classId || !subjectId || !yearId) return;
+        try {
+            const { data } = await api.get('/grading/gradebook', {
+                params: { classId, subjectId, academicYearId: yearId, term },
+                signal,
+            });
+            setGradebook(data);
+            setAssessmentId((current) => data.assessments.some((assessment) => String(assessment.id) === current)
+                ? current
+                : String(data.assessments[0]?.id || ''));
+            setError('');
+        } catch (requestError) {
+            if (!signal?.aborted) setError(requestError.response?.data?.error || 'Unable to load the gradebook.');
+        }
+    }, [classId, subjectId, term, yearId]);
     const chosenAssessment = useMemo(
         () => gradebook.assessments.find((assessment) => String(assessment.id) === String(assessmentId)),
         [assessmentId, gradebook.assessments],
@@ -168,22 +184,10 @@ export default function AcademicYearGrading({ role }) {
     }, [classId, yearId]);
 
     useEffect(() => {
-        if (!classId || !subjectId || !yearId) return undefined;
-        let mounted = true;
-        api.get('/grading/gradebook', {
-            params: { classId, subjectId, academicYearId: yearId, term },
-        }).then(({ data }) => {
-            if (!mounted) return;
-            setGradebook(data);
-            setAssessmentId((current) => data.assessments.some((assessment) => String(assessment.id) === current)
-                ? current
-                : String(data.assessments[0]?.id || ''));
-            setError('');
-        }).catch((requestError) => {
-            if (mounted) setError(requestError.response?.data?.error || 'Unable to load the gradebook.');
-        });
-        return () => { mounted = false; };
-    }, [classId, subjectId, term, yearId]);
+        const controller = new AbortController();
+        loadGradebook(controller.signal);
+        return () => controller.abort();
+    }, [loadGradebook]);
 
     useEffect(() => {
         const socket = socketRef.current;
@@ -303,7 +307,8 @@ export default function AcademicYearGrading({ role }) {
     };
 
     const approveTerm = async () => {
-        if (!window.confirm(`Approve ${TERM_LABELS[term]} for this class? Approved marks will be locked.`)) return;
+        const termLabel = TERMS.find((item) => item.value === term)?.label || term;
+        if (!window.confirm(`Approve ${termLabel} for this class? Approved marks will be locked.`)) return;
         setBusy(true);
         try {
             const { data } = await api.post('/grading/approve-term', {
@@ -491,7 +496,7 @@ export default function AcademicYearGrading({ role }) {
                 <div><h3 className="font-display text-lg font-bold text-slate-800">Marks entry</h3>
                     <p className="text-sm text-slate-500">{selectedClass?.name || 'Select class'} · {selectedSubject?.name || 'Select subject'} · {TERMS.find((item) => item.value === term)?.label}</p></div>
                 <div className="flex items-center gap-2">
-                    <button onClick={loadGradebook} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm font-bold text-slate-600"><RefreshCw size={15} /> Refresh</button>
+                    <button onClick={() => loadGradebook()} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm font-bold text-slate-600"><RefreshCw size={15} /> Refresh</button>
                     {gradebook.locked && <span className="rounded-full bg-amber-100 px-3 py-2 text-xs font-bold text-amber-800">Approved · locked</span>}
                 </div>
             </div>
@@ -601,5 +606,3 @@ function Select({ label, value, onChange, children, compact = false }) {
         </select>
     </label>;
 }
-
-const TERM_LABELS = Object.fromEntries(TERMS.map((item) => [item.value, item.label]));
