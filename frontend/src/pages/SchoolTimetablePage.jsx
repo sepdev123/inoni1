@@ -144,7 +144,7 @@ function ClassSchedulePanel({ user }) {
     <div className="flex flex-col justify-between gap-3 border-b border-slate-200 p-4 sm:flex-row sm:items-center sm:p-5">
       <div><h2 className="font-display text-xl font-bold text-slate-900">Class timetable</h2><p className="mt-1 text-sm text-slate-500">{user?.role === 'student' ? 'Your class lessons for the week.' : user?.role === 'teacher' ? 'Your teaching periods and assigned classes.' : 'Choose a class to view or add its lessons.'}</p></div>
       <div className="flex flex-wrap items-center gap-3">
-        {(canManage || classOptions.length > 1) && <label className="text-sm font-bold text-slate-700">View class<select value={filterClassId} onChange={(event) => setFilterClassId(event.target.value)} className="mt-1 block min-h-10 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium"><option value="all">{canManage ? 'All classes' : 'All my classes'}</option>{classOptions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
+        {(canCreate || classOptions.length > 1) && <label className="text-sm font-bold text-slate-700">View class<select value={filterClassId} onChange={(event) => setFilterClassId(event.target.value)} className="mt-1 block min-h-10 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium"><option value="all">{canCreate ? 'All classes' : 'All my classes'}</option>{classOptions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
         <span className="rounded-full bg-cyan-50 px-3 py-2 text-sm font-bold text-cyan-900">{Math.floor(totalMinutes / 60)}h {totalMinutes % 60}m weekly</span>
       </div>
     </div>
