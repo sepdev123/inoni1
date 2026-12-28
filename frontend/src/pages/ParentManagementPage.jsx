@@ -55,6 +55,9 @@ export default function ParentManagementPage({ user, onBack }) {
   const paidParents = parents.filter((parent) => Number(parent.totalPaid || 0) > 0).length;
   const linkedParents = parents.filter((parent) => Boolean(parent.children?.trim())).length;
   const meetingsAttended = parents.reduce((sum, parent) => sum + Number(parent.meetingsAttended || 0), 0);
+  const displayedLinkSlots = linkStudent && !linkSlots.length
+    ? ['mother', 'father', 'guardian'].map((role) => ({ role, name: '', email: '', phone: '', primary: false, linked: false }))
+    : linkSlots;
 
   const save = async (event) => {
     event.preventDefault();
@@ -103,7 +106,7 @@ export default function ParentManagementPage({ user, onBack }) {
     setLinkLoading(true);
     setError('');
     try {
-      const { data } = await api.post('/parents/prefill', { admissionNumber: linkAdmission.trim() });
+      const { data } = await api.post('/parents/prefill', { admissionNumber: linkAdmission.trim() }, { toastDisabled: true });
       setLinkStudent(data.student);
       setLinkSlots(data.slots || []);
     } catch (requestError) {
@@ -116,7 +119,17 @@ export default function ParentManagementPage({ user, onBack }) {
   };
 
   const chooseLinkSlot = (slot) => {
-    setLinkForm((current) => ({ ...current, parentRole: slot.role, fullName: slot.name || '', email: slot.email || '', phone: slot.phone || '', isPrimary: Boolean(slot.primary) }));
+    setLinkForm((current) => {
+      const keepEnteredDetails = !current.parentRole || current.parentRole === slot.role;
+      return {
+        ...current,
+        parentRole: slot.role,
+        fullName: keepEnteredDetails ? current.fullName || slot.name || '' : slot.name || '',
+        email: keepEnteredDetails ? current.email || slot.email || '' : slot.email || '',
+        phone: keepEnteredDetails ? current.phone || slot.phone || '' : slot.phone || '',
+        isPrimary: current.parentRole === slot.role ? current.isPrimary : Boolean(slot.primary),
+      };
+    });
   };
 
   const submitLink = async (event) => {
@@ -128,7 +141,7 @@ export default function ParentManagementPage({ user, onBack }) {
       await api.post('/parents/link', {
         admissionNumber: linkAdmission.trim(),
         ...linkForm,
-      });
+      }, { toastDisabled: true });
       setNotice('Parent account linked successfully.');
       setLinkOpen(false);
       setLinkStudent(null);
@@ -170,19 +183,19 @@ export default function ParentManagementPage({ user, onBack }) {
           <button type="button" onClick={() => setLinkOpen(false)} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><X size={20} /></button>
         </div>
         <div className="mt-5 grid gap-3 sm:grid-cols-[1fr_auto]">
-          <input value={linkAdmission} onChange={(event) => setLinkAdmission(event.target.value)} placeholder="Student admission number" className="rounded-xl border border-slate-200 px-4 py-3 text-sm" />
+          <input value={linkAdmission} onChange={(event) => { setLinkAdmission(event.target.value); setLinkStudent(null); setLinkSlots([]); setLinkForm({ parentRole: '', fullName: '', email: '', phone: '', password: '', isPrimary: false }); }} placeholder="Student admission number" className="rounded-xl border border-slate-200 px-4 py-3 text-sm" />
           <button type="button" onClick={loadLinkPrefill} disabled={linkLoading} className="rounded-xl bg-cyan-700 px-4 py-3 text-sm font-bold text-white disabled:opacity-50">{linkLoading ? 'Loading...' : 'Load details'}</button>
         </div>
         {linkStudent && <p className="mt-3 rounded-xl bg-cyan-50 px-4 py-3 text-sm text-cyan-900">Student: <b>{linkStudent.fullName}</b> ({linkStudent.admissionNumber})</p>}
-        {linkSlots.length > 0 && <div className="mt-4 grid gap-2 sm:grid-cols-3">{linkSlots.map((slot) => <button type="button" key={slot.role} disabled={slot.linked} onClick={() => chooseLinkSlot(slot)} className={`rounded-xl border p-3 text-left text-sm ${linkForm.parentRole === slot.role ? 'border-cyan-600 bg-cyan-50' : 'border-slate-200'} disabled:opacity-50`}><b className="capitalize">{slot.role}</b>{slot.primary ? ' · Primary' : ''}<span className="mt-1 block text-xs text-slate-700">{slot.name || 'Name unavailable'}</span>{slot.email && <span className="block text-xs text-slate-500">{slot.email}</span>}{slot.phone && <span className="block text-xs text-slate-500">{slot.phone}</span>}{slot.linked && <span className="mt-1 block text-xs font-semibold text-emerald-700">Already linked</span>}</button>)}</div>}
+        {displayedLinkSlots.length > 0 && <div className="mt-4 grid gap-2 sm:grid-cols-3">{displayedLinkSlots.map((slot) => <button type="button" key={slot.role} disabled={slot.linked} onClick={() => chooseLinkSlot(slot)} className={`rounded-xl border p-3 text-left text-sm ${linkForm.parentRole === slot.role ? 'border-cyan-600 bg-cyan-50' : 'border-slate-200'} disabled:opacity-50`}><b className="capitalize">{slot.role}</b>{slot.primary ? ' · Primary' : ''}<span className="mt-1 block text-xs text-slate-700">{slot.name || 'Name unavailable'}</span>{slot.email && <span className="block text-xs text-slate-500">{slot.email}</span>}{slot.phone && <span className="block text-xs text-slate-500">{slot.phone}</span>}{slot.linked && <span className="mt-1 block text-xs font-semibold text-emerald-700">Already linked</span>}</button>)}</div>}
         <div className="mt-5 grid gap-3 sm:grid-cols-2">
           <label className="grid gap-1 text-xs font-bold text-slate-600">Full name<input value={linkForm.fullName} onChange={(event) => setLinkForm((current) => ({ ...current, fullName: event.target.value }))} required className="rounded-xl border border-slate-200 px-3 py-3 text-sm font-normal" /></label>
           <label className="grid gap-1 text-xs font-bold text-slate-600">Email<input type="email" value={linkForm.email} onChange={(event) => setLinkForm((current) => ({ ...current, email: event.target.value }))} className="rounded-xl border border-slate-200 px-3 py-3 text-sm font-normal" /></label>
           <label className="grid gap-1 text-xs font-bold text-slate-600">Phone<input value={linkForm.phone} onChange={(event) => setLinkForm((current) => ({ ...current, phone: event.target.value }))} className="rounded-xl border border-slate-200 px-3 py-3 text-sm font-normal" /></label>
-          <label className="grid gap-1 text-xs font-bold text-slate-600">Password (new account)<input type="password" value={linkForm.password} onChange={(event) => setLinkForm((current) => ({ ...current, password: event.target.value }))} className="rounded-xl border border-slate-200 px-3 py-3 text-sm font-normal" /></label>
+          <label className="grid gap-1 text-xs font-bold text-slate-600">Password (new account; 8+ characters)<input type="password" minLength={8} autoComplete="new-password" value={linkForm.password} onChange={(event) => setLinkForm((current) => ({ ...current, password: event.target.value }))} className="rounded-xl border border-slate-200 px-3 py-3 text-sm font-normal" /><span className="font-normal text-slate-500">Required only if creating a new parent account. Existing parent accounts can be linked without changing their password.</span></label>
           <label className="sm:col-span-2 flex items-center gap-2 text-sm font-semibold text-slate-700"><input type="checkbox" checked={linkForm.isPrimary} onChange={(event) => setLinkForm((current) => ({ ...current, isPrimary: event.target.checked }))} />Primary parent/main contact (optional)</label>
         </div>
-        <div className="mt-5 flex justify-end gap-3"><button type="button" onClick={() => setLinkOpen(false)} className="rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold text-slate-600">Cancel</button><button disabled={saving || !linkForm.parentRole} className="rounded-xl bg-cyan-700 px-4 py-3 text-sm font-bold text-white disabled:opacity-50">{saving ? 'Linking...' : 'Create/link parent'}</button></div>
+        <div className="mt-5 flex justify-end gap-3"><button type="button" onClick={() => setLinkOpen(false)} className="rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold text-slate-600">Cancel</button><button disabled={saving || !linkForm.parentRole || linkStudent?.admissionNumber !== linkAdmission.trim()} className="rounded-xl bg-cyan-700 px-4 py-3 text-sm font-bold text-white disabled:opacity-50">{saving ? 'Linking...' : 'Create/link parent'}</button></div>
       </form>
     </div>}
 
