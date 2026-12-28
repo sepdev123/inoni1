@@ -28,7 +28,11 @@ export default function PublicApplicationForm({ onClose, schoolId }) {
     const { school } = useSchoolProfile();
     const applicationSchoolId = schoolId || school?.id;
     useEffect(() => {
-        Promise.all([api.get('/public/classes', { params: applicationSchoolId ? { schoolId: applicationSchoolId } : {} }), api.get('/public/academic-years/current')]).then(([classResponse, yearResponse]) => {
+        const schoolParams = applicationSchoolId ? { schoolId: applicationSchoolId } : {};
+        Promise.all([
+            api.get('/public/classes', { params: schoolParams }),
+            api.get('/public/academic-years/current', { params: schoolParams }),
+        ]).then(([classResponse, yearResponse]) => {
             const availableClasses = classResponse.data.classes || [];
             setClasses(availableClasses); setCategoryCode(''); setProgramCode('');
             setSchoolCategories(classResponse.data.categories || []);

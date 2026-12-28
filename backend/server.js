@@ -2525,10 +2525,13 @@ app.get('/api/public/classes', async (req, res) => {
   if (schoolId !== null && (!Number.isInteger(schoolId) || schoolId <= 0)) return res.status(400).json({ error: 'A valid school id is required.' });
   if (schoolId === null) return res.json({ classes: [] });
   try {
-    const [[currentYear]] = await pool.query("SELECT name FROM academic_years WHERE status = 'active' AND is_current = TRUE ORDER BY start_date DESC LIMIT 1");
     const classes = await runWithSchoolContext({ schoolId, allowAuthLookup: true }, async () => {
       const [[school]] = await pool.query("SELECT id FROM schools WHERE id = ? AND status IN ('active', 'approved') LIMIT 1", [schoolId]);
       if (!school) return { classes: [], categories: [] };
+      const [[currentYear]] = await pool.query(
+        "SELECT name FROM academic_years WHERE school_id = ? AND status = 'active' AND is_current = TRUE ORDER BY start_date DESC LIMIT 1",
+        [schoolId],
+      );
       const [[schoolStructure]] = await pool.query("SELECT configuration FROM sdms WHERE school_id = ? AND entry_type = 'school' LIMIT 1", [schoolId]);
       const configuration = typeof schoolStructure?.configuration === 'string'
         ? JSON.parse(schoolStructure.configuration)
