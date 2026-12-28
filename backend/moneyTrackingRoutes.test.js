@@ -80,10 +80,11 @@ test('finance summary aggregates all tracked categories and returns a school-sco
         const category = Object.keys(CATEGORIES).find((key) => sql.includes(`FROM ${CATEGORIES[key].invoices}`));
         assert.ok(category, 'student balance query uses a known finance category');
         if (category === 'school-fees') {
-          assert.match(sql, /LEFT JOIN school_fee_class_settings class_setting/);
-          assert.match(sql, /class_setting\.academic_year = \?/);
+          assert.match(sql, /LEFT JOIN LATERAL/);
+          assert.match(sql, /FROM school_fee_class_settings setting/);
+          assert.match(sql, /REPLACE\(setting\.academic_year, '\/', '-'\)/);
           assert.match(sql, /COALESCE\(class_setting\.amount, invoice_total\.total, 0\)/);
-          assert.equal(params.length, 15);
+          assert.equal(params.length, 16);
         }
         return [balancesByCategory[category]];
       }
@@ -166,8 +167,9 @@ test('parent finance summary only aggregates linked students across tracked cate
         const category = Object.keys(CATEGORIES).find((key) => sql.includes(`FROM ${CATEGORIES[key].invoices}`));
         const balance = balancesByCategory[category];
         if (category === 'school-fees') {
-          assert.match(sql, /LEFT JOIN school_fee_class_settings class_setting/);
-          assert.match(sql, /class_setting\.academic_year = \?/);
+          assert.match(sql, /LEFT JOIN LATERAL/);
+          assert.match(sql, /FROM school_fee_class_settings setting/);
+          assert.match(sql, /REPLACE\(setting\.academic_year, '\/', '-'\)/);
         }
         return [[
           { studentId: 17, expected: balance.expected, paid: balance.paid },
@@ -436,7 +438,7 @@ test('money tracking overview binds every student balance query parameter', asyn
     query: { page: '1' },
   }, response);
 
-  assert.deepEqual(balanceParameterCounts, [15, 16, 16, 16, 16]);
+  assert.deepEqual(balanceParameterCounts, [16, 16, 16, 16, 16]);
   assert.equal(response.statusCode, 200);
   assert.equal(response.body.dashboard.atRiskTotal, 0);
 });

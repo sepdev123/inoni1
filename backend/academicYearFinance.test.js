@@ -24,7 +24,7 @@ test('finance carry-forward nets prior unpaid and future-use amounts without dou
 test('academic year finance balance query is bounded by the selected year and its carry-forward ledger', () => {
     const { sql, values } = balanceQuery('school-fees', {
         id: 8,
-        name: '2025/2026',
+        name: '2025-2026',
         start_date: '2025-09-01',
         end_date: '2026-07-15',
     }, 4);
@@ -32,7 +32,10 @@ test('academic year finance balance query is bounded by the selected year and it
     assert.match(sql, /invoice\.due_date >= \?::date/);
     assert.match(sql, /payment_total[\s\S]*paid_at >= \?::date/);
     assert.match(sql, /target_year_id = \? AND category = \?/);
-    assert.deepEqual(values, ['2025-09-01', '2026-07-15', '2025/2026', 4, 4, '2025-09-01', '2026-07-15', 4, 4, 8, 'school-fees', 4, 4, '2025/2026', false]);
+    assert.match(sql, /REPLACE\(setting\.academic_year, '\/', '-'\) = REPLACE\(\?, '\/', '-'\)/);
+    assert.match(sql, /ORDER BY \(setting\.academic_year = \?\) DESC/);
+    assert.match(sql, /REPLACE\(student\.academic_year, '\/', '-'\) = REPLACE\(\?, '\/', '-'\)/);
+    assert.deepEqual(values, ['2025-09-01', '2026-07-15', '2025-2026', '2025-2026', 4, 4, '2025-09-01', '2026-07-15', 4, 4, 8, 'school-fees', 4, 4, '2025-2026', false]);
 });
 
 test('year close carries unpaid balances into the next academic year without changing payment records', async () => {

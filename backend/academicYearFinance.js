@@ -51,9 +51,14 @@ function balanceQuery(category, year, schoolId = null, includeInactive = false) 
           LEFT JOIN ${product.classSettings} class_setting
             ON class_setting.class_name = student.class_name AND class_setting.school_id = student.school_id
             AND class_setting.academic_year = ?`
-        : `LEFT JOIN ${product.classSettings} class_setting
-            ON class_setting.class_name = student.class_name AND class_setting.school_id = student.school_id
-            AND class_setting.academic_year = ?`;
+        : `LEFT JOIN LATERAL (
+            SELECT setting.amount
+            FROM ${product.classSettings} setting
+            WHERE setting.class_name = student.class_name AND setting.school_id = student.school_id
+                AND REPLACE(setting.academic_year, '/', '-') = REPLACE(?, '/', '-')
+            ORDER BY (setting.academic_year = ?) DESC
+            LIMIT 1
+          ) class_setting ON TRUE`;
     const expected = product.studentSettings
         ? 'COALESCE(student_setting.amount, class_setting.amount, invoice_total.total, 0)'
         : 'COALESCE(class_setting.amount, invoice_total.total, 0)';
@@ -86,11 +91,12 @@ function balanceQuery(category, year, schoolId = null, includeInactive = false) 
             WHERE (?::INTEGER IS NULL OR school_id = ?) AND target_year_id = ? AND category = ? AND status = 'active'
             GROUP BY student_id
         ) carry ON carry.student_id = student.id
-        WHERE (?::INTEGER IS NULL OR student.school_id = ?) AND student.academic_year = ?
+        WHERE (?::INTEGER IS NULL OR student.school_id = ?)
+            AND REPLACE(student.academic_year, '/', '-') = REPLACE(?, '/', '-')
             AND (?::BOOLEAN OR student.status = 'active')`;
     const values = [year.start_date, year.end_date];
     if (product.studentSettings) values.push(year.name, year.name);
-    else values.push(year.name);
+    else values.push(year.name, year.name);
     values.push(schoolId, schoolId, year.start_date, year.end_date,
         schoolId, schoolId, year.id, category, schoolId, schoolId, year.name, includeInactive);
     return { sql, values };
