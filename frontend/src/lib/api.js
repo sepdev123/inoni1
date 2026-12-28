@@ -51,7 +51,7 @@ api.interceptors.response.use(
       localStorage.removeItem('fkams_user');
       window.dispatchEvent(new CustomEvent('fkams-auth-expired'));
     }
-    if (!error.config?.toastDisabled && !existingPendingCheckout) {
+    if (!axios.isCancel(error) && !error.config?.toastDisabled && !existingPendingCheckout) {
       const message = expiredAuthSession
         ? 'Your session has expired. Please sign in again.'
         : error.response?.data?.error || error.response?.data?.message || error.message || 'The request could not be completed.';

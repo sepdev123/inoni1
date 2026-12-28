@@ -158,9 +158,12 @@ export default function AcademicYearGrading({ role }) {
         ]).then(([yearResponse, classResponse, settingsResponse]) => {
             if (!mounted) return;
             const nextYears = yearResponse.data.years || [];
+            const nextClasses = classResponse.data.classes || [];
+            const initialYear = nextYears.find((year) => year.isCurrent) || nextYears[0];
             setYears(nextYears);
-            setClasses(classResponse.data.classes || []);
-            setYearId(String(nextYears.find((year) => year.isCurrent)?.id || nextYears[0]?.id || ''));
+            setClasses(nextClasses);
+            setYearId(String(initialYear?.id || ''));
+            setClassId(String(nextClasses.find((classItem) => classItem.academicYear === initialYear?.name)?.id || ''));
             setPassMarkThreshold(String(settingsResponse.data.passMarkThreshold ?? 50));
         }).catch((requestError) => {
             if (mounted) setError(requestError.response?.data?.error || 'Unable to load grading years and classes.');
@@ -441,21 +444,30 @@ export default function AcademicYearGrading({ role }) {
 
         <section className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-4">
             <Select label="Academic year" value={yearId} onChange={(event) => {
-                setYearId(event.target.value);
-                setClassId('');
+                const nextYearId = event.target.value;
+                const nextYear = years.find((year) => String(year.id) === nextYearId);
+                setYearId(nextYearId);
+                setClassId(String(classes.find((classItem) => classItem.academicYear === nextYear?.name)?.id || ''));
                 setSubjectId('');
                 setSubjects([]);
                 setGradebook({ assessments: [], students: [], locked: false });
             }}>
                 {years.map((year) => <option key={year.id} value={year.id}>{year.name}{year.isCurrent ? ' · Current' : ''}</option>)}
             </Select>
-            <Select label="Class" value={classId} onChange={(event) => setClassId(event.target.value)}>
+            <Select label="Class" value={classId} onChange={(event) => {
+                setClassId(event.target.value);
+                setSubjectId('');
+                setSubjects([]);
+                setGradebook({ assessments: [], students: [], locked: false });
+            }}>
+                <option value="">Select class</option>
                 {classesForYear.map((classItem) => <option key={classItem.id} value={classItem.id}>{classItem.name}</option>)}
             </Select>
             <Select label="Term" value={term} onChange={(event) => setTerm(event.target.value)}>
                 {TERMS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
             </Select>
             <Select label="Subject" value={subjectId} onChange={(event) => setSubjectId(event.target.value)}>
+                <option value="">Select subject</option>
                 {subjects.map((subject) => <option key={subject.id} value={subject.id}>{subject.name} · coefficient {subject.coefficient}</option>)}
             </Select>
         </section>
