@@ -8652,7 +8652,8 @@ app.post('/api/parents/link', requireAuth, authorize('school_admin', 'school_dir
       if (password.length < 8) { await connection.rollback(); return res.status(400).json({ error: 'A password of at least 8 characters is required for a new parent account.' }); }
       const passwordHash = await bcrypt.hash(password, 12);
       const username = `parent-${crypto.randomInt(100000, 1000000)}`;
-      const [created] = await connection.query('INSERT INTO users (full_name, username, email, phone, password_hash, role, school_id) VALUES (?, ?, ?, ?, ?, \'parent\', ?) RETURNING id', [fullName, username, email || null, phone || null, passwordHash, schoolId]);
+      const accountEmail = email || username + '@phone.parent.local';
+      const [created] = await connection.query('INSERT INTO users (full_name, username, email, phone, password_hash, role, school_id) VALUES (?, ?, ?, ?, ?, \'parent\', ?) RETURNING id', [fullName, username, accountEmail, phone || null, passwordHash, schoolId]);
       parentId = created.insertId || created.rows?.[0]?.id;
       await connection.query(`INSERT INTO parent_profiles (user_id, gender, province, district, sector, cell, village, national_id)
         VALUES (?, 'other', ?, ?, ?, ?, ?, ?)
