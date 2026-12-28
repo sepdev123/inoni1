@@ -80,7 +80,7 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
   const navItems = [...itemMap.filter(([id]) => available.includes(id)
     && (id !== 'budget-master' || BUDGET_ROLES.includes(user?.role))
     && (id !== 'school-settlement-account' || ['school_admin', 'school_director', 'accountant'].includes(user?.role))
-    && !(available.includes('finance') && ['transport', 'feeding', 'expenses'].includes(id))), ...(roleAcademicYears && !available.includes('academic-years') ? [academicYearItem] : [])];
+    && !(available.includes('finance') && ['transport', 'feeding', 'expenses'].includes(id))), ...(roleAcademicYears ? [academicYearItem] : [])];
   const overviewIndex = navItems.findIndex(([id]) => id === 'overview');
   if (['school_admin', 'school_director', 'dos', 'teacher'].includes(user?.role) && overviewIndex > 0) navItems.unshift(...navItems.splice(overviewIndex, 1));
   const labelById = Object.fromEntries(
