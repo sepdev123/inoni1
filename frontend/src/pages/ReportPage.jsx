@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, BookOpen, Eye, FileText, GraduationCap, Loader, Plus, Save, Search, Trash2, Upload, Users } from 'lucide-react';
+import { ArrowLeft, BookOpen, Eye, FileText, GraduationCap, Loader, Search, Upload, Users } from 'lucide-react';
 import api from '../lib/api';
 import { TestResultsPage } from '../components/TestMonitoring';
 import AcademicYearGrading from '../components/AcademicYearGrading';
@@ -69,7 +69,7 @@ function TeacherReports({ onBack, onNavigate, t }) {
     }, []);
 
     if (selectedTest) return <TestResultsPage test={selectedTest} onBack={() => setSelectedTest(null)} t={t} />;
-    if (selectedStudent) return <StudentReportCard student={selectedStudent} onBack={() => setSelectedStudent(null)} />;
+    if (selectedStudent) return <ManagedStudentReport student={selectedStudent} onBack={() => setSelectedStudent(null)} />;
     if (showAcademicGrading) return <div className="space-y-4">
         <button onClick={() => setShowAcademicGrading(false)} className="flex items-center gap-2 text-sm font-bold text-cyan-700"><ArrowLeft size={16} /> Back to reports</button>
         <AcademicYearGrading role="teacher" />
@@ -82,7 +82,7 @@ function TeacherReports({ onBack, onNavigate, t }) {
             <section className="report-admin-hero inoni-page-heading relative overflow-hidden rounded-3xl p-6 text-white shadow-xl sm:p-8">
                 <div className="pointer-events-none absolute -right-12 -top-16 h-60 w-60 rounded-full border-[36px] border-white/5" />
                 <div className="relative flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
-                    <div><p className="inoni-page-heading-eyebrow">Teacher report</p><h1 className="inoni-page-heading-title font-display">Tests and student reports</h1><p className="inoni-page-heading-description max-w-2xl">Review marks, add or remove test scores from reports, and open each learner's report card.</p></div>
+                    <div><p className="inoni-page-heading-eyebrow">Teacher report</p><h1 className="inoni-page-heading-title font-display">Tests and student reports</h1><p className="inoni-page-heading-description max-w-2xl">Review tests and open student report cards built from approved academic-year grading results.</p></div>
                     <div className="flex flex-wrap gap-2">
                         <button onClick={() => setShowAcademicGrading(true)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-amber-300 px-4 py-3 text-sm font-bold text-[#17333d] shadow-sm transition hover:bg-amber-200"><BookOpen size={16} /> Academic-year gradebook</button>
                         <button onClick={() => onNavigate('upload-test')} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-white px-4 py-3 text-sm font-bold text-cyan-800 shadow-sm transition hover:bg-cyan-50"><Upload size={16} /> View upload test</button>
@@ -113,7 +113,7 @@ function DosReports({ onBack, t }) {
     const [students, setStudents] = useState([]); const [selected, setSelected] = useState(null); const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [search, setSearch] = useState('');
     const [showAcademicGrading, setShowAcademicGrading] = useState(false);
     useEffect(() => { api.get('/teacher/report-students').then(({ data }) => setStudents(data.students || [])).catch((requestError) => setError(requestError.response?.data?.error || 'Unable to load students.')).finally(() => setLoading(false)); }, []);
-    if (selected) return <DosReportEditor student={selected} onBack={() => setSelected(null)} />;
+    if (selected) return <ManagedStudentReport student={selected} onBack={() => setSelected(null)} />;
     if (showAcademicGrading) return <div className="space-y-4">
         <button onClick={() => setShowAcademicGrading(false)} className="flex items-center gap-2 text-sm font-bold text-cyan-700"><ArrowLeft size={16} /> Back to reports</button>
         <AcademicYearGrading role="dos" />
@@ -124,7 +124,7 @@ function DosReports({ onBack, t }) {
         <section className="report-admin-hero inoni-page-heading relative overflow-hidden rounded-3xl p-6 text-white shadow-xl sm:p-8">
             <div className="pointer-events-none absolute -right-12 -top-16 h-60 w-60 rounded-full border-[36px] border-white/5" />
             <div className="relative flex flex-wrap items-end justify-between gap-4">
-                <div><p className="inoni-page-heading-eyebrow">DOS report cards</p><h1 className="inoni-page-heading-title font-display">Student reports</h1><p className="inoni-page-heading-description max-w-2xl">View and update report cards for students across the school. Test management is available to teachers.</p></div>
+                <div><p className="inoni-page-heading-eyebrow">DOS report cards</p><h1 className="inoni-page-heading-title font-display">Student reports</h1><p className="inoni-page-heading-description max-w-2xl">View student report cards with approved marks and exams from Academic-year grading.</p></div>
                 <button onClick={() => setShowAcademicGrading(true)} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-amber-300 px-4 py-3 text-sm font-bold text-[#17333d] shadow-sm transition hover:bg-amber-200"><BookOpen size={16} /> Academic-year grading</button>
             </div>
         </section>
@@ -190,15 +190,91 @@ function ReportMetric({ icon: Icon, label, value, detail, tone }) {
     </article>;
 }
 
-function DosReportEditor({ student, onBack }) {
-    const [report, setReport] = useState(null); const [subjects, setSubjects] = useState([]); const [term, setTerm] = useState('Term 1'); const [academicYear, setAcademicYear] = useState(student.academicYear || '2025 / 2026'); const [subjectId, setSubjectId] = useState(''); const [score, setScore] = useState(''); const [maxScore, setMaxScore] = useState('100'); const [saving, setSaving] = useState(false); const [message, setMessage] = useState('');
-    const load = useCallback(async () => { const [reportResponse, subjectsResponse] = await Promise.all([api.get(`/students/${student.id}/report`), api.get('/dos/report-subjects')]); setReport(reportResponse.data); setTerm(reportResponse.data.term || 'Term 1'); setAcademicYear((current) => reportResponse.data.student?.academicYear || current); setSubjects(subjectsResponse.data.subjects || []); }, [student.id]);
-    useEffect(() => { void Promise.resolve().then(load).catch((requestError) => setMessage(requestError.response?.data?.error || 'Unable to load report.')); }, [load]);
-    const saveSettings = async () => { setSaving(true); try { await api.put(`/dos/reports/${student.id}/settings`, { term, academicYear }); setMessage('Report settings saved.'); await load(); } catch (requestError) { setMessage(requestError.response?.data?.error || 'Unable to save settings.'); } finally { setSaving(false); } };
-    const addSubject = async (event) => { event.preventDefault(); setSaving(true); try { await api.post('/grades', { studentId: student.id, subjectId: Number(subjectId), score: Number(score), maxScore: Number(maxScore), assessmentName: `${term} report` }); setMessage('Subject added to report.'); setSubjectId(''); setScore(''); await load(); } catch (requestError) { setMessage(requestError.response?.data?.error || 'Unable to add subject.'); } finally { setSaving(false); } };
-    const removeSubject = async (id) => { if (!window.confirm('Remove this subject and all its report marks?')) return; setSaving(true); try { await api.delete(`/dos/reports/${student.id}/subjects/${id}`); setMessage('Subject removed from report.'); await load(); } catch (requestError) { setMessage(requestError.response?.data?.error || 'Unable to remove subject.'); } finally { setSaving(false); } };
-    if (!report) return <Loading />;
-    return <div className="space-y-5"><button onClick={onBack} className="flex items-center gap-2 text-xs font-bold text-cyan-700"><ArrowLeft size={16} /> Back to students</button><div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><div className="grid gap-3 sm:grid-cols-3"><label className="text-sm font-bold text-slate-700">Academic year<input value={academicYear} onChange={(event) => setAcademicYear(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 p-2 text-sm font-normal" /></label><label className="text-sm font-bold text-slate-700">Term<select value={term} onChange={(event) => setTerm(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 p-2 text-sm font-normal"><option>Term 1</option><option>Term 2</option><option>Term 3</option><option>Final term</option></select></label><button onClick={saveSettings} disabled={saving} className="mt-auto inline-flex items-center justify-center gap-2 rounded-lg bg-cyan-700 px-3 py-2 text-sm font-bold text-white"><Save size={15} /> Save report settings</button></div><form onSubmit={addSubject} className="mt-4 grid gap-2 border-t border-slate-200 pt-4 sm:grid-cols-[1fr_120px_120px_auto]"><select required value={subjectId} onChange={(event) => setSubjectId(event.target.value)} className="rounded-lg border border-slate-200 p-2 text-sm"><option value="">Add subject</option>{subjects.filter((subject) => !report.grades.some((grade) => grade.subjectId === subject.id)).map((subject) => <option key={subject.id} value={subject.id}>{subject.name}</option>)}</select><input required type="number" min="0" value={score} onChange={(event) => setScore(event.target.value)} placeholder="Score" className="rounded-lg border border-slate-200 p-2 text-sm" /><input required type="number" min="1" value={maxScore} onChange={(event) => setMaxScore(event.target.value)} placeholder="Max" className="rounded-lg border border-slate-200 p-2 text-sm" /><button disabled={saving} className="inline-flex items-center justify-center gap-2 rounded-lg border border-cyan-200 px-3 py-2 text-sm font-bold text-cyan-700"><Plus size={15} /> Add</button></form>{message && <p className="mt-3 text-sm font-semibold text-cyan-700">{message}</p>}</div><div className="relative"><StudentReportCard student={report.student} grades={report.grades} attendance={report.attendance} behavior={report.behavior} /><div className="mx-auto mt-3 max-w-5xl rounded-xl border border-slate-200 bg-white p-4"><h2 className="text-sm font-bold text-slate-800">Remove subject from report</h2><div className="mt-2 flex flex-wrap gap-2">{report.grades.map((grade) => <button key={grade.subjectId} onClick={() => removeSubject(grade.subjectId)} className="inline-flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-bold text-rose-700"><Trash2 size={14} />{grade.subject}</button>)}</div></div></div></div>;
+function ManagedStudentReport({ student, onBack }) {
+    const [report, setReport] = useState(null);
+    const [historicalReport, setHistoricalReport] = useState(null);
+    const [loading, setLoading] = useState(true);
+    const [reportError, setReportError] = useState('');
+    const [historyError, setHistoryError] = useState('');
+
+    useEffect(() => {
+        let mounted = true;
+        const load = async () => {
+            setLoading(true);
+            setReportError('');
+            setHistoryError('');
+            const [yearsResult, historyResult] = await Promise.allSettled([
+                api.get('/grading/years'),
+                api.get(`/students/${student.id}/report`),
+            ]);
+            if (!mounted) return;
+            if (historyResult.status === 'fulfilled') {
+                setHistoricalReport(historyResult.value.data);
+            } else {
+                setHistoryError(historyResult.reason.response?.data?.error || 'Unable to load historical marks.');
+            }
+            if (yearsResult.status === 'rejected') {
+                setReportError(yearsResult.reason.response?.data?.error || 'Unable to load academic years.');
+                setLoading(false);
+                return;
+            }
+            const years = yearsResult.value.data.years || [];
+            const academicYear = years.find((year) => year.isCurrent) || years[0];
+            if (!academicYear) {
+                setReportError('No academic year is available for this student report.');
+                setLoading(false);
+                return;
+            }
+            try {
+                const { data } = await api.get(`/grading/report-card/${student.id}`, {
+                    params: { academicYearId: academicYear.id },
+                });
+                if (mounted) setReport(data);
+            } catch (requestError) {
+                if (mounted) {
+                    setReportError(requestError.response?.status === 404
+                        ? `No class enrollment was found for ${academicYear.name}.`
+                        : requestError.response?.data?.error || 'Unable to load academic report card.');
+                }
+            } finally {
+                if (mounted) setLoading(false);
+            }
+        };
+        void load();
+        return () => { mounted = false; };
+    }, [student.id]);
+
+    return <div className="space-y-5">
+        <button onClick={onBack} className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-cyan-800 transition hover:text-cyan-950">
+            <ArrowLeft size={16} /> Back to students
+        </button>
+        <section className="report-admin-hero inoni-page-heading relative overflow-hidden rounded-3xl p-6 text-white shadow-xl sm:p-8">
+            <div className="pointer-events-none absolute -right-12 -top-16 h-60 w-60 rounded-full border-[36px] border-white/5" />
+            <div className="relative">
+                <p className="inoni-page-heading-eyebrow">Academic-year report</p>
+                <h1 className="inoni-page-heading-title font-display">{student.fullName || 'Student report card'}</h1>
+                <p className="inoni-page-heading-description">{student.admissionNumber || 'Student'} · {student.className || 'Class not set'} · Approved marks and exams</p>
+            </div>
+        </section>
+        {reportError && <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">{reportError}</div>}
+        {historyError && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">{historyError}</div>}
+        {loading && <Loading />}
+        {!loading && report && <AcademicReportCard report={report} />}
+        {!loading && historicalReport?.grades?.length > 0 && <details className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <summary className="cursor-pointer px-5 py-4 font-display text-lg font-bold text-slate-800">
+                Historical marks (not linked to Academic-year grading)
+            </summary>
+            <div className="border-t border-slate-100 p-4 sm:p-5">
+                <StudentReportCard
+                    student={historicalReport.student}
+                    term={historicalReport.term || 'Term 1'}
+                    grades={historicalReport.grades}
+                    attendance={historicalReport.attendance}
+                    behavior={historicalReport.behavior}
+                />
+            </div>
+        </details>}
+    </div>;
 }
 
 function StudentReportView({ user, onBack }) {
