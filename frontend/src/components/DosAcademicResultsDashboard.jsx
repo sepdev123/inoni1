@@ -106,7 +106,7 @@ export default function DosAcademicResultsDashboard() {
             <div>
                 <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-blue-700">Academic performance</p>
                 <h2 className="mt-1 font-display text-xl font-extrabold text-[#102e58]">Results dashboard</h2>
-                <p className="mt-1 text-xs text-slate-500">{results.schoolName || 'Your school'} · approved results only</p>
+                <p className="dos-description mt-1 text-xs text-slate-500">{results.schoolName || 'Your school'} · approved results only</p>
             </div>
             <div className="flex flex-wrap gap-2">
                 <label className="text-xs font-semibold text-slate-600">Academic year
@@ -226,7 +226,7 @@ function MetricCard({ title, value, detail, icon: Icon, selected, onClick, tone 
 function Panel({ title, description, children }) {
     return <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <h3 className="font-display text-sm font-bold text-slate-800">{title}</h3>
-        <p className="mt-1 text-[10px] text-slate-500">{description}</p>
+        <p className="dos-description mt-1 text-[10px] text-slate-500">{description}</p>
         {children}
     </section>;
 }

@@ -145,7 +145,7 @@ export default function DosDashboardPage({ t, onNavigate }) {
     {activeView === 'academic-performance' ? <DosAcademicResultsDashboard /> : activeView === 'workspace' ? <section className="space-y-5">
       <div className="rounded-2xl border border-blue-100 bg-gradient-to-r from-blue-50 via-white to-emerald-50 p-5">
         <h2 className="font-display text-lg font-bold text-slate-800">Director of studies workspace</h2>
-        <p className="mt-1 text-sm text-slate-500">Quick access to the academic and school management tools previously available in Overview.</p>
+        <p className="dos-description mt-1 text-sm text-slate-500">Quick access to the academic and school management tools previously available in Overview.</p>
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
           <WorkspaceStat icon={Users} label="School students" value={dashboard.summary.students || 0} tone="blue" />
           <WorkspaceStat icon={GraduationCap} label="Teachers" value={dashboard.summary.teachers || 0} tone="green" />
@@ -212,14 +212,14 @@ function Panel({ title, description, icon: Icon, children }) {
   return <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm sm:p-4">
     <div className="flex items-center gap-2.5">
       {Icon && <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-blue-50 text-blue-700"><Icon size={16} /></span>}
-      <div className="min-w-0"><h3 className="font-display text-xs font-extrabold text-[#17345e]">{title}</h3>{description && <p className="mt-0.5 text-[10px] text-slate-500">{description}</p>}</div>
+      <div className="min-w-0"><h3 className="font-display text-xs font-extrabold text-[#17345e]">{title}</h3>{description && <p className="dos-description mt-0.5 text-[10px] text-slate-500">{description}</p>}</div>
     </div>
     {children}
   </section>;
 }
 
 function SectionHeading({ title, description }) {
-  return <div className="mb-2"><h2 className="font-display text-sm font-extrabold text-[#17345e]">{title}</h2><p className="mt-0.5 text-[10px] text-slate-500">{description}</p></div>;
+  return <div className="mb-2"><h2 className="font-display text-sm font-extrabold text-[#17345e]">{title}</h2><p className="dos-description mt-0.5 text-[10px] text-slate-500">{description}</p></div>;
 }
 
 function WorkspaceStat({ icon: Icon, label, value, tone }) {

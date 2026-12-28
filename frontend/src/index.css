@@ -1034,10 +1034,11 @@ input {
 .inoni-dos-page-content .school-timetable-hero h1 + p,
 .inoni-dos-page-content .role-workspace-detail-heading p,
 .inoni-dos-page-content .digital-library-page header h1 + p,
-.inoni-dos-page-content .simple-ai-chat-hero h1 + p {
-    display: block;
-    font-size: 1.125rem;
-    line-height: 1.5;
+.inoni-dos-page-content .simple-ai-chat-hero h1 + p,
+.inoni-dos-page-content .dos-description,
+.inoni-dos-page-content .overview-metric-card-helper,
+.inoni-dos-page-content .inoni-card > span:last-child > span {
+    display: none;
 }
 
 .inoni-teacher-page-content .inoni-page-heading-description,

@@ -11,6 +11,7 @@ import api from '../../lib/api';
 const MEALS = ['Breakfast', 'Lunch', 'Dinner'];
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const CATEGORIES = ['Food Purchase', 'Transportation', 'Cooking', 'Kitchen Supplies', 'Other'];
+const PARENT_SECTIONS = ['feeding-parent', 'feeding-parent-finance', 'feeding-parent-plans'];
 const NAV_ITEMS = [
   ['feeding-parent', "My Children's Meals", Utensils],
   ['feeding-parent-finance', 'School Feeding', WalletCards],
@@ -310,15 +311,17 @@ export default function FeedingManagementPage({ user, t, onBack, activePage, onN
   const isParent = user?.role === 'parent';
   const isTeacher = user?.role === 'teacher';
   const canManageFinance = ['school_admin', 'school_director', 'dos', 'accountant'].includes(user?.role);
+  const defaultSection = isTeacher ? 'feeding-daily' : 'feeding-dashboard';
   const initialSection = isParent
-    ? ['feeding-parent', 'feeding-parent-finance', 'feeding-parent-plans'].includes(activePage) ? activePage : 'feeding-parent'
+    ? PARENT_SECTIONS.includes(activePage) ? activePage : PARENT_SECTIONS[0]
     : activePage === 'feeding' && isTeacher ? 'feeding-daily'
+    : PARENT_SECTIONS.includes(activePage) ? defaultSection
     : NAV_ITEMS.some(([id]) => id === activePage) ? activePage : 'feeding-dashboard';
   const [localSection, setLocalSection] = useState(initialSection);
   const externalSection = activePage && activePage !== 'feeding' && NAV_ITEMS.some(([id]) => id === activePage)
     ? isParent
-      ? ['feeding-parent', 'feeding-parent-finance', 'feeding-parent-plans'].includes(activePage) ? activePage : 'feeding-parent'
-      : activePage === 'feeding-parent' || activePage === 'feeding-parent-plans' ? 'feeding-dashboard' : activePage
+      ? PARENT_SECTIONS.includes(activePage) ? activePage : PARENT_SECTIONS[0]
+      : PARENT_SECTIONS.includes(activePage) ? defaultSection : activePage
     : null;
   const section = externalSection || localSection;
   const [loading, setLoading] = useState(true);
@@ -540,9 +543,9 @@ export default function FeedingManagementPage({ user, t, onBack, activePage, onN
     const query = search.trim().toLowerCase();
     return query ? rows.filter((row) => fields.some((key) => String(row[key] ?? '').toLowerCase().includes(query))) : rows;
   };
-  const navItems = isParent ? NAV_ITEMS.filter(([id]) => ['feeding-parent', 'feeding-parent-finance', 'feeding-parent-plans'].includes(id))
+  const navItems = isParent ? NAV_ITEMS.filter(([id]) => PARENT_SECTIONS.includes(id))
     : isTeacher ? NAV_ITEMS.filter(([id]) => id === 'feeding-daily')
-      : NAV_ITEMS.filter(([id]) => id !== 'feeding-parent');
+      : NAV_ITEMS.filter(([id]) => !PARENT_SECTIONS.includes(id));
 
   const dailyStudents = useMemo(() => {
     const query = search.trim().toLowerCase();

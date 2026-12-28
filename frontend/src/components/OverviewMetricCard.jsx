@@ -22,6 +22,8 @@ export default function OverviewMetricCard({
   loading = false,
   onClick,
   ariaLabel,
+  selected = false,
+  className = '',
 }) {
   const style = accents[tone] || accents.blue;
   const Component = onClick ? 'button' : 'article';
@@ -42,7 +44,7 @@ export default function OverviewMetricCard({
       <strong className="mt-2 block truncate font-display text-[28px] font-extrabold leading-none tracking-tight text-slate-950">
         {loading ? '—' : value}
       </strong>
-      {helper && <p className="mt-1 truncate text-[10px] leading-3 text-slate-500">{helper}</p>}
+      {helper && <p className="overview-metric-card-helper mt-1 truncate text-[10px] leading-3 text-slate-500">{helper}</p>}
     </Component>
   );
 }
