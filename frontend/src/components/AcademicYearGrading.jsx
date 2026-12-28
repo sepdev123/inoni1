@@ -37,22 +37,27 @@ export default function AcademicYearGrading({ role }) {
     const timersRef = useRef(new Map());
     const roomRef = useRef('');
     const dosRole = role === 'dos' || role === 'school_admin' || role === 'school_director';
+    const applyGradebook = useCallback((data) => {
+        setGradebook(data);
+        setAssessmentId((current) => data.assessments.some((assessment) => String(assessment.id) === current)
+            ? current
+            : String(data.assessments[0]?.id || ''));
+    }, []);
+    const fetchGradebook = useCallback((signal) => api.get('/grading/gradebook', {
+        params: { classId, subjectId, academicYearId: yearId, term },
+        signal,
+    }), [classId, subjectId, term, yearId]);
     const loadGradebook = useCallback(async (signal) => {
         if (!classId || !subjectId || !yearId) return;
         try {
-            const { data } = await api.get('/grading/gradebook', {
-                params: { classId, subjectId, academicYearId: yearId, term },
-                signal,
-            });
-            setGradebook(data);
-            setAssessmentId((current) => data.assessments.some((assessment) => String(assessment.id) === current)
-                ? current
-                : String(data.assessments[0]?.id || ''));
+            const { data } = await fetchGradebook(signal);
+            if (signal?.aborted) return;
+            applyGradebook(data);
             setError('');
         } catch (requestError) {
             if (!signal?.aborted) setError(requestError.response?.data?.error || 'Unable to load the gradebook.');
         }
-    }, [classId, subjectId, term, yearId]);
+    }, [applyGradebook, classId, fetchGradebook, subjectId, yearId]);
     const chosenAssessment = useMemo(
         () => gradebook.assessments.find((assessment) => String(assessment.id) === String(assessmentId)),
         [assessmentId, gradebook.assessments],
@@ -187,10 +192,17 @@ export default function AcademicYearGrading({ role }) {
     }, [classId, yearId]);
 
     useEffect(() => {
+        if (!classId || !subjectId || !yearId) return undefined;
         const controller = new AbortController();
-        loadGradebook(controller.signal);
+        fetchGradebook(controller.signal).then(({ data }) => {
+            if (controller.signal.aborted) return;
+            applyGradebook(data);
+            setError('');
+        }).catch((requestError) => {
+            if (!controller.signal.aborted) setError(requestError.response?.data?.error || 'Unable to load the gradebook.');
+        });
         return () => controller.abort();
-    }, [loadGradebook]);
+    }, [applyGradebook, classId, fetchGradebook, subjectId, yearId]);
 
     useEffect(() => {
         const socket = socketRef.current;
