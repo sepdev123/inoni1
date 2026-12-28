@@ -15,6 +15,7 @@ export default function AcademicReportCard({ report }) {
     const { student, terms = [], subjects = [], annual, availableReports = [] } = report;
     const selectedTerm = TERMS.find((term) => term.value === downloadTerm) || TERMS[0];
     const termResults = new Map(terms.map((result) => [result.term, result]));
+    const selectedTermResult = termResults.get(selectedTerm.value);
     const selectedSubjects = selectedTerm.value === 'ANNUAL'
         ? annualSubjectRows(subjects)
         : subjects.filter((subject) => subject.term === selectedTerm.value);
@@ -65,22 +66,34 @@ export default function AcademicReportCard({ report }) {
             <p><b>Academic year:</b> {student.academicYear}</p>
             </div>
         </div>
-        <section className="mt-5">
-            <h3 className="rounded-lg px-3 py-2 text-sm font-black text-white" style={{ backgroundColor: accent }}>TERM-BY-TERM RESULTS</h3>
-            <div className="mt-3 grid gap-2 sm:grid-cols-3">{TERMS.slice(0, 3).map((term) => {
-                const result = termResults.get(term.value);
-                return <div key={term.value} className="rounded-xl bg-slate-50 p-4 text-center">
-                    <p className="text-xs font-bold uppercase text-slate-500">{term.label}</p>
-                    <p className="mt-1 text-2xl font-black" style={{ color: accent }}>{result ? `${Number(result.average).toFixed(2)}%` : 'Pending'}</p>
-                    <p className="mt-1 text-xs text-slate-600">{result ? `Class average ${Number(result.classAverage).toFixed(2)}%` : 'Not approved'}</p>
-                    <p className="mt-1 text-xs text-slate-500">{result ? `Rank ${result.rank} / ${result.classSize}` : 'Not approved'}</p>
-                    {result && <p className="mt-1 text-xs font-semibold text-emerald-700">
-                        Approved{result.approvedByName ? ` by ${result.approvedByName}` : ''}
-                        {result.approvedAt ? ` · ${new Date(result.approvedAt).toLocaleDateString()}` : ''}
+        {selectedTerm.value === 'ANNUAL'
+            ? <section className="mt-5">
+                <h3 className="rounded-lg px-3 py-2 text-sm font-black text-white" style={{ backgroundColor: accent }}>TERM-BY-TERM RESULTS</h3>
+                <div className="mt-3 grid gap-2 sm:grid-cols-3">{TERMS.slice(0, 3).map((term) => {
+                    const result = termResults.get(term.value);
+                    return <div key={term.value} className="rounded-xl bg-slate-50 p-4 text-center">
+                        <p className="text-xs font-bold uppercase text-slate-500">{term.label}</p>
+                        <p className="mt-1 text-2xl font-black" style={{ color: accent }}>{result ? `${Number(result.average).toFixed(2)}%` : 'Pending'}</p>
+                        <p className="mt-1 text-xs text-slate-600">{result ? `Class average ${Number(result.classAverage).toFixed(2)}%` : 'Not approved'}</p>
+                        <p className="mt-1 text-xs text-slate-500">{result ? `Rank ${result.rank} / ${result.classSize}` : 'Not approved'}</p>
+                        {result && <p className="mt-1 text-xs font-semibold text-emerald-700">
+                            Approved{result.approvedByName ? ` by ${result.approvedByName}` : ''}
+                            {result.approvedAt ? ` · ${new Date(result.approvedAt).toLocaleDateString()}` : ''}
+                        </p>}
+                    </div>;
+                })}</div>
+            </section>
+            : <section className="mt-5">
+                <h3 className="rounded-lg px-3 py-2 text-sm font-black text-white" style={{ backgroundColor: accent }}>{selectedTerm.label.toUpperCase()} RESULT</h3>
+                <div className="mt-3 rounded-xl bg-slate-50 p-4 text-center">
+                    <p className="text-2xl font-black" style={{ color: accent }}>{selectedTermResult ? `${Number(selectedTermResult.average).toFixed(2)}%` : 'Pending'}</p>
+                    <p className="mt-1 text-sm text-slate-600">{selectedTermResult ? `Class average ${Number(selectedTermResult.classAverage).toFixed(2)}% · Rank ${selectedTermResult.rank} / ${selectedTermResult.classSize}` : 'This term has not been approved yet.'}</p>
+                    {selectedTermResult && <p className="mt-1 text-xs font-semibold text-emerald-700">
+                        Approved{selectedTermResult.approvedByName ? ` by ${selectedTermResult.approvedByName}` : ''}
+                        {selectedTermResult.approvedAt ? ` · ${new Date(selectedTermResult.approvedAt).toLocaleDateString()}` : ''}
                     </p>}
-                </div>;
-            })}</div>
-        </section>
+                </div>
+            </section>}
         {selectedTerm.value === 'ANNUAL' && <section className="mt-5">
             <h3 className="rounded-lg px-3 py-2 text-sm font-black text-white" style={{ backgroundColor: accent }}>TERM-BY-TERM SUBJECT RESULTS</h3>
             <div className="mt-3 grid gap-3 lg:grid-cols-3">{TERMS.slice(0, 3).map((term, index) => {
@@ -142,7 +155,7 @@ export default function AcademicReportCard({ report }) {
             </div>
             <p className="mt-2 text-xs text-slate-500">Assessment results are percentages of each assessment's maximum mark. Letter grades are not shown because no grading scale is configured in the system.</p>
         </section>
-        <section className="mt-5">
+        {selectedTerm.value === 'ANNUAL' && <section className="mt-5">
             <h3 className="rounded-lg px-3 py-2 text-sm font-black text-white" style={{ backgroundColor: accent }}>ANNUAL SUMMARY</h3>
             <div className="mt-3 grid gap-3 rounded-xl bg-slate-50 p-4 text-center sm:grid-cols-4">
                 <Summary label="Annual average" value={annual ? `${Number(annual.annualAverage).toFixed(2)}%` : 'Pending'} />
@@ -150,8 +163,8 @@ export default function AcademicReportCard({ report }) {
                 <Summary label="Annual rank" value={annual?.annualRank ?? 'Pending'} />
                 <Summary label="Outcome" value={annual?.outcome || 'Pending'} />
             </div>
-        </section>
-        <section className="mt-5">
+        </section>}
+        {selectedTerm.value === 'ANNUAL' && <section className="mt-5">
             <h3 className="rounded-lg px-3 py-2 text-sm font-black text-white" style={{ backgroundColor: accent }}>PERFORMANCE TRAJECTORY</h3>
             <svg className="mt-2 h-40 w-full" viewBox="0 0 450 160" role="img" aria-label="Student average by term">
                 <path d="M70 20 V126 H430" fill="none" stroke="#9bb6c3" strokeWidth="1" />
@@ -167,7 +180,7 @@ export default function AcademicReportCard({ report }) {
                     <text x={point.x} y="148" textAnchor="middle" fontSize="11">{point.term.label}</text>
                 </g>)}
             </svg>
-        </section>
+        </section>}
         {selectedTerm.value === 'ANNUAL' && <section className="mt-5">
             <h3 className="rounded-lg px-3 py-2 text-sm font-black text-white" style={{ backgroundColor: accent }}>SUBJECT PERFORMANCE</h3>
             <div className="mt-3 grid gap-4 rounded-xl bg-slate-50 p-4 sm:grid-cols-[180px_1fr] sm:items-center">
@@ -207,10 +220,10 @@ function annualSubjectRows(subjects) {
         grouped.set(row.subjectId, subject);
     }
     return [...grouped.values()].map((subject) => {
-        const averages = Object.values(subject.terms);
+        const averages = TERMS.slice(0, 3).map((term) => subject.terms[term.value]);
         return {
             ...subject,
-            annualAverage: averages.length
+            annualAverage: averages.every(Number.isFinite)
                 ? averages.reduce((total, average) => total + average, 0) / averages.length
                 : null,
         };

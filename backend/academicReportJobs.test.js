@@ -61,6 +61,7 @@ test('term PDF uses approved system results and weighted assessment marks', () =
     assert.match(html, /90\.00%/);
     assert.match(html, /85\.00%/);
     assert.match(html, /2024\/056/);
+    assert.doesNotMatch(html, /Term 2|Term 3|Annual aggregate|Annual average|Performance by term/);
     assert.doesNotMatch(html, /Stringing for Excellence|P\.O\. Box 1234/);
 });
 
@@ -122,6 +123,25 @@ test('annual report omits remarks and named teachers when system has no saved va
     assert.doesNotMatch(html, /excellent performance|congratulations|Mukamana|Dr\. Uwimana/);
     assert.match(html, /Class teacher signature/);
     assert.match(html, /Head teacher signature/);
+});
+
+test('annual subject average stays pending until all three term results are available', () => {
+    const html = buildReportHtml({
+        context: school,
+        student,
+        reportData: {
+            ...baseReport,
+            annual: null,
+            subjects: [
+                { subjectId: 1, subject: 'Mathematics', term: 'TERM_1', coefficient: 2, CAT1: 80, CAT2: 90, EXAM: 85, average: 85 },
+            ],
+        },
+        term: 'ANNUAL',
+        verifyUrl: 'https://school.example/api/grading/verify/hash',
+        qrDataUrl: 'data:image/png;base64,test',
+    });
+
+    assert.match(html, /<td>Mathematics<\/td>\s*<td>85\.00%<\/td>\s*<td>—<\/td>\s*<td>—<\/td>\s*<td><b>—<\/b>/);
 });
 
 test('report template does not fetch student or school images from untrusted origins', () => {

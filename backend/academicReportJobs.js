@@ -187,10 +187,6 @@ function buildReportHtml({ context, student, reportData, term, verifyUrl, qrData
     const gold = '#f2c94c';
     const title = term === 'ANNUAL' ? 'ANNUAL REPORT CARD' : `${TERM_LABELS[term] || term} REPORT CARD`;
     const termNames = ['TERM_1', 'TERM_2', 'TERM_3'];
-    const terms = termNames.map((termName) => {
-        const result = reportData.terms.find((row) => row.term === termName);
-        return `<div class="term"><span>${escapeHtml(TERM_LABELS[termName])}</span><b>${formatPercent(result?.average)}</b></div>`;
-    }).join('');
     const selectedSubjects = reportData.subjects.filter((subject) => term === 'ANNUAL' || subject.term === term);
     const matrix = buildTermMatrix(selectedSubjects);
     const annualMatrix = buildAnnualMatrix(reportData.subjects, termNames);
@@ -299,16 +295,13 @@ function buildReportHtml({ context, student, reportData, term, verifyUrl, qrData
         <h2>Annual subject summary</h2>
         <table><thead><tr><th>Subject</th><th>Term 1</th><th>Term 2</th><th>Term 3</th><th>Annual average</th><th>Coefficient</th></tr></thead>
             <tbody>${annualMatrix || '<tr><td colspan="6">No approved subject marks are available for this academic year.</td></tr>'}</tbody></table>`
-        : `<h2>Term-by-term summary</h2><div class="summary">${terms}</div>
-        <h2>Subject assessment matrix · weighted percentages</h2>
+        : `<h2>${escapeHtml(TERM_LABELS[term])} subject assessment matrix · weighted percentages</h2>
         <table><thead><tr><th>Subject</th><th>CAT 1</th><th>CAT 2</th><th>Exam</th><th>Total / 100</th><th>Coefficient</th></tr></thead>
             <tbody>${matrix || '<tr><td colspan="6">No approved subject marks are available for this period.</td></tr>'}</tbody></table>`}
-        <h2>Annual aggregate</h2><div class="annual"><span>Annual average: <b>${annualAverage}</b></span>
+        ${term === 'ANNUAL' ? `<h2>Annual aggregate</h2><div class="annual"><span>Annual average: <b>${annualAverage}</b></span>
             <span>Outcome: <b>${escapeHtml(outcomeLabel)}</b></span><span>Annual rank: <b>${reportData.annual?.annualRank == null ? 'Pending' : `${reportData.annual.annualRank} / ${reportData.classSummary?.classSize || '—'}`}</b></span>
             <span>Class average: <b>${classAverage}</b></span></div>
-        ${term === 'ANNUAL' ? `<h2>Performance overview</h2>${annualPerformance}` : `<h2>Performance by term</h2><svg class="chart" viewBox="0 0 450 160" role="img" aria-label="Student average by term">
-            <path d="M70 20 V126 H430" fill="none" stroke="#9bb6c3" stroke-width="1"/>${trajectoryLines}${trajectoryMarks}
-        </svg>`}
+        <h2>Performance overview</h2>${annualPerformance}` : ''}
         <div class="qr"><img src="${qrDataUrl}" alt="Report verification QR code"><div><b>Authenticity verification</b>
             <p class="small">Scan this code to verify the report using the school system.</p><p class="small">${escapeHtml(verifyUrl)}</p></div></div>
         <div class="signatures"><div class="signature">Class teacher signature</div><div class="signature">Head teacher signature</div></div>
@@ -340,10 +333,10 @@ function getAnnualSubjectRows(subjects, termNames) {
         subject.terms[row.term] = Number(row.average);
     }
     return [...bySubject.values()].map((subject) => {
-        const averages = termNames.map((termName) => subject.terms[termName]).filter(Number.isFinite);
+        const averages = termNames.map((termName) => subject.terms[termName]);
         return {
             ...subject,
-            annualAverage: averages.length
+            annualAverage: averages.every(Number.isFinite)
                 ? averages.reduce((total, value) => total + value, 0) / averages.length
                 : null,
         };
