@@ -75,8 +75,6 @@ export default function ParentManagementPage({ user, onBack }) {
   const provinces = useMemo(() => locationChoices('province_code'), []);
   const districts = useMemo(() => locationChoices('district_code', 'province_name', linkForm.province), [linkForm.province]);
   const sectors = useMemo(() => locationChoices('sector_code', 'district_name', linkForm.district), [linkForm.district]);
-  const cells = useMemo(() => locationChoices('cell_code', 'sector_name', linkForm.sector), [linkForm.sector]);
-  const villages = useMemo(() => locationChoices('village_code', 'cell_name', linkForm.cell), [linkForm.cell]);
 
   const save = async (event) => {
     event.preventDefault();
@@ -244,8 +242,8 @@ export default function ParentManagementPage({ user, onBack }) {
             <LocationSelect label="Province" value={linkForm.province} onChange={(value) => setLinkForm((current) => ({ ...current, province: value, district: '', sector: '', cell: '', village: '' }))} values={provinces} />
             <LocationSelect label="District" value={linkForm.district} onChange={(value) => setLinkForm((current) => ({ ...current, district: value, sector: '', cell: '', village: '' }))} values={districts} disabled={!linkForm.province} />
             <LocationSelect label="Sector" value={linkForm.sector} onChange={(value) => setLinkForm((current) => ({ ...current, sector: value, cell: '', village: '' }))} values={sectors} disabled={!linkForm.district} />
-            <LocationSelect label="Cell" value={linkForm.cell} onChange={(value) => setLinkForm((current) => ({ ...current, cell: value, village: '' }))} values={cells} disabled={!linkForm.sector} />
-            <LocationSelect label="Village" value={linkForm.village} onChange={(value) => setLinkForm((current) => ({ ...current, village: value }))} values={villages} disabled={!linkForm.cell} />
+            <LocationInput label="Cell" value={linkForm.cell} onChange={(value) => setLinkForm((current) => ({ ...current, cell: value, village: '' }))} disabled={!linkForm.sector} placeholder="Enter the actual cell name" />
+            <LocationInput label="Village" value={linkForm.village} onChange={(value) => setLinkForm((current) => ({ ...current, village: value }))} disabled={!linkForm.cell} placeholder="Enter the actual village name" />
           </div>}
           {linkStep === 2 && <div className="grid gap-3 sm:grid-cols-2">
             <label className="sm:col-span-2 grid gap-1 text-xs font-bold text-slate-600">National ID / Indangamuntu<input value={linkForm.nationalId} onChange={(event) => setLinkForm((current) => ({ ...current, nationalId: event.target.value }))} className="rounded-xl border border-slate-200 px-3 py-3 text-sm font-normal" /></label>
@@ -331,6 +329,10 @@ export default function ParentManagementPage({ user, onBack }) {
 
 function LocationSelect({ label, value, onChange, values, disabled = false }) {
   return <label className="grid gap-1 text-xs font-bold text-slate-600">{label}<select value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)} className="rounded-xl border border-slate-200 px-3 py-3 text-sm font-normal disabled:bg-slate-50"><option value="">Select {label.toLowerCase()}</option>{values.map((item) => <option key={item} value={item}>{item}</option>)}</select></label>;
+}
+
+function LocationInput({ label, value, onChange, disabled = false, placeholder }) {
+  return <label className="grid gap-1 text-xs font-bold text-slate-600">{label}<input value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} className="rounded-xl border border-slate-200 px-3 py-3 text-sm font-normal disabled:bg-slate-50" /></label>;
 }
 
 function Metric({ icon: Icon, label, value, detail, tone }) {
