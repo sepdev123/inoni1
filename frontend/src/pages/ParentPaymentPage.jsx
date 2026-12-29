@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, CheckCircle2, CircleDollarSign, CreditCard, Download, LoaderCircle, ShieldCheck, Smartphone, XCircle } from 'lucide-react';
+import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
 import { QRCodeSVG } from 'qrcode.react';
 import api, { API_ORIGIN } from '../lib/api';
@@ -409,15 +410,33 @@ export default function ParentPaymentPage({ publicAccess = false, schoolCode: in
             image.addEventListener('error', resolve, { once: true });
           }));
         await Promise.all(imagesLoaded);
-        const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-        await pdf.html(sheet, {
-          x: 8,
-          y: 8,
-          width: pdf.internal.pageSize.getWidth() - 16,
-          windowWidth: Math.max(sheet.scrollWidth, receiptWindow.document.documentElement.clientWidth),
-          autoPaging: 'text',
-          html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff', imageTimeout: 15000, logging: false },
+        const canvas = await html2canvas(sheet, {
+          backgroundColor: '#ffffff',
+          imageTimeout: 15000,
+          logging: false,
+          scale: 2,
+          useCORS: true,
+          windowHeight: receiptWindow.document.documentElement.clientHeight,
+          windowWidth: receiptWindow.document.documentElement.clientWidth,
+          onclone: (clonedDocument) => {
+            clonedDocument.querySelectorAll('.no-print').forEach((element) => {
+              element.style.display = 'none';
+            });
+          },
         });
+        const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+        const margin = 8;
+        const pageWidth = pdf.internal.pageSize.getWidth();
+        const pageHeight = pdf.internal.pageSize.getHeight();
+        const imageScale = Math.min(
+          (pageWidth - margin * 2) / canvas.width,
+          (pageHeight - margin * 2) / canvas.height,
+        );
+        const imageWidth = canvas.width * imageScale;
+        const imageHeight = canvas.height * imageScale;
+        const imageX = (pageWidth - imageWidth) / 2;
+        const imageY = (pageHeight - imageHeight) / 2;
+        pdf.addImage(canvas.toDataURL('image/png'), 'PNG', imageX, imageY, imageWidth, imageHeight);
         const safeReceiptNumber = receiptNumber.replace(/[^A-Z0-9-]/g, '-') || 'receipt';
         pdf.save(`payment-receipt-${safeReceiptNumber}.pdf`);
         downloadButton.textContent = 'Receipt downloaded';
