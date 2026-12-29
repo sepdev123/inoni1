@@ -160,7 +160,7 @@ export default function ApiIntegrationOverview() {
             <h3 className="font-display text-sm font-extrabold text-[#17345e]">Callback endpoint</h3>
             <p className="mt-1 text-[11px] leading-5 text-slate-500">Share this URL with Kitovu for the existing School menu item. No extension is used.</p>
           </div>
-          <button type="button" onClick={() => void toggleIntegration()} disabled={loading || saving || (!data.enabled && !data.configured)} aria-pressed={data.enabled} className={`inline-flex min-h-10 items-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold text-white shadow-sm transition disabled:cursor-not-allowed disabled:opacity-50 ${data.enabled ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'}`}>
+          <button type="button" onClick={() => void toggleIntegration()} disabled={loading || saving} aria-pressed={data.enabled} className={`inline-flex min-h-10 items-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold text-white shadow-sm transition disabled:cursor-not-allowed disabled:opacity-50 ${data.enabled ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'}`}>
             <Power size={15} />{saving ? 'Saving…' : data.enabled ? 'Turn API off' : 'Turn API on'}
           </button>
         </div>
