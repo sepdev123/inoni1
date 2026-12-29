@@ -136,6 +136,103 @@ test('public payment status reconciles a provider rejection and releases the pen
   assert.match(updates[0].sql, /status = 'failed'/);
 });
 
+test('public payment status records a provider-approved checkout through the verified callback', async (t) => {
+  const env = {
+    KITOVUPAY_API_KEY: process.env.KITOVUPAY_API_KEY,
+    KITOVUPAY_API_SECRET: process.env.KITOVUPAY_API_SECRET,
+    KITOVUPAY_GATEWAY_BASE_URL: process.env.KITOVUPAY_GATEWAY_BASE_URL,
+    KITOVUPAY_CALLBACK_URL: process.env.KITOVUPAY_CALLBACK_URL,
+    KITOVUPAY_CALLBACK_SECRET: process.env.KITOVUPAY_CALLBACK_SECRET,
+  };
+  Object.assign(process.env, {
+    KITOVUPAY_API_KEY: 'test-api-key',
+    KITOVUPAY_API_SECRET: 'test-api-secret',
+    KITOVUPAY_GATEWAY_BASE_URL: 'https://gateway.uat.kitovupay.com',
+    KITOVUPAY_CALLBACK_URL: 'https://example.com/api/kitovupay/callback',
+    KITOVUPAY_CALLBACK_SECRET: 'test-kitovu-callback-secret-that-is-long',
+  });
+  t.after(() => {
+    for (const [key, value] of Object.entries(env)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  const originalFetch = global.fetch;
+  let callbackPayload;
+  global.fetch = async (url, options) => {
+    if (options.method === 'GET') {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ status: 'APPROVED', reference_id: '543578' }),
+      };
+    }
+    assert.equal(new URL(url).pathname, '/api/kitovupay/callback');
+    callbackPayload = JSON.parse(options.body);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ received: true }),
+    };
+  };
+  t.after(() => { global.fetch = originalFetch; });
+
+  let transactionSelectCount = 0;
+  const pool = {
+    async query(sql) {
+      if (sql.includes('FROM schools')) return [[{ id: 4, schoolName: 'Test School', schoolCode: 'TEST' }], {}];
+      if (sql.includes('FROM mobile_payment_transactions')) {
+        transactionSelectCount += 1;
+        const status = transactionSelectCount === 1 ? 'pending' : 'successful';
+        return [[{
+          id: '8d8c3d28-3f60-4b9c-8ee4-cb4d33a491f2',
+          category: 'school-fees',
+          amount: 300,
+          currency: 'RWF',
+          status,
+          providerStatus: status === 'pending' ? 'Queued' : 'APPROVED',
+          externalId: '543578',
+          initiatedAt: new Date().toISOString(),
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        }], {}];
+      }
+      if (sql.includes('UPDATE mobile_payment_transactions')) return [[], {}];
+      throw new Error(`Unexpected payment status query: ${sql}`);
+    },
+  };
+  const router = createMobilePaymentRouter({
+    pool,
+    requireAuth: (_req, _res, next) => next(),
+    authorize: () => (_req, _res, next) => next(),
+    runWithSchoolContext: (_context, callback) => callback(),
+    sendNotificationToUser: async () => undefined,
+  });
+  const handler = router.stack.find((layer) => layer.route?.path === '/public/transactions/:id/status').route.stack.at(-1).handle;
+  const response = {
+    statusCode: 200,
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+
+  await handler({
+    params: { id: '8d8c3d28-3f60-4b9c-8ee4-cb4d33a491f2' },
+    body: { schoolCode: 'TEST', statusToken: 'a'.repeat(64) },
+  }, response);
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.transaction.status, 'successful');
+  assert.equal(response.body.transaction.providerStatus, 'APPROVED');
+  assert.deepEqual(callbackPayload, {
+    externalId: '543578',
+    transactionId: '543578',
+    status: 'APPROVED',
+    amount: '300',
+    message: 'Payment completed successfully.',
+  });
+  assert.equal(transactionSelectCount, 2);
+});
+
 test('storage checkout requests the chosen partial amount from KitovuPay', async (t) => {
   const env = {
     KITOVUPAY_API_KEY: process.env.KITOVUPAY_API_KEY,

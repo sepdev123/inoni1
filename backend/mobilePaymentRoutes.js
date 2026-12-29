@@ -716,6 +716,47 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
           [reconciledStatus, description || null, transaction.id, school.id]);
           transaction.providerStatus = reconciledStatus;
           transaction.description = description;
+          if (['APPROVED', 'SUCCESS', 'SUCCESSFUL', 'COMPLETED'].includes(reconciledStatus)) {
+            try {
+              const callbackResponse = await fetch(kitovuCallbackUrl(), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  externalId: transaction.externalId,
+                  transactionId: transaction.externalId,
+                  status: reconciledStatus,
+                  amount: String(transaction.amount),
+                  message: description || 'Payment completed successfully.',
+                }),
+                signal: AbortSignal.timeout(35_000),
+              });
+              if (!callbackResponse.ok) {
+                throw new Error(`Payment callback returned HTTP ${callbackResponse.status}.`);
+              }
+              const callbackResult = await callbackResponse.json();
+              if (!callbackResult?.received) {
+                throw new Error('Payment callback did not acknowledge the transaction.');
+              }
+              const [refreshedTransactions] = await pool.query(`
+                SELECT id, category, amount, currency, status, provider_description AS description,
+                  provider_status AS providerStatus, payment_reference AS reference,
+                  provider_external_id AS externalId,
+                  initiated_at AS initiatedAt, completed_at AS completedAt, updated_at AS updatedAt
+                FROM mobile_payment_transactions
+                WHERE id = ?::UUID AND school_id = ? AND parent_id IS NULL
+                  AND public_status_token_hash = ?`,
+              [transaction.id, school.id, statusTokenHash(statusToken)]);
+              if (!refreshedTransactions.length) {
+                return res.status(404).json({ error: 'Payment transaction not found.' });
+              }
+              Object.assign(transaction, refreshedTransactions[0]);
+            } catch (error) {
+              console.error(`[Mobile payments] Unable to record approved KitovuPay payment ${transaction.id}: ${error.message}`);
+              return res.status(502).json({
+                error: 'KitovuPay approved this payment, but INONI could not record it yet. Contact the school before retrying.',
+              });
+            }
+          }
         }
       }
       const currentProviderStatus = String(transaction.providerStatus || '').toUpperCase();
