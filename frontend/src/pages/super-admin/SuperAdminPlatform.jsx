@@ -1,11 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, ArrowRightLeft, Banknote, Bell, BookOpen, Building2, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, CircleDollarSign, ClipboardCheck, CreditCard, Eye, FileBarChart2, FileText, GraduationCap, HardDrive, History, LayoutDashboard, Layers3, LogOut, Mail, MapPin, Menu, Newspaper, Pencil, PieChart, Phone, Plus, RefreshCw, RotateCcw, Search, Settings2, Shield, SlidersHorizontal, UserRound, Users, X } from 'lucide-react';
+import { Activity, ArrowRightLeft, Banknote, Bell, BookOpen, Building2, Cable, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, CircleDollarSign, ClipboardCheck, CreditCard, Eye, FileBarChart2, FileText, GraduationCap, HardDrive, History, LayoutDashboard, Layers3, LogOut, Mail, MapPin, Menu, Newspaper, Pencil, PieChart, Phone, Plus, RefreshCw, RotateCcw, Search, Settings2, Shield, SlidersHorizontal, UserRound, Users, X } from 'lucide-react';
 import BrandLogo from '../../components/BrandLogo';
 import OverviewMetricCard from '../../components/OverviewMetricCard';
 import ChartPair from '../../components/ChartPair';
 import api from '../../lib/api';
 import { SDMS_CATEGORIES } from '../../data/sdmsStructure';
 import roleDisplayName from '../../lib/roleDisplayName';
+import ApiIntegrationOverview from './ApiIntegrationOverview';
 
 const FinancePaymentSummaryPage = lazy(() => import('../FinancePaymentSummaryPage'));
 const FinancePaymentHistoryPage = lazy(() => import('../FinancePaymentHistoryPage'));
@@ -61,6 +62,9 @@ const salarySections = [
   ['salary-dashboard', 'Salary overview', Banknote],
   ['salary-commission', 'Platform commission', CircleDollarSign],
 ];
+const apiIntegrationSections = [
+  ['api-overview', 'Overview', LayoutDashboard],
+];
 const sectionLabels = Object.fromEntries([
   ...sections.map(([id, label]) => [id, label]),
   ...financeSections.map(([id, label]) => [id, label]),
@@ -68,6 +72,7 @@ const sectionLabels = Object.fromEntries([
   ...sdmsSections.map(([id, label]) => [id, label]),
   ...storageSections.map(([id, label]) => [id, label]),
   ...salarySections.map(([id, label]) => [id, label]),
+  ...apiIntegrationSections.map(([id, label]) => [id, label]),
 ]);
 const superAdminSections = new Set([
   ...sections.map(([id]) => id),
@@ -76,6 +81,7 @@ const superAdminSections = new Set([
   ...sdmsSections.map(([id]) => id),
   ...storageSections.map(([id]) => id),
   ...salarySections.map(([id]) => id),
+  ...apiIntegrationSections.map(([id]) => id),
   'settlement-overview',
   'settlement-schools',
   'settlement-accounts',
@@ -180,6 +186,14 @@ export default function SuperAdminPlatform({ user, onLogout }) {
               {id === 'applications' && !collapsed && <span className={`ml-auto rounded-full px-2 py-0.5 text-[9px] ${section === id ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'}`}>Review</span>}
             </button>
           ))}
+          <button type="button" title={collapsed ? 'API Integration' : undefined} onClick={() => { navigateSection('api-overview'); setMobileMenu(false); }} className={`inoni-sidebar-item flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${section.startsWith('api-') ? 'is-active' : ''} ${collapsed ? 'justify-center px-2' : ''}`}>
+            <Cable size={17} className={section.startsWith('api-') ? 'text-white' : 'text-blue-100'} />{!collapsed && <span>API Integration</span>}
+          </button>
+          {section.startsWith('api-') && !collapsed && <div className="inoni-sidebar-subnav ml-4 space-y-1 border-l pl-2">
+            {apiIntegrationSections.map(([id, label, Icon]) => <button key={id} type="button" onClick={() => { navigateSection(id); setMobileMenu(false); }} className={`inoni-sidebar-subitem flex w-full items-center gap-2 px-3 py-2 text-left text-[11px] font-semibold transition ${section === id ? 'is-active' : ''}`}>
+              <Icon size={14} /><span>{label}</span>
+            </button>)}
+          </div>}
           <button type="button" title={collapsed ? 'SDMS' : undefined} onClick={() => { navigateSection('sdms-dashboard'); setMobileMenu(false); }} className={`inoni-sidebar-item flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${section.startsWith('sdms-') ? 'is-active' : ''} ${collapsed ? 'justify-center px-2' : ''}`}>
             <Layers3 size={17} className={section.startsWith('sdms-') ? 'text-white' : 'text-blue-100'} />{!collapsed && <span>SDMS</span>}
           </button>
@@ -251,6 +265,7 @@ export default function SuperAdminPlatform({ user, onLogout }) {
           {section === 'audit' && <AuditSection />}
           {section === 'settings' && <SettingsSection />}
           {section === 'publications' && <PublicationsSection />}
+          {section === 'api-overview' && <ApiIntegrationOverview />}
           {section.startsWith('finance-') && <FinanceSection key={section} category={section === 'finance-overview' ? '' : section.replace('finance-', '')} />}
           {section === 'payment-summary' && <Suspense fallback={<PaymentSectionLoading />}><FinancePaymentSummaryPage /></Suspense>}
           {section === 'payment-history' && <Suspense fallback={<PaymentSectionLoading />}><FinancePaymentHistoryPage user={user} /></Suspense>}

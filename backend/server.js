@@ -35,6 +35,8 @@ const { createFinancePaymentCategoryChangeRouter } = require('./financePaymentCa
 const { createMobilePaymentRouter } = require('./mobilePaymentRoutes');
 const { createPrivateFilesRouter } = require('./privateFilesRoutes');
 const { createUssdHandler } = require('./ussd');
+const { createKitovuUssdHandler, isKitovuUssdEnabled } = require('./kitovuUssd');
+const { getKitovuUssdAuthorization } = require('./kitovuUssdSecrets');
 const { createStudyTripRouter } = require('./studyTripRoutes');
 const { createFeedingRouter } = require('./feedingRoutes');
 const { createLibraryRouter } = require('./libraryRoutes');
@@ -7920,6 +7922,13 @@ const ussdHandler = createUssdHandler({
 });
 app.post('/', ussdHandler);
 app.post('/api/ussd', ussdHandler);
+app.post('/api/kitovu-ussd', createKitovuUssdHandler({
+  pool,
+  runWithSchoolContext,
+  payments: mobilePaymentRouter,
+  isEnabled: () => isKitovuUssdEnabled({ pool, runWithSchoolContext }),
+  getAuthorization: () => getKitovuUssdAuthorization({ pool, runWithSchoolContext }),
+}));
 
 const budgetRouter = createBudgetRouter({
   pool,

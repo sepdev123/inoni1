@@ -325,8 +325,11 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
 
   async function initiateCheckout({
     res, schoolId, parentId, student, category, phoneNumber, amount,
-    channel = 'web', storageInvoiceId = null, documentOwnerId = null,
+    channel = 'web', ussdProvider = null, storageInvoiceId = null, documentOwnerId = null,
   }) {
+    if (ussdProvider !== null && (channel !== 'ussd' || !['kitovu', 'africastalking'].includes(ussdProvider))) {
+      return res.status(400).json({ error: 'Choose a valid USSD provider.' });
+    }
     const apiKey = process.env.KITOVUPAY_API_KEY;
     let callbackUrl;
     try {
@@ -400,10 +403,10 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
         INSERT INTO mobile_payment_transactions
           (id, school_id, parent_id, student_id, category, amount, currency,
            phone_number, status, public_status_token_hash, provider_external_id,
-           initiated_at, channel, storage_invoice_id, document_owner_id)
-        VALUES (?::UUID, ?, ?, ?, ?, ?, 'RWF', ?, 'pending', ?, ?, CURRENT_TIMESTAMP, ?, ?, ?)`,
+           ussd_provider, initiated_at, channel, storage_invoice_id, document_owner_id)
+        VALUES (?::UUID, ?, ?, ?, ?, ?, 'RWF', ?, 'pending', ?, ?, ?, CURRENT_TIMESTAMP, ?, ?, ?)`,
         [paymentId, schoolId, parentId, student?.id ?? null, category, amount, phoneNumber,
-          statusToken ? statusTokenHash(statusToken) : null, externalId, channel, storageInvoiceId, documentOwnerId]);
+          statusToken ? statusTokenHash(statusToken) : null, externalId, ussdProvider, channel, storageInvoiceId, documentOwnerId]);
     } catch (error) {
       if (error.code === '23505') {
         const [conflictingTransactions] = await pool.query(`

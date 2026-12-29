@@ -5,6 +5,10 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { createPlatformAdminRouter, validateAcademicYearPayload } = require('./platformAdminRoutes');
+const {
+  KITOVU_USSD_AUTH_SETTING,
+  getKitovuUssdAuthorization,
+} = require('./kitovuUssdSecrets');
 
 function response() {
   return {
@@ -75,6 +79,155 @@ test('platform admin router exposes storage optimization and quarantine routes',
   assert.ok(routes.includes('/storage/schools/:id/optimization'));
   assert.ok(routes.includes('/storage/schools/:id/optimization/quarantine'));
   assert.ok(routes.includes('/storage/schools/:id/optimization/quarantine/:recordId/restore'));
+  assert.ok(routes.includes('/integrations/kitovu-ussd'));
+});
+
+test('Kitovu USSD integration overview returns status and payment chart data without secrets', async (t) => {
+  const previousAuth = process.env.KITOVUPAY_USSD_AUTH;
+  t.after(() => {
+    if (previousAuth === undefined) delete process.env.KITOVUPAY_USSD_AUTH;
+    else process.env.KITOVUPAY_USSD_AUTH = previousAuth;
+  });
+  process.env.KITOVUPAY_USSD_AUTH = 'Bearer private-test-secret';
+  const pool = {
+    async query(sql) {
+      if (sql.includes("setting_key = 'kitovu_ussd_enabled'")) return [[{ value: true }], {}];
+      if (sql.includes('setting_key = ?')) return [[], {}];
+      if (sql.includes('COUNT(*) AS "paymentAttempts"')) return [[{
+        paymentAttempts: 8,
+        successfulPayments: 6,
+        pendingPayments: 1,
+        failedPayments: 1,
+        amountCollected: '125000',
+      }], {}];
+      if (sql.includes('WITH days AS')) return [[{
+        date: '2026-12-29',
+        attempts: 2,
+        successful: 1,
+        pending: 1,
+        failed: 0,
+        amountCollected: '25000',
+      }], {}];
+      throw new Error(`Unexpected Kitovu integration query: ${sql}`);
+    },
+  };
+  const router = createPlatformAdminRouter(pool, (_req, _res, next) => next());
+  const result = response();
+
+  await findHandler(router, '/integrations/kitovu-ussd', 'get')({}, result);
+
+  assert.equal(result.body.enabled, true);
+  assert.equal(result.body.configured, true);
+  assert.equal(result.body.endpoint, '/api/kitovu-ussd');
+  assert.equal(result.body.totals.paymentAttempts, 8);
+  assert.equal(result.body.daily[0].successful, 1);
+  assert.equal(JSON.stringify(result.body).includes('private-test-secret'), false);
+});
+
+test('Kitovu USSD can only be enabled when callback authorization is configured and changes are audited', async (t) => {
+  const previousAuth = process.env.KITOVUPAY_USSD_AUTH;
+  let savedSettings;
+  let auditValues;
+  const pool = {
+    async query(sql, values = []) {
+      if (sql.includes('setting_key = ?')) return [[], {}];
+      if (sql.includes('INSERT INTO platform_settings')) {
+        savedSettings = { sql, values };
+        return [{ affectedRows: 1 }, {}];
+      }
+      if (sql.includes('INSERT INTO platform_admin_audit_logs')) {
+        auditValues = values;
+        return [{ affectedRows: 1 }, {}];
+      }
+      throw new Error(`Unexpected Kitovu integration update query: ${sql}`);
+    },
+  };
+  const router = createPlatformAdminRouter(pool, (_req, _res, next) => next());
+  const handler = findHandler(router, '/integrations/kitovu-ussd', 'patch');
+  const req = { body: { enabled: true }, user: { sub: 7 }, socket: { remoteAddress: '127.0.0.1' } };
+  const unconfigured = response();
+
+  delete process.env.KITOVUPAY_USSD_AUTH;
+  await handler(req, unconfigured);
+  assert.equal(unconfigured.statusCode, 409);
+  assert.equal(savedSettings, undefined);
+
+  process.env.KITOVUPAY_USSD_AUTH = 'Bearer private-test-secret';
+  t.after(() => {
+    if (previousAuth === undefined) delete process.env.KITOVUPAY_USSD_AUTH;
+    else process.env.KITOVUPAY_USSD_AUTH = previousAuth;
+  });
+  const enabled = response();
+  await handler(req, enabled);
+
+  assert.equal(enabled.body.enabled, true);
+  assert.equal(savedSettings.values[0], 'true');
+  assert.equal(savedSettings.values[1], 7);
+  assert.equal(auditValues[1], 'kitovu_ussd_enabled');
+});
+
+test('Super Admin can save encrypted Kitovu authorization and enable the integration without exposing it', async (t) => {
+  const previousJwtSecret = process.env.JWT_SECRET;
+  const previousAuth = process.env.KITOVUPAY_USSD_AUTH;
+  process.env.JWT_SECRET = 'test-jwt-secret-for-kitovu-ussd-encryption';
+  delete process.env.KITOVUPAY_USSD_AUTH;
+  t.after(() => {
+    if (previousJwtSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = previousJwtSecret;
+    if (previousAuth === undefined) delete process.env.KITOVUPAY_USSD_AUTH;
+    else process.env.KITOVUPAY_USSD_AUTH = previousAuth;
+  });
+
+  const authorization = 'Bearer kitovu-dashboard-secret';
+  let savedSecret;
+  const pool = {
+    async query(sql, values = []) {
+      if (sql.includes('INSERT INTO platform_settings') && values[0] === KITOVU_USSD_AUTH_SETTING) {
+        savedSecret = { sql, values };
+        return [{ affectedRows: 1 }, {}];
+      }
+      if (sql.includes('INSERT INTO platform_settings')) return [{ affectedRows: 1 }, {}];
+      if (sql.includes('INSERT INTO platform_admin_audit_logs')) return [{ affectedRows: 1 }, {}];
+      if (sql.includes('setting_key = ?') && values[0] === KITOVU_USSD_AUTH_SETTING) {
+        return [[{ value: JSON.parse(savedSecret.values[1]) }], {}];
+      }
+      throw new Error(`Unexpected Kitovu secret query: ${sql}`);
+    },
+  };
+  const router = createPlatformAdminRouter(pool, (_req, _res, next) => next());
+  const result = response();
+  await findHandler(router, '/integrations/kitovu-ussd', 'patch')({
+    body: { enabled: true, authSecret: authorization },
+    user: { sub: 7 },
+    socket: { remoteAddress: '127.0.0.1' },
+  }, result);
+
+  assert.equal(result.body.enabled, true);
+  assert.equal(result.body.configured, true);
+  assert.equal(JSON.stringify(result.body).includes(authorization), false);
+  assert.equal(savedSecret.sql.includes('::JSONB'), true);
+  assert.equal(savedSecret.values[0], KITOVU_USSD_AUTH_SETTING);
+  assert.equal(JSON.stringify(savedSecret.values).includes(authorization), false);
+  assert.equal(
+    await getKitovuUssdAuthorization({ pool, runWithSchoolContext: (_context, callback) => callback() }),
+    authorization,
+  );
+});
+
+test('generic Super Admin settings response excludes encrypted Kitovu authorization data', async () => {
+  const router = createPlatformAdminRouter({
+    async query(sql, values) {
+      assert.match(sql, /setting_key <> \?/);
+      assert.deepEqual(values, [KITOVU_USSD_AUTH_SETTING]);
+      return [[{ key: 'kitovu_ussd_enabled', value: true }], {}];
+    },
+  }, (_req, _res, next) => next());
+  const result = response();
+
+  await findHandler(router, '/settings', 'get')({}, result);
+
+  assert.deepEqual(result.body.settings, { kitovu_ussd_enabled: true });
+  assert.equal(JSON.stringify(result.body).includes(KITOVU_USSD_AUTH_SETTING), false);
 });
 
 test('school deletion OTP is not sent when a separate archive database is unavailable', async () => {

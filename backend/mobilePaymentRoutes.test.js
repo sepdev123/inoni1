@@ -275,7 +275,9 @@ test('storage checkout requests the chosen partial amount from KitovuPay', async
       if (sql.includes('INSERT INTO mobile_payment_transactions')) {
         assert.equal(values[1], 4);
         assert.equal(values[4], 'storage');
-        assert.equal(values[10], 18);
+        assert.equal(values[9], null);
+        assert.equal(values[10], 'web');
+        assert.equal(values[11], 18);
       }
       return [[], {}];
     },
@@ -302,6 +304,74 @@ test('storage checkout requests the chosen partial amount from KitovuPay', async
   assert.equal(response.body.amount, 1500);
   assert.equal(providerRequest.amount, 1500);
   assert.equal(providerRequest.externalId.length, 6);
+});
+
+test('USSD checkout stores its provider separately from the payment channel', async (t) => {
+  const keys = [
+    'KITOVUPAY_API_KEY',
+    'KITOVUPAY_API_SECRET',
+    'KITOVUPAY_GATEWAY_BASE_URL',
+    'KITOVUPAY_CALLBACK_URL',
+    'KITOVUPAY_CALLBACK_SECRET',
+  ];
+  const env = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  Object.assign(process.env, {
+    KITOVUPAY_API_KEY: 'test-api-key',
+    KITOVUPAY_API_SECRET: 'test-api-secret',
+    KITOVUPAY_GATEWAY_BASE_URL: 'https://gateway.uat.kitovupay.com',
+    KITOVUPAY_CALLBACK_URL: 'https://example.com/api/kitovupay/callback',
+    KITOVUPAY_CALLBACK_SECRET: 'test-kitovu-callback-secret-that-is-long',
+  });
+  t.after(() => {
+    for (const [key, value] of Object.entries(env)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  const originalFetch = global.fetch;
+  global.fetch = async () => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => 'application/json' },
+    text: async () => JSON.stringify({ transactionId: 'ussd-provider-transaction', status: 'Queued' }),
+  });
+  t.after(() => { global.fetch = originalFetch; });
+
+  let inserted;
+  const router = createMobilePaymentRouter({
+    pool: {
+      async query(sql, values) {
+        if (sql.includes('FROM mobile_payment_transactions')) return [[], {}];
+        if (sql.includes('INSERT INTO mobile_payment_transactions')) {
+          inserted = { sql, values };
+          return [{ affectedRows: 1 }, {}];
+        }
+        if (sql.includes('UPDATE mobile_payment_transactions')) return [{ affectedRows: 1 }, {}];
+        throw new Error(`Unexpected USSD checkout query: ${sql}`);
+      },
+    },
+    requireAuth: (_req, _res, next) => next(),
+    authorize: () => (_req, _res, next) => next(),
+    runWithSchoolContext: (_context, callback) => callback(),
+    sendNotificationToUser: async () => undefined,
+  });
+
+  const result = await router.startUssdCheckout({
+    schoolId: 4,
+    parentId: null,
+    student: { id: 17 },
+    category: 'school-fees',
+    phoneNumber: '+250781234567',
+    amount: 50000,
+    channel: 'ussd',
+    ussdProvider: 'kitovu',
+  });
+
+  assert.equal(result.status, 202);
+  assert.match(inserted.sql, /ussd_provider/);
+  assert.equal(inserted.values[9], 'kitovu');
+  assert.equal(inserted.values[10], 'ussd');
 });
 
 test('mobile payment router exposes the USSD pocket money balance helper', async () => {

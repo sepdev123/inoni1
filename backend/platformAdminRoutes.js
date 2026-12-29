@@ -8,6 +8,11 @@ const bcrypt = require('bcryptjs');
 const { normalizeSdmsConfiguration, buildSdmsClasses } = require('./sdmsStructure');
 const { createSchoolSettlementRouter } = require('./schoolSettlementRoutes');
 const {
+  KITOVU_USSD_AUTH_SETTING,
+  encryptKitovuUssdAuthorization,
+  getKitovuUssdAuthorization,
+} = require('./kitovuUssdSecrets');
+const {
   BYTES_PER_GB,
   calculateStorageCharge,
   calculateSchoolStorage,
@@ -2820,9 +2825,117 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, st
     }
   });
 
+  router.get('/integrations/kitovu-ussd', async (_req, res) => {
+    try {
+      const [settingResult, totalsResult, dailyResult] = await Promise.all([
+        pool.query("SELECT setting_value AS value FROM platform_settings WHERE setting_key = 'kitovu_ussd_enabled' LIMIT 1"),
+        pool.query(`
+          SELECT COUNT(*) AS "paymentAttempts",
+            COUNT(*) FILTER (WHERE status = 'successful') AS "successfulPayments",
+            COUNT(*) FILTER (WHERE status = 'pending') AS "pendingPayments",
+            COUNT(*) FILTER (WHERE status IN ('failed', 'review_required')) AS "failedPayments",
+            COALESCE(SUM(amount) FILTER (WHERE status = 'successful'), 0) AS "amountCollected"
+          FROM mobile_payment_transactions
+          WHERE channel = 'ussd' AND ussd_provider = 'kitovu' AND category = 'school-fees'`),
+        pool.query(`
+          WITH days AS (
+            SELECT generate_series(
+              CURRENT_DATE - INTERVAL '13 days',
+              CURRENT_DATE,
+              INTERVAL '1 day'
+            )::DATE AS day
+          )
+          SELECT to_char(days.day, 'YYYY-MM-DD') AS date,
+            COUNT(payment.id) AS attempts,
+            COUNT(payment.id) FILTER (WHERE payment.status = 'successful') AS successful,
+            COUNT(payment.id) FILTER (WHERE payment.status = 'pending') AS pending,
+            COUNT(payment.id) FILTER (WHERE payment.status IN ('failed', 'review_required')) AS failed,
+            COALESCE(SUM(payment.amount) FILTER (WHERE payment.status = 'successful'), 0) AS "amountCollected"
+          FROM days
+          LEFT JOIN mobile_payment_transactions payment
+            ON payment.initiated_at >= days.day
+            AND payment.initiated_at < days.day + INTERVAL '1 day'
+            AND payment.channel = 'ussd'
+            AND payment.ussd_provider = 'kitovu'
+            AND payment.category = 'school-fees'
+          GROUP BY days.day ORDER BY days.day`),
+      ]);
+      const setting = settingResult[0]?.[0];
+      const totals = totalsResult[0]?.[0];
+      const daily = dailyResult[0] || [];
+      const authorization = await getKitovuUssdAuthorization({ pool });
+      const settingValue = typeof setting?.value === 'string' ? JSON.parse(setting.value) : setting?.value;
+      return res.json({
+        enabled: settingValue === true,
+        configured: Boolean(authorization),
+        endpoint: '/api/kitovu-ussd',
+        totals: totals || {},
+        daily: daily || [],
+      });
+    } catch (error) {
+      console.error('GET /api/platform-admin/integrations/kitovu-ussd failed:', error);
+      return res.status(503).json({ error: 'Unable to load Kitovu USSD integration status.' });
+    }
+  });
+
+  router.patch('/integrations/kitovu-ussd', async (req, res) => {
+    if (typeof req.body?.enabled !== 'boolean') {
+      return res.status(400).json({ error: 'Set enabled to true or false.' });
+    }
+    const hasAuthSecret = Object.prototype.hasOwnProperty.call(req.body || {}, 'authSecret');
+    let authSecret;
+    if (hasAuthSecret) {
+      if (typeof req.body.authSecret !== 'string') {
+        return res.status(400).json({ error: 'Enter a valid Kitovu authorization value.' });
+      }
+      authSecret = req.body.authSecret.trim();
+      if (!authSecret || authSecret.length > 2048 || /[\r\n]/.test(authSecret)) {
+        return res.status(400).json({ error: 'Enter a non-empty Kitovu authorization value of at most 2048 characters.' });
+      }
+    }
+    try {
+      const existingAuthorization = hasAuthSecret
+        ? null
+        : await getKitovuUssdAuthorization({ pool });
+      if (req.body.enabled && !authSecret && !existingAuthorization) {
+        return res.status(409).json({ error: 'Enter Kitovu’s Authorization value before enabling this integration.' });
+      }
+      if (authSecret) {
+        const encrypted = encryptKitovuUssdAuthorization(authSecret);
+        await pool.query(`INSERT INTO platform_settings (setting_key, setting_value, updated_by, updated_at)
+          VALUES (?, ?::JSONB, ?, NOW())
+          ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value,
+            updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+        [KITOVU_USSD_AUTH_SETTING, JSON.stringify(encrypted), req.user.sub]);
+      }
+      await pool.query(`INSERT INTO platform_settings (setting_key, setting_value, updated_by, updated_at)
+        VALUES ('kitovu_ussd_enabled', ?::JSONB, ?, NOW())
+        ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value,
+          updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+      [JSON.stringify(req.body.enabled), req.user.sub]);
+      const action = req.body.enabled
+        ? 'kitovu_ussd_enabled'
+        : authSecret
+          ? 'kitovu_ussd_auth_updated'
+          : 'kitovu_ussd_disabled';
+      await audit(req, action, 'api_integration', 'kitovu-ussd');
+      return res.json({
+        enabled: req.body.enabled,
+        configured: Boolean(authSecret || existingAuthorization),
+        message: `Kitovu USSD API ${req.body.enabled ? 'enabled' : 'disabled'}.`,
+      });
+    } catch (error) {
+      console.error('PATCH /api/platform-admin/integrations/kitovu-ussd failed:', error);
+      return res.status(503).json({ error: 'Unable to update Kitovu USSD integration status.' });
+    }
+  });
+
   router.get('/settings', async (_req, res) => {
     try {
-      const [rows] = await pool.query('SELECT setting_key AS key, setting_value AS value, updated_at AS "updatedAt" FROM platform_settings ORDER BY setting_key');
+      const [rows] = await pool.query(`SELECT setting_key AS key, setting_value AS value, updated_at AS "updatedAt"
+        FROM platform_settings
+        WHERE setting_key <> ?
+        ORDER BY setting_key`, [KITOVU_USSD_AUTH_SETTING]);
       return res.json({ settings: Object.fromEntries(rows.map((row) => [row.key, row.value])) });
     } catch (error) {
       console.error('GET /api/platform-admin/settings failed:', error);
