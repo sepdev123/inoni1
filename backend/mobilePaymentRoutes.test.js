@@ -293,9 +293,9 @@ test('public school checkout sends the chosen amount even when it exceeds the cu
   });
 
   const originalFetch = global.fetch;
-  let providerAmount;
+  let providerRequest;
   global.fetch = async (_url, options) => {
-    providerAmount = JSON.parse(options.body).amount;
+    providerRequest = JSON.parse(options.body);
     return {
       ok: true,
       status: 200,
@@ -339,14 +339,16 @@ test('public school checkout sends the chosen amount even when it exceeds the cu
       schoolCode: 'TEST',
       studentNumber: 'ADM-42',
       category: 'school-fees',
-      phoneNumber: '0781234567',
+      phoneNumber: '0736494012',
       amount: 2500,
     },
   }, response);
 
   assert.equal(response.statusCode, 202);
   assert.equal(response.body.amount, 2500);
-  assert.equal(providerAmount, 2500);
+  assert.equal(providerRequest.amount, 2500);
+  assert.equal(providerRequest.payment_rail, 'airtel');
+  assert.equal(providerRequest.sender_account_number, '250736494012');
 });
 
 test('public payment receipts include school branding and the student photo', async () => {
