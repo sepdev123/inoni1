@@ -61,6 +61,81 @@ test('mobile payment router registers storage checkout and OTP-protected payment
   assert.ok(registeredRoutes.includes('/storage/transactions/:id'));
 });
 
+test('public payment status reconciles a provider rejection and releases the pending checkout', async (t) => {
+  const env = {
+    KITOVUPAY_API_KEY: process.env.KITOVUPAY_API_KEY,
+    KITOVUPAY_API_SECRET: process.env.KITOVUPAY_API_SECRET,
+    KITOVUPAY_GATEWAY_BASE_URL: process.env.KITOVUPAY_GATEWAY_BASE_URL,
+  };
+  Object.assign(process.env, {
+    KITOVUPAY_API_KEY: 'test-api-key',
+    KITOVUPAY_API_SECRET: 'test-api-secret',
+    KITOVUPAY_GATEWAY_BASE_URL: 'https://gateway.uat.kitovupay.com',
+  });
+  t.after(() => {
+    for (const [key, value] of Object.entries(env)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const originalFetch = global.fetch;
+  global.fetch = async () => ({
+    ok: true,
+    status: 200,
+    text: async () => JSON.stringify({ status: 'REJECTED' }),
+  });
+  t.after(() => { global.fetch = originalFetch; });
+
+  const updates = [];
+  const pool = {
+    async query(sql, values) {
+      if (sql.includes('FROM schools')) return [[{ id: 4, schoolName: 'Test School', schoolCode: 'TEST' }], {}];
+      if (sql.includes('FROM mobile_payment_transactions')) {
+        return [[{
+          id: '8d8c3d28-3f60-4b9c-8ee4-cb4d33a491f2',
+          category: 'school-fees',
+          amount: 300,
+          currency: 'RWF',
+          status: 'pending',
+          providerStatus: 'Queued',
+          externalId: '543578',
+          initiatedAt: new Date().toISOString(),
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        }], {}];
+      }
+      if (sql.includes('UPDATE mobile_payment_transactions')) {
+        updates.push({ sql, values });
+        return [[], {}];
+      }
+      throw new Error(`Unexpected payment status query: ${sql}`);
+    },
+  };
+  const router = createMobilePaymentRouter({
+    pool,
+    requireAuth: (_req, _res, next) => next(),
+    authorize: () => (_req, _res, next) => next(),
+    runWithSchoolContext: (_context, callback) => callback(),
+    sendNotificationToUser: async () => undefined,
+  });
+  const handler = router.stack.find((layer) => layer.route?.path === '/public/transactions/:id/status').route.stack.at(-1).handle;
+  const response = {
+    statusCode: 200,
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+
+  await handler({
+    params: { id: '8d8c3d28-3f60-4b9c-8ee4-cb4d33a491f2' },
+    body: { schoolCode: 'TEST', statusToken: 'a'.repeat(64) },
+  }, response);
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.transaction.status, 'failed');
+  assert.equal(response.body.transaction.providerStatus, 'REJECTED');
+  assert.equal(updates.length, 1);
+  assert.match(updates[0].sql, /status = 'failed'/);
+});
+
 test('storage checkout requests the chosen partial amount from KitovuPay', async (t) => {
   const env = {
     KITOVUPAY_API_KEY: process.env.KITOVUPAY_API_KEY,

@@ -674,13 +674,60 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
       const [transactions] = await pool.query(`
         SELECT id, category, amount, currency, status, provider_description AS description,
           provider_status AS providerStatus, payment_reference AS reference,
-          initiated_at AS initiatedAt, completed_at AS completedAt
+          provider_external_id AS externalId,
+          initiated_at AS initiatedAt, completed_at AS completedAt, updated_at AS updatedAt
         FROM mobile_payment_transactions
         WHERE id = ?::UUID AND school_id = ? AND parent_id IS NULL
           AND public_status_token_hash = ?`,
         [req.params.id, school.id, statusTokenHash(statusToken)]);
       if (!transactions.length) return res.status(404).json({ error: 'Payment transaction not found.' });
       const transaction = transactions[0];
+      if (transaction.status === 'pending' && transaction.externalId
+        && (!transaction.updatedAt || Date.now() - new Date(transaction.updatedAt).getTime() >= 15_000)) {
+        let providerResult;
+        try {
+          providerResult = await kitovuTransactionStatus(transaction.externalId);
+        } catch (error) {
+          console.error(`[Mobile payments] Unable to refresh public payment status ${transaction.id}: ${error.message}`);
+          return res.status(502).json({ error: 'Unable to verify this payment with KitovuPay. Contact the school before retrying.' });
+        }
+        if (!providerResult.ok) {
+          return res.status(502).json({ error: 'Unable to verify this payment with KitovuPay. Contact the school before retrying.' });
+        }
+        const reconciledStatus = String(providerResult.data?.status || '').toUpperCase();
+        if (['CANCELLED', 'CANCELED', 'REJECTED', 'DECLINED', 'FAILED', 'FAILURE'].includes(reconciledStatus)) {
+          const description = String(providerResult.data?.description || providerResult.data?.message
+            || 'KitovuPay rejected or cancelled the payment request. No receipt is available.').slice(0, 500);
+          await pool.query(`
+            UPDATE mobile_payment_transactions
+            SET status = 'failed', provider_status = ?, provider_description = ?,
+              completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP), updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?::UUID AND school_id = ? AND status = 'pending'`,
+          [reconciledStatus, description, transaction.id, school.id]);
+          transaction.status = 'failed';
+          transaction.providerStatus = reconciledStatus;
+          transaction.description = description;
+        } else if (reconciledStatus) {
+          const description = String(providerResult.data?.description || providerResult.data?.message || transaction.description || '').slice(0, 500);
+          await pool.query(`
+            UPDATE mobile_payment_transactions
+            SET provider_status = ?, provider_description = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?::UUID AND school_id = ? AND status = 'pending'`,
+          [reconciledStatus, description || null, transaction.id, school.id]);
+          transaction.providerStatus = reconciledStatus;
+          transaction.description = description;
+        }
+      }
+      const currentProviderStatus = String(transaction.providerStatus || '').toUpperCase();
+      if (transaction.status === 'pending'
+        && ['CANCELLED', 'CANCELED', 'REJECTED', 'DECLINED', 'FAILED', 'FAILURE'].includes(currentProviderStatus)) {
+        transaction.status = 'failed';
+        transaction.description ||= 'KitovuPay rejected or cancelled the payment request. No receipt is available.';
+      } else if (transaction.status === 'pending'
+        && ['APPROVED', 'SUCCESS', 'SUCCESSFUL', 'COMPLETED'].includes(currentProviderStatus)) {
+        transaction.status = 'review_required';
+        transaction.description = 'KitovuPay reports that this payment completed, but the school has not recorded its receipt. Contact the school before retrying.';
+      }
       if (transaction.status === 'pending'
         && new Date(transaction.initiatedAt).getTime() < Date.now() - 10 * 60 * 1000) {
         transaction.status = 'review_required';
