@@ -394,7 +394,7 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
     const normalizedPhone = normalizePhoneNumber(phoneNumber);
     const localDigits = normalizedPhone ? normalizedPhone.replace(/\D/g, '').slice(-9) : '';
     const paymentRail = ['73', '74', '75', '76', '77'].includes(localDigits.slice(0, 2)) ? 'airtel' : 'mtn';
-    const senderAccountNumber = `250${localDigits}`;
+    const senderAccountNumber = paymentRail === 'airtel' ? localDigits : `250${localDigits}`;
     try {
       await pool.query(`
         INSERT INTO mobile_payment_transactions

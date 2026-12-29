@@ -348,7 +348,7 @@ test('public school checkout sends the chosen amount even when it exceeds the cu
   assert.equal(response.body.amount, 2500);
   assert.equal(providerRequest.amount, 2500);
   assert.equal(providerRequest.payment_rail, 'airtel');
-  assert.equal(providerRequest.sender_account_number, '250736494012');
+  assert.equal(providerRequest.sender_account_number, '736494012');
 });
 
 test('public payment receipts include school branding and the student photo', async () => {
