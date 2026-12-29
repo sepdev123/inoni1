@@ -23,6 +23,7 @@ const {
   normalizeRole,
 } = require('./accessControl');
 const { runWithSchoolContext } = require('./schoolContext');
+const { getPublicCurrentAcademicYear } = require('./publicAcademicYear');
 const { createPlatformAdminRouter, validateAcademicYearPayload } = require('./platformAdminRoutes');
 const { createSchoolSettlementAccountRouter } = require('./schoolSettlementRoutes');
 const { createSchoolStorageRouter } = require('./schoolStorageRoutes');
@@ -2465,12 +2466,12 @@ app.post('/api/applications', upload.fields([{ name: 'applicantPhoto', maxCount:
   if (error) { discardUploads(); return res.status(400).json({ error }); }
   if (req.body.gender && !['male', 'female', 'other'].includes(req.body.gender)) { discardUploads(); return res.status(400).json({ error: 'Invalid gender.' }); }
   if (parentEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(parentEmail)) { discardUploads(); return res.status(400).json({ error: 'Enter a valid parent email.' }); }
-  const [[currentYear]] = await pool.query("SELECT name FROM academic_years WHERE status = 'active' AND is_current = TRUE ORDER BY start_date DESC LIMIT 1");
-  if (!currentYear) { discardUploads(); return res.status(409).json({ error: 'No active academic year is configured.' }); }
   let schoolId = req.body.schoolId === undefined ? null : Number(req.body.schoolId);
   if (!Number.isSafeInteger(schoolId) || schoolId <= 0) { discardUploads(); return res.status(400).json({ error: 'Choose a valid school before submitting an application.' }); }
   const [[school]] = await pool.query("SELECT id FROM schools WHERE id = ? AND status IN ('active', 'approved') LIMIT 1", [schoolId]);
   if (!school) { discardUploads(); return res.status(404).json({ error: 'The selected school is not currently accepting applications.' }); }
+  const currentYear = await getPublicCurrentAcademicYear(pool, schoolId);
+  if (!currentYear) { discardUploads(); return res.status(409).json({ error: 'No active academic year is configured.' }); }
   return runWithSchoolContext({ schoolId, allowAuthLookup: true }, async () => {
     const [matchingClasses] = await pool.query('SELECT id FROM classes WHERE name = ? AND academic_year = ? AND school_id = ? AND is_active = TRUE LIMIT 1', [req.body.desiredClass.trim(), currentYear.name, schoolId]);
     if (!matchingClasses.length) { discardUploads(); return res.status(400).json({ error: 'Select a class from the active academic year.' }); }
@@ -2607,16 +2608,7 @@ app.get('/api/public/classes', async (req, res) => {
 app.get('/api/public/academic-years/current', async (req, res) => {
   const requestedSchoolId = Number(req.query?.schoolId);
   const schoolId = Number.isSafeInteger(requestedSchoolId) && requestedSchoolId > 0 ? requestedSchoolId : 2;
-  const queryYear = async () => {
-    const [[year]] = await pool.query(
-      "SELECT id, name FROM academic_years WHERE status = 'active' AND is_current = TRUE ORDER BY start_date DESC LIMIT 1"
-    );
-    return year || null;
-  };
-  const year = await runWithSchoolContext(
-    { schoolId, authenticated: false, allowAuthLookup: true },
-    queryYear,
-  );
+  const year = await getPublicCurrentAcademicYear(pool, schoolId);
   res.json(year);
 });
 
