@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, CheckCircle2, CircleDollarSign, CreditCard, Download, LoaderCircle, Printer, ShieldCheck, Smartphone, XCircle } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, CircleDollarSign, CreditCard, Download, LoaderCircle, ShieldCheck, Smartphone, XCircle } from 'lucide-react';
+import { jsPDF } from 'jspdf';
 import { QRCodeSVG } from 'qrcode.react';
 import api, { API_ORIGIN } from '../lib/api';
 
@@ -247,7 +248,7 @@ export default function ParentPaymentPage({ publicAccess = false, schoolCode: in
   };
 
   const selectedBalance = balances.find((balance) => balance.category === category);
-  const openReceipt = (print = false, receiptOverride = null) => {
+  const openReceipt = (download = false, receiptOverride = null) => {
     const receiptTransaction = receiptOverride || transaction;
     if (receiptTransaction?.status !== 'successful') return;
     const receiptWindow = window.open('', '_blank', 'width=720,height=900');
@@ -271,7 +272,7 @@ export default function ParentPaymentPage({ publicAccess = false, schoolCode: in
       : '<div style="width:72px;height:72px;border-radius:12px;background:#17333d;color:#fff;display:grid;place-items:center;font-weight:bold;text-align:center;font-size:13px;padding:6px">INONI</div>';
     receiptWindow.document.write(`<!doctype html><html><head><title>Payment receipt ${escapeHtml(receiptNumber)}</title><style>
       *{box-sizing:border-box}body{margin:0;background:#eef3f6;font-family:Arial,sans-serif;color:#17333d;padding:24px}.sheet{max-width:980px;margin:auto;background:#fff;padding:28px 34px}.top{display:flex;justify-content:space-between;gap:24px;border-bottom:3px solid #5fbe23;padding-bottom:18px}.school{display:flex;gap:14px;align-items:center}.school h1{margin:0;color:#123e85;font-size:24px}.school p{margin:5px 0 0;font-size:11px;color:#64748b}.report-title{text-align:right}.report-title .box{background:#173a78;color:#fff;border-radius:10px;padding:13px 18px;font-size:14px;font-weight:bold}.report-title p{margin:8px 0 0;font-size:11px}.section-title{margin:18px 0 8px;background:#d9eff4;color:#123e85;padding:9px 12px;font-size:13px;font-weight:bold}.student-box{border:1px solid #d7e1e8;border-radius:8px;padding:14px;display:grid;grid-template-columns:110px 1fr 1fr}.avatar{width:84px;height:84px;border-radius:8px;background:#eef3f7;display:grid;place-items:center;color:#173a78;font-size:28px;font-weight:bold}.info{display:grid;grid-template-columns:1fr 1fr;gap:8px 22px;font-size:12px}.info b{color:#123e85}.table{width:100%;border-collapse:collapse;font-size:12px}.table th{background:#e9f1f5;color:#173a78;padding:9px;border:1px solid #d5e0e6}.table td{padding:13px 9px;border:1px solid #d5e0e6;text-align:center}.success-row{color:#08785a;font-weight:bold}.total{text-align:right;background:#edf5f7;border:1px solid #d5e0e6;padding:11px;margin-top:-1px;font-weight:bold;color:#173a78}.summary{margin-top:16px}.footer{display:flex;justify-content:space-between;align-items:center;border-top:1px solid #d5e0e6;margin-top:24px;padding-top:12px;font-size:11px;color:#64748b}.qr{text-align:center}.qr svg{width:78px;height:78px}.no-print{margin-top:18px;text-align:center}.no-print button{border:0;border-radius:10px;background:#147c8f;color:#fff;padding:12px 18px;font-weight:bold}@media print{body{background:#fff;padding:0}.sheet{max-width:none;padding:18px}.no-print{display:none}}
-    </style></head><body><main class="sheet"><div class="top"><div class="school">${logoMarkup}<div><h1>${escapeHtml(selectedSchool?.schoolName || 'School')}</h1><p>${escapeHtml(selectedSchool?.address || '')}<br>${escapeHtml(selectedSchool?.phone || '')} · ${escapeHtml(selectedSchool?.email || '')}</p></div></div><div class="report-title"><div class="box">OFFICIAL PAYMENT RECEIPT</div><p>Receipt No: ${escapeHtml(receiptNumber || '—')}<br>Generated: ${escapeHtml(completedAt)}</p></div></div><div class="section-title">STUDENT / PAYER INFORMATION</div><div class="student-box"><div class="avatar">${escapeHtml((student?.fullName || 'S').split(' ').map((part) => part[0]).join('').slice(0,2).toUpperCase())}</div><div class="info"><div><span>Student Name:</span><br><b>${escapeHtml(student?.fullName || '—')}</b></div><div><span>Admission No:</span><br><b>${escapeHtml(student?.admissionNumber || '—')}</b></div><div><span>Class:</span><br><b>${escapeHtml(student?.className || '—')}</b></div><div><span>Payment Phone:</span><br><b>${escapeHtml(receiptTransaction.phoneNumber || '—')}</b></div></div><div></div></div><div class="section-title">PAYMENT RECORD</div><table class="table"><thead><tr><th>DATE & TIME</th><th>CATEGORY</th><th>AMOUNT (RWF)</th><th>PAYER / REFERENCE</th><th>STATUS</th></tr></thead><tbody><tr class="success-row"><td>${escapeHtml(completedAt)}</td><td>${escapeHtml(PAYMENT_OPTIONS.find((option) => option.category === receiptTransaction.category)?.label || receiptTransaction.category || '—')}</td><td>${escapeHtml(money(receiptTransaction.amount))}</td><td>${escapeHtml(receiptNumber || '—')}</td><td>SUCCESSFUL</td></tr></tbody></table><div class="total">TOTAL PAID: ${escapeHtml(money(receiptTransaction.amount))}</div><div class="footer"><div><b>REQUEST INFORMATION</b><br>Payment transaction: ${escapeHtml(String(receiptTransaction.transactionId || receiptTransaction.id || '—'))}<br>Generated from INONI school payment system<br>Receipt: ${escapeHtml(receiptNumber || '—')}</div><div class="qr">${qrSvg || ''}<div>SCAN TO VERIFY</div></div></div><div class="no-print"><button onclick="window.print()">Print / Save PDF</button></div></main></body></html>`);
+    </style></head><body><main class="sheet"><div class="top"><div class="school">${logoMarkup}<div><h1>${escapeHtml(selectedSchool?.schoolName || 'School')}</h1><p>${escapeHtml(selectedSchool?.address || '')}<br>${escapeHtml(selectedSchool?.phone || '')} · ${escapeHtml(selectedSchool?.email || '')}</p></div></div><div class="report-title"><div class="box">OFFICIAL PAYMENT RECEIPT</div><p>Receipt No: ${escapeHtml(receiptNumber || '—')}<br>Generated: ${escapeHtml(completedAt)}</p></div></div><div class="section-title">STUDENT / PAYER INFORMATION</div><div class="student-box"><div class="avatar">${escapeHtml((student?.fullName || 'S').split(' ').map((part) => part[0]).join('').slice(0,2).toUpperCase())}</div><div class="info"><div><span>Student Name:</span><br><b>${escapeHtml(student?.fullName || '—')}</b></div><div><span>Admission No:</span><br><b>${escapeHtml(student?.admissionNumber || '—')}</b></div><div><span>Class:</span><br><b>${escapeHtml(student?.className || '—')}</b></div><div><span>Payment Phone:</span><br><b>${escapeHtml(receiptTransaction.phoneNumber || '—')}</b></div></div><div></div></div><div class="section-title">PAYMENT RECORD</div><table class="table"><thead><tr><th>DATE & TIME</th><th>CATEGORY</th><th>AMOUNT (RWF)</th><th>PAYER / REFERENCE</th><th>STATUS</th></tr></thead><tbody><tr class="success-row"><td>${escapeHtml(completedAt)}</td><td>${escapeHtml(PAYMENT_OPTIONS.find((option) => option.category === receiptTransaction.category)?.label || receiptTransaction.category || '—')}</td><td>${escapeHtml(money(receiptTransaction.amount))}</td><td>${escapeHtml(receiptNumber || '—')}</td><td>SUCCESSFUL</td></tr></tbody></table><div class="total">TOTAL PAID: ${escapeHtml(money(receiptTransaction.amount))}</div><div class="footer"><div><b>REQUEST INFORMATION</b><br>Payment transaction: ${escapeHtml(String(receiptTransaction.transactionId || receiptTransaction.id || '—'))}<br>Generated from INONI school payment system<br>Receipt: ${escapeHtml(receiptNumber || '—')}</div><div class="qr">${qrSvg || ''}<div>SCAN TO VERIFY</div></div></div><div class="no-print"><button type="button" id="download-receipt">Download receipt</button></div></main></body></html>`);
     receiptWindow.document.close();
     const studentPhotoUrl = assetUrl(student?.photoKey || student?.photoUrl);
     const schoolLogo = receiptWindow.document.querySelector('.school img');
@@ -389,18 +390,50 @@ export default function ParentPaymentPage({ publicAccess = false, schoolCode: in
       bottomBar.append(schoolLabel, systemLabel);
       receiptFooter.after(bottomBar);
     }
+    const downloadButton = receiptWindow.document.querySelector('#download-receipt');
+    const downloadReceiptPdf = async () => {
+      if (!downloadButton) return;
+      const sheet = receiptWindow.document.querySelector('.sheet');
+      if (!sheet) {
+        downloadButton.textContent = 'Receipt unavailable';
+        downloadButton.disabled = true;
+        return;
+      }
+      downloadButton.disabled = true;
+      downloadButton.textContent = 'Preparing receipt…';
+      try {
+        const imagesLoaded = Array.from(receiptWindow.document.images).map((image) => image.complete
+          ? Promise.resolve()
+          : new Promise((resolve) => {
+            image.addEventListener('load', resolve, { once: true });
+            image.addEventListener('error', resolve, { once: true });
+          }));
+        await Promise.all(imagesLoaded);
+        const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+        await pdf.html(sheet, {
+          x: 8,
+          y: 8,
+          width: pdf.internal.pageSize.getWidth() - 16,
+          windowWidth: Math.max(sheet.scrollWidth, receiptWindow.document.documentElement.clientWidth),
+          autoPaging: 'text',
+          html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff', imageTimeout: 15000, logging: false },
+        });
+        const safeReceiptNumber = receiptNumber.replace(/[^A-Z0-9-]/g, '-') || 'receipt';
+        pdf.save(`payment-receipt-${safeReceiptNumber}.pdf`);
+        downloadButton.textContent = 'Receipt downloaded';
+        receiptWindow.setTimeout(() => {
+          downloadButton.disabled = false;
+          downloadButton.textContent = 'Download receipt';
+        }, 3000);
+      } catch (downloadError) {
+        console.error('[Payment receipt] Unable to create PDF:', downloadError);
+        downloadButton.disabled = false;
+        downloadButton.textContent = 'Download failed — try again';
+      }
+    };
+    downloadButton?.addEventListener('click', () => { void downloadReceiptPdf(); });
     receiptWindow.focus();
-    if (print) {
-      const imagesLoaded = Array.from(receiptWindow.document.images).map((image) => image.complete
-        ? Promise.resolve()
-        : new Promise((resolve) => {
-          image.addEventListener('load', resolve, { once: true });
-          image.addEventListener('error', resolve, { once: true });
-        }));
-      Promise.all(imagesLoaded).then(() => window.setTimeout(() => {
-        try { receiptWindow.print(); } catch { /* popup print is browser-controlled */ }
-      }, 100));
-    }
+    if (download && downloadButton) void downloadReceiptPdf();
   };
   const activeOption = PAYMENT_OPTIONS.find((option) => option.category === category);
 
@@ -604,7 +637,7 @@ export default function ParentPaymentPage({ publicAccess = false, schoolCode: in
         </div>
         {transaction.status === 'successful' && <div className="mt-5 flex flex-wrap gap-3">
           <button type="button" onClick={() => openReceipt(false)} className="inline-flex items-center gap-2 rounded-xl border border-cyan-200 bg-cyan-50 px-4 py-2.5 text-xs font-bold text-cyan-800"><Download size={15} />View receipt</button>
-          <button type="button" onClick={() => openReceipt(true)} className="inline-flex items-center gap-2 rounded-xl bg-[#147c8f] px-4 py-2.5 text-xs font-bold text-white"><Printer size={15} />Print / Save PDF</button>
+          <button type="button" onClick={() => openReceipt(true)} className="inline-flex items-center gap-2 rounded-xl bg-[#147c8f] px-4 py-2.5 text-xs font-bold text-white"><Download size={15} />Download receipt</button>
         </div>}
         {transaction.status !== 'pending' && <button type="button" onClick={reset} className="mt-5 rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-bold text-slate-700">Back to payments</button>}
       </section>}
