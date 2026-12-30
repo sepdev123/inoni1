@@ -1,5 +1,5 @@
 const crypto = require('node:crypto');
-const KITOVU_STUDENT_WEBHOOK_URL = 'https://www.schooldream.co.rw/schooldream/api/kitovu/webhook/preview';
+const { kitovuCallbackUrl } = require('./kitovuProvider');
 
 function normalizePhoneNumber(value) {
   const phone = String(value || '').trim().replace(/[\s()-]/g, '');
@@ -125,6 +125,22 @@ function createKitovuUssdHandler({
             message: 'Enter a valid studentNumber and academic term (1, 2, or 3).',
           });
         }
+        let webhookUrl;
+        try {
+          webhookUrl = kitovuCallbackUrl();
+          const parsedWebhookUrl = new URL(webhookUrl);
+          if (parsedWebhookUrl.protocol !== 'https:' || parsedWebhookUrl.username || parsedWebhookUrl.password) {
+            throw Object.assign(new Error('KitovuPay callback URL must use HTTPS without embedded credentials.'), {
+              code: 'KITOVUPAY_CALLBACK_HTTPS_REQUIRED',
+            });
+          }
+        } catch (error) {
+          console.error(`[Kitovu student validation] Callback URL unavailable: ${error.code || 'invalid configuration'}`);
+          return res.status(503).json({
+            valid: false,
+            message: 'Payment confirmation webhook is not configured for HTTPS.',
+          });
+        }
         const school = await resolveSchool({ pool, runWithSchoolContext, schoolId });
         if (!school) return res.json({ valid: false });
 
@@ -146,7 +162,7 @@ function createKitovuUssdHandler({
             term: term.replace('TERM_', ''),
             status: normalizeStudentStatus(student.status),
           },
-          webhookUrl: KITOVU_STUDENT_WEBHOOK_URL,
+          webhookUrl,
         });
       } catch (error) {
         console.error(`[Kitovu student validation] Request failed: ${error.message}`);

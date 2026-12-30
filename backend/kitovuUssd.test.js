@@ -103,10 +103,19 @@ test('rejects unauthorized and unconfigured Kitovu callback requests before data
 
 test('validates a Kitovu student using the direct school, student, and term payload', async (t) => {
   const previousAuth = process.env.KITOVUPAY_USSD_AUTH;
+  const previousCallbackUrl = process.env.KITOVUPAY_CALLBACK_URL;
+  const previousCallbackSecret = process.env.KITOVUPAY_CALLBACK_SECRET;
   process.env.KITOVUPAY_USSD_AUTH = 'Bearer kitovu-test-secret';
+  process.env.KITOVUPAY_CALLBACK_URL = 'https://inoni.rw/api/kitovupay/callback';
+  const callbackSecret = 'kitovu-callback-test-secret-0123456789';
+  process.env.KITOVUPAY_CALLBACK_SECRET = callbackSecret;
   t.after(() => {
     if (previousAuth === undefined) delete process.env.KITOVUPAY_USSD_AUTH;
     else process.env.KITOVUPAY_USSD_AUTH = previousAuth;
+    if (previousCallbackUrl === undefined) delete process.env.KITOVUPAY_CALLBACK_URL;
+    else process.env.KITOVUPAY_CALLBACK_URL = previousCallbackUrl;
+    if (previousCallbackSecret === undefined) delete process.env.KITOVUPAY_CALLBACK_SECRET;
+    else process.env.KITOVUPAY_CALLBACK_SECRET = previousCallbackSecret;
   });
 
   const queries = [];
@@ -151,9 +160,53 @@ test('validates a Kitovu student using the direct school, student, and term payl
       term: '1',
       status: 'ACTIVE',
     },
-    webhookUrl: 'https://www.schooldream.co.rw/schooldream/api/kitovu/webhook/preview',
+    webhookUrl: 'https://inoni.rw/api/kitovupay/callback?token=kitovu-callback-test-secret-0123456789',
   });
   assert.deepEqual(queries[1].values, [4, 'SD-DEMO-0040']);
+});
+
+test('requires a configured HTTPS Kitovu payment webhook before querying student data', async (t) => {
+  const previousAuth = process.env.KITOVUPAY_USSD_AUTH;
+  const previousCallbackUrl = process.env.KITOVUPAY_CALLBACK_URL;
+  const previousCallbackSecret = process.env.KITOVUPAY_CALLBACK_SECRET;
+  process.env.KITOVUPAY_USSD_AUTH = 'Bearer kitovu-test-secret';
+  const callbackSecret = 'kitovu-callback-test-secret-0123456789';
+  process.env.KITOVUPAY_CALLBACK_SECRET = callbackSecret;
+  t.after(() => {
+    if (previousAuth === undefined) delete process.env.KITOVUPAY_USSD_AUTH;
+    else process.env.KITOVUPAY_USSD_AUTH = previousAuth;
+    if (previousCallbackUrl === undefined) delete process.env.KITOVUPAY_CALLBACK_URL;
+    else process.env.KITOVUPAY_CALLBACK_URL = previousCallbackUrl;
+    if (previousCallbackSecret === undefined) delete process.env.KITOVUPAY_CALLBACK_SECRET;
+    else process.env.KITOVUPAY_CALLBACK_SECRET = previousCallbackSecret;
+  });
+
+  let queried = false;
+  const handler = createKitovuUssdHandler({
+    pool: { query: async () => { queried = true; throw new Error('an insecure callback must not query student data'); } },
+    runWithSchoolContext: (_context, callback) => callback(),
+    payments: {},
+  });
+  const req = {
+    get(name) { return name.toLowerCase() === 'authorization' ? 'Bearer kitovu-test-secret' : undefined; },
+    body: { schoolId: 'NPS000004', studentNumber: 'SD-DEMO-0040', term: '1' },
+  };
+
+  for (const [callbackUrl, configuredSecret] of [
+    ['', callbackSecret],
+    ['http://inoni.rw/api/kitovupay/callback', callbackSecret],
+    ['https://inoni.rw/api/kitovupay/callback', ''],
+  ]) {
+    process.env.KITOVUPAY_CALLBACK_URL = callbackUrl;
+    process.env.KITOVUPAY_CALLBACK_SECRET = configuredSecret;
+    const res = mockResponse();
+    await handler(req, res);
+
+    assert.equal(res.statusCode, 503);
+    assert.equal(res.body.valid, false);
+    assert.match(res.body.message, /webhook is not configured for HTTPS/i);
+  }
+  assert.equal(queried, false);
 });
 
 test('requires a valid term before looking up a Kitovu student', async (t) => {
