@@ -563,7 +563,10 @@ function createGradingRouter({ pool, requireAuth, authorize, getReportQueue = ()
             return res.status(403).json({ error: 'You cannot view this student report.' });
         }
         const [students] = await pool.query(`SELECT s.id, s.full_name AS fullName, s.admission_number AS admissionNumber,
-                COALESCE(NULLIF(s.photo_key, ''), NULLIF(su.photo_key, '')) AS studentPhoto,
+                COALESCE(NULLIF(s.photo_key, ''), NULLIF(su.photo_key, ''),
+                    (SELECT NULLIF(a.applicant_photo_key, '') FROM applications a
+                        WHERE a.approved_student_id = s.id AND a.school_id = s.school_id
+                        ORDER BY a.id DESC LIMIT 1)) AS studentPhoto,
                 s.class_name AS className, c.id AS classId, ay.id AS academicYearId,
                 ay.name AS academicYear, sch.report_accent_color AS accentColor,
                 sch.school_name AS schoolName, sch.logo_url AS logoUrl,

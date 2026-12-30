@@ -30,6 +30,7 @@ export default function SchoolSignupPage({ onBack }) {
   const [structureStep, setStructureStep] = useState(0);
   const [tvetSector, setTvetSector] = useState('');
   const [submittedSchoolCode, setSubmittedSchoolCode] = useState('');
+  const [submittedPublicSchoolId, setSubmittedPublicSchoolId] = useState('');
   const [state, setState] = useState({ busy: false, error: '', notice: '' });
   const provinces = rwandaLocations.provinces;
   const districts = useMemo(() => rwandaLocations.districts.filter((item) => item.province === form.province).map((item) => item.name), [form.province]);
@@ -135,6 +136,7 @@ export default function SchoolSignupPage({ onBack }) {
       const { data } = await api.post('/public/schools/signup/complete', payload, {
         headers: { Authorization: `Bearer ${registrationToken}`, 'Content-Type': 'multipart/form-data' },
       });
+      setSubmittedPublicSchoolId(data.school.publicSchoolId);
       setSubmittedSchoolCode(data.school.schoolCode);
       setState({ busy: false, error: '', notice: 'Your application has been sent to the platform administrator for review.' });
       setStep(6);
@@ -306,6 +308,7 @@ export default function SchoolSignupPage({ onBack }) {
             <CheckCircle2 className="mx-auto text-emerald-600" size={42} />
             <h2 className="font-display text-xl font-bold">Application submitted</h2>
             <p className="mx-auto max-w-lg text-sm leading-6 text-slate-600">Your school profile is waiting for Super Admin approval. The public school page and director account will become available after approval.</p>
+            <p className="text-xs text-slate-500">School ID: <b className="font-mono text-slate-700">{submittedPublicSchoolId}</b></p>
             <p className="text-xs text-slate-500">Application code: <b className="font-mono text-slate-700">{submittedSchoolCode}</b></p>
           </div>}
 

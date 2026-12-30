@@ -147,7 +147,7 @@ const editableSchoolFields = {
   logoUrl: ['logo_url', 1000],
 };
 
-const schoolSelect = `id, school_name AS "schoolName", school_code AS "schoolCode",
+const schoolSelect = `id, public_school_id AS "publicSchoolId", school_name AS "schoolName", school_code AS "schoolCode",
   registration_number AS "registrationNumber", province, district, sector, cell, village,
   address, email, phone, school_type AS "schoolType", education_levels AS "educationLevels",
   contact_person AS "contactPerson", logo_url AS "logoUrl", status,
@@ -669,13 +669,13 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, st
           const values = [];
           let where = 'WHERE TRUE';
           if (search) {
-            where += ' AND (school.school_name ILIKE ? OR school.school_code ILIKE ? OR school.email ILIKE ?)';
-            values.push(...Array(3).fill(`%${search}%`));
+            where += ' AND (school.school_name ILIKE ? OR school.public_school_id ILIKE ? OR school.school_code ILIKE ? OR school.email ILIKE ?)';
+            values.push(...Array(4).fill(`%${search}%`));
           }
           try {
             const [schools, count] = await Promise.all([
-              pool.query(`SELECT school.id AS "schoolId", school.school_name AS "schoolName",
-                  school.school_code AS "schoolCode", school.email, school.district,
+              pool.query(`SELECT school.id AS "schoolId", school.public_school_id AS "publicSchoolId",
+                  school.school_name AS "schoolName", school.school_code AS "schoolCode", school.email, school.district,
                   policy.limit_bytes AS "limitBytes", policy.price_per_gb AS "pricePerGb",
                   policy.is_active AS "isActive",
                   policy.included_categories AS "includedCategories",
@@ -702,7 +702,7 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, st
           try {
             await refreshStorageSnapshots();
             const [[school]] = await pool.query(`SELECT school.id AS "schoolId",
-                school.school_name AS "schoolName", school.school_code AS "schoolCode",
+                school.public_school_id AS "publicSchoolId", school.school_name AS "schoolName", school.school_code AS "schoolCode",
                 policy.limit_bytes AS "limitBytes", policy.price_per_gb AS "pricePerGb",
                 policy.is_active AS "isActive",
                 policy.included_categories AS "includedCategories",
@@ -1422,7 +1422,7 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, st
     }
     try {
       const [schools, counts] = await Promise.all([
-        pool.query(`SELECT s.id, s.school_name AS "schoolName",
+        pool.query(`SELECT s.id, s.public_school_id AS "publicSchoolId", s.school_name AS "schoolName",
           s.school_code AS "schoolCode", s.email, s.district, s.province, s.status,
           COUNT(DISTINCT d.category_code) FILTER (WHERE d.entry_type = 'class'
             AND d.category_code <> 'other' AND d.status = 'active' AND c.is_active = TRUE) AS categories,
@@ -1433,7 +1433,7 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, st
           LEFT JOIN classes c ON c.id = d.class_id
           LEFT JOIN students student ON student.school_id = c.school_id AND student.class_name = c.name
           ${where}
-          GROUP BY s.id, s.school_name, s.school_code, s.email, s.district, s.province, s.status
+          GROUP BY s.id, s.public_school_id, s.school_name, s.school_code, s.email, s.district, s.province, s.status
           ORDER BY s.school_name LIMIT ? OFFSET ?`, [...values, pageSize, offset]),
         pool.query(`SELECT COUNT(*) AS total FROM schools s ${where}`, values),
       ]);
@@ -1448,7 +1448,7 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, st
     const id = Number(req.params.id);
     if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'A valid school id is required.' });
     try {
-      const [[school]] = await pool.query(`SELECT id, school_name AS "schoolName",
+      const [[school]] = await pool.query(`SELECT id, public_school_id AS "publicSchoolId", school_name AS "schoolName",
         school_code AS "schoolCode", school_type AS "schoolType", education_levels AS "educationLevels",
         status FROM schools WHERE id = ? AND status IN ('active', 'approved', 'pending')`, [id]);
       if (!school) return res.status(404).json({ error: 'School not found.' });
@@ -2125,7 +2125,8 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, st
             FROM finance_rows ${categoryWhere}
             GROUP BY "schoolId"
           )
-          SELECT school.id, school.school_name AS "schoolName", school.school_code AS "schoolCode",
+          SELECT school.id, school.public_school_id AS "publicSchoolId",
+            school.school_name AS "schoolName", school.school_code AS "schoolCode",
             school.district, COALESCE(school_totals."allTimePaid", 0) AS "allTimePaid",
             COALESCE(school_totals."todayPaid", 0) AS "todayPaid",
             COALESCE(school_totals."weekPaid", 0) AS "weekPaid",
@@ -2160,8 +2161,8 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, st
     if (province) { conditions.push('province = ?'); values.push(province); }
     if (district) { conditions.push('district = ?'); values.push(district); }
     if (search) {
-      conditions.push('(school_name ILIKE ? OR school_code ILIKE ? OR email ILIKE ? OR district ILIKE ?)');
-      values.push(...Array(4).fill(`%${search}%`));
+      conditions.push('(school_name ILIKE ? OR public_school_id ILIKE ? OR school_code ILIKE ? OR email ILIKE ? OR district ILIKE ?)');
+      values.push(...Array(5).fill(`%${search}%`));
     }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const orderBy = sort === 'name' ? 'school_name ASC, created_at DESC' : 'created_at DESC, school_name';

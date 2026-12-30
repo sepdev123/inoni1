@@ -611,10 +611,10 @@ function SdmsManagementSection({ mode }) {
     {error && <ErrorBox message={error} onRetry={selectedId ? () => selectSchool(selectedId) : loadSchools} />}
     <div className="grid gap-5 xl:grid-cols-[minmax(260px,.72fr)_minmax(0,1.8fr)]">
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="border-b border-slate-100 p-4"><h3 className="font-display text-sm font-bold">All schools</h3><p className="mt-1 text-[10px] text-slate-500">{number(schoolTotal)} schools · page {schoolPage}</p><label className="relative mt-3 block"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={search} onChange={(event) => { setSearch(event.target.value); setSchoolPage(1); }} placeholder="Search school or code" aria-label="Search schools in SDMS" className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs outline-none focus:border-cyan-600 focus:bg-white" /></label><select aria-label="SDMS rows per page" value={schoolPageSize} onChange={(event) => { setSchoolPageSize(Number(event.target.value)); setSchoolPage(1); }} className="mt-2 h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-600"><option value={5}>5 rows</option><option value={10}>10 rows</option><option value={20}>20 rows</option></select></div>
+        <div className="border-b border-slate-100 p-4"><h3 className="font-display text-sm font-bold">All schools</h3><p className="mt-1 text-[10px] text-slate-500">{number(schoolTotal)} schools · page {schoolPage}</p><label className="relative mt-3 block"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={search} onChange={(event) => { setSearch(event.target.value); setSchoolPage(1); }} placeholder="Search school, School ID or code" aria-label="Search schools in SDMS" className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs outline-none focus:border-cyan-600 focus:bg-white" /></label><select aria-label="SDMS rows per page" value={schoolPageSize} onChange={(event) => { setSchoolPageSize(Number(event.target.value)); setSchoolPage(1); }} className="mt-2 h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-600"><option value={5}>5 rows</option><option value={10}>10 rows</option><option value={20}>20 rows</option></select></div>
         <div className="max-h-[70vh] overflow-y-auto p-2">
           {loading ? <Loading /> : schools.length ? schools.map((school) => <button key={school.id} type="button" onClick={() => selectSchool(school.id)} className={`mb-1 w-full rounded-xl p-3 text-left transition ${String(selectedId) === String(school.id) ? 'bg-cyan-50 ring-1 ring-cyan-200' : 'hover:bg-slate-50'}`}>
-            <span className="flex items-start justify-between gap-2"><span className="min-w-0"><b className="block truncate text-xs text-slate-800">{school.schoolName}</b><small className="mt-1 block truncate text-[10px] text-slate-500">{school.schoolCode} · {school.district || 'District not specified'}</small></span><StatusBadge status={school.status} /></span>
+            <span className="flex items-start justify-between gap-2"><span className="min-w-0"><b className="block truncate text-xs text-slate-800">{school.schoolName}</b><small className="mt-1 block truncate text-[10px] text-slate-500">{school.publicSchoolId} · {school.schoolCode} · {school.district || 'District not specified'}</small></span><StatusBadge status={school.status} /></span>
             <span className="mt-2 flex gap-3 text-[10px] text-slate-500"><span>{number(school.categories)} categories</span><span>{number(school.classes)} classes</span><span>{number(school.students)} students</span></span>
           </button>) : <EmptyState title="No schools found" body="Try another school name or code." />}
         </div>
@@ -622,7 +622,7 @@ function SdmsManagementSection({ mode }) {
       </section>
       <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
         {!detail ? <div className="grid min-h-64 place-items-center text-center"><div><span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-cyan-50 text-cyan-700"><Building2 size={24} /></span><h3 className="mt-4 font-display text-base font-bold">Select a school</h3><p className="mt-1 max-w-sm text-xs leading-5 text-slate-500">Choose a school from the list to review its configured categories, classes, subjects and pending suffixes.</p></div></div> : <>
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4"><div><p className="text-[10px] font-bold uppercase tracking-wider text-cyan-800">Selected school</p><h3 className="mt-1 font-display text-xl font-bold">{detail.school.schoolName}</h3><p className="mt-1 text-xs text-slate-500">{detail.school.schoolCode} · {detail.school.schoolType || 'School type not set'}</p></div><StatusBadge status={detail.school.status} /></div>
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4"><div><p className="text-[10px] font-bold uppercase tracking-wider text-cyan-800">Selected school</p><h3 className="mt-1 font-display text-xl font-bold">{detail.school.schoolName}</h3><p className="mt-1 text-xs text-slate-500">{detail.school.publicSchoolId} · {detail.school.schoolCode} · {detail.school.schoolType || 'School type not set'}</p></div><StatusBadge status={detail.school.status} /></div>
           <div className="mt-4 grid gap-2 sm:grid-cols-3">{[['Categories', new Set((detail.classes || []).filter((item) => item.sdmsStatus === 'active' && item.isActive).map((item) => item.categoryCode)).size], ['Active classes', detail.classes.filter((item) => item.isActive && item.sdmsStatus === 'active').length], ['Pending suffixes', detail.classes.filter((item) => item.sdmsStatus === 'pending').length]].map(([label, value]) => <div key={label} className="rounded-xl bg-slate-50 p-3"><span className="text-[10px] font-semibold text-slate-500">{label}</span><b className="mt-1 block text-lg">{number(value)}</b></div>)}</div>
 
           {editing && configuration && <section className="mt-5 rounded-2xl border border-cyan-100 bg-cyan-50/40 p-4">
@@ -841,7 +841,7 @@ function FinanceSection({ category }) {
       <div className="overflow-x-auto">
         <table className="w-full min-w-[680px] text-left text-xs">
           <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">School</th><th className="px-4 py-3">Today</th><th className="px-4 py-3">This week</th><th className="px-4 py-3">Total collected</th><th className="px-4 py-3">Payments</th></tr></thead>
-          <tbody className="divide-y divide-slate-100">{schools.schools.map((school) => <tr key={school.id} className="hover:bg-slate-50"><td className="px-4 py-3"><p className="font-bold text-slate-800">{school.schoolName}</p><p className="mt-1 text-[10px] text-slate-500">{school.schoolCode} · {school.district || 'District not specified'}</p></td><td className="px-4 py-3 font-semibold">{number(school.todayPaid)} RWF</td><td className="px-4 py-3 font-semibold">{number(school.weekPaid)} RWF</td><td className="px-4 py-3 font-bold text-emerald-800">{number(school.allTimePaid)} RWF</td><td className="px-4 py-3">{number(school.paymentCount)}</td></tr>)}
+          <tbody className="divide-y divide-slate-100">{schools.schools.map((school) => <tr key={school.id} className="hover:bg-slate-50"><td className="px-4 py-3"><p className="font-bold text-slate-800">{school.schoolName}</p><p className="mt-1 text-[10px] text-slate-500">{school.publicSchoolId} · {school.schoolCode} · {school.district || 'District not specified'}</p></td><td className="px-4 py-3 font-semibold">{number(school.todayPaid)} RWF</td><td className="px-4 py-3 font-semibold">{number(school.weekPaid)} RWF</td><td className="px-4 py-3 font-bold text-emerald-800">{number(school.allTimePaid)} RWF</td><td className="px-4 py-3">{number(school.paymentCount)}</td></tr>)}
             {!loading && !schools.schools.length && <tr><td colSpan="5" className="px-4 py-10 text-center text-xs text-slate-500">No schools match this search.</td></tr>}
           </tbody>
         </table>
@@ -1259,7 +1259,7 @@ function SchoolsSection({ applicationsOnly = false }) {
       {loading ? <Loading /> : !data.schools.length ? <EmptyState title="No schools found" body="Try a different search or filter." /> : (
         <div className="overflow-x-auto">
           <table className="w-full min-w-[1000px] text-left text-xs">
-            <thead className="bg-slate-50/80 text-[10px] uppercase tracking-wider text-slate-500"><tr>{['School', 'School code', 'Location', 'Contact', 'Registered', 'Status', 'Actions'].map((heading) => <th key={heading} className="px-4 py-3.5 font-extrabold">{heading}</th>)}</tr></thead>
+            <thead className="bg-slate-50/80 text-[10px] uppercase tracking-wider text-slate-500"><tr>{['School', 'School ID / code', 'Location', 'Contact', 'Registered', 'Status', 'Actions'].map((heading) => <th key={heading} className="px-4 py-3.5 font-extrabold">{heading}</th>)}</tr></thead>
             <tbody className="divide-y divide-slate-100">
               {data.schools.map((school) => <tr key={school.id} className="group transition-colors hover:bg-cyan-50/30">
                 <td className="px-4 py-4">
@@ -1271,7 +1271,7 @@ function SchoolsSection({ applicationsOnly = false }) {
                     </span>
                   </div>
                 </td>
-                <td className="px-4 py-4"><span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-[11px] font-bold text-slate-700">{school.schoolCode}</span></td>
+                <td className="px-4 py-4"><span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-[11px] font-bold text-slate-700">{school.publicSchoolId} · {school.schoolCode}</span></td>
                 <td className="px-4 py-4"><span className="flex items-start gap-1.5 text-slate-600"><MapPin size={14} className="mt-0.5 shrink-0 text-cyan-700" /><span>{[school.district, school.province].filter(Boolean).join(', ') || 'Location not specified'}</span></span></td>
                 <td className="px-4 py-4"><div className="space-y-1.5">{school.email && <span className="flex max-w-[190px] items-center gap-1.5 truncate text-slate-600"><Mail size={13} className="shrink-0 text-slate-400" /><span className="truncate">{school.email}</span></span>}{school.phone && <span className="flex items-center gap-1.5 text-slate-600"><Phone size={13} className="shrink-0 text-slate-400" />{school.phone}</span>}{!school.email && !school.phone && <span className="text-slate-400">No contact details</span>}</div></td>
                 <td className="px-4 py-4"><span className="flex items-center gap-1.5 whitespace-nowrap text-slate-600"><CalendarDays size={13} className="text-slate-400" />{dateTime(school.createdAt)}</span></td>
@@ -1679,6 +1679,7 @@ function SchoolProfileModal({ profile, onClose, onStatusChange, onEdit, onDelete
   const isDeleting = school.status === 'deleting';
   const configuration = schoolStructure?.configuration;
   const schoolFields = [
+    ['School ID', school.publicSchoolId],
     ['School name', school.schoolName],
     ['School code', school.schoolCode],
     ['Registration number', school.registrationNumber],
@@ -1705,7 +1706,7 @@ function SchoolProfileModal({ profile, onClose, onStatusChange, onEdit, onDelete
     <div className="space-y-5">
       <section className="flex flex-wrap items-center gap-4 rounded-2xl bg-gradient-to-r from-[#eff8fb] to-white p-4">
         {school.logoUrl ? <img src={school.logoUrl} alt={`${school.schoolName} logo`} className="h-20 w-20 rounded-xl border border-slate-200 bg-white object-contain p-1" /> : <span className="grid h-20 w-20 place-items-center rounded-xl bg-white text-cyan-800"><Building2 size={30} /></span>}
-        <div className="min-w-0 flex-1"><p className="font-mono text-xs text-slate-500">Application #{school.id} · {school.schoolCode}</p><p className="mt-1 text-sm text-slate-600">{[school.sector, school.district, school.province].filter(Boolean).join(', ') || 'Location not specified'}</p><p className="mt-1 text-xs text-slate-500">Submitted {dateTime(school.createdAt)}</p></div>
+        <div className="min-w-0 flex-1"><p className="font-mono text-xs text-slate-500">{school.publicSchoolId} · {school.schoolCode}</p><p className="mt-1 text-sm text-slate-600">{[school.sector, school.district, school.province].filter(Boolean).join(', ') || 'Location not specified'}</p><p className="mt-1 text-xs text-slate-500">Submitted {dateTime(school.createdAt)}</p></div>
         <StatusBadge status={school.status} />
       </section>
       {isDeleting && <section role="status" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs leading-5 text-rose-900">

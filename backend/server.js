@@ -1014,9 +1014,10 @@ async function createStudentForApplication(connection, application) {
   const passwordHash = await bcrypt.hash(temporaryPassword, 12);
   const schoolId = application.school_id;
   const targetClassName = String(application.desired_class || '').trim() || 'Unassigned';
-  const [userResult] = await connection.query('INSERT INTO users (full_name, username, email, password_hash, role, school_id) VALUES (?, ?, ?, ?, \'student\', ?)', [application.applicant_name, username, email, passwordHash, schoolId]);
+  const applicantPhotoKey = application.applicant_photo_key || null;
+  const [userResult] = await connection.query('INSERT INTO users (full_name, username, email, password_hash, role, school_id, photo_key) VALUES (?, ?, ?, ?, \'student\', ?, ?)', [application.applicant_name, username, email, passwordHash, schoolId, applicantPhotoKey]);
   const qrToken = crypto.randomUUID();
-  const [studentResult] = await connection.query(`INSERT INTO students (user_id, school_id, admission_number, full_name, gender, birthday, academic_year, class_name, parent_phone, qr_token) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [userResult.insertId, schoolId, admissionNumber, application.applicant_name, application.gender || 'other', application.birthday || '2000-01-01', application.academic_year || String(new Date().getFullYear()), targetClassName, application.parent_phone, qrToken]);
+  const [studentResult] = await connection.query(`INSERT INTO students (user_id, school_id, admission_number, full_name, gender, birthday, academic_year, class_name, parent_phone, qr_token, photo_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [userResult.insertId, schoolId, admissionNumber, application.applicant_name, application.gender || 'other', application.birthday || '2000-01-01', application.academic_year || String(new Date().getFullYear()), targetClassName, application.parent_phone, qrToken, applicantPhotoKey]);
   const [[classRow]] = await connection.query('SELECT id FROM classes WHERE name = ? AND academic_year = ? AND school_id = ? AND is_active = TRUE LIMIT 1', [targetClassName, application.academic_year, schoolId]);
   if (classRow) await connection.query('INSERT INTO student_classes (student_id, class_id, school_id, enrolled_at) VALUES (?, ?, ?, CURRENT_DATE) ON CONFLICT (student_id, class_id) DO NOTHING', [studentResult.insertId, classRow.id, schoolId]);
   await connection.query('UPDATE applications SET approved_student_id = ?, temporary_password = ? WHERE id = ?', [studentResult.insertId, temporaryPassword, application.id]);
@@ -1421,7 +1422,7 @@ app.post('/api/public/schools/lookup', allowAuthenticationLookup, async (req, re
 
 app.get('/api/public/schools', async (_req, res) => {
   try {
-    const [rows] = await pool.query(`SELECT id, school_name AS schoolName, school_code AS schoolCode,
+    const [rows] = await pool.query(`SELECT id, public_school_id AS publicSchoolId, school_name AS schoolName, school_code AS schoolCode,
       province, district, sector, phone, email, address, contact_person AS contactPerson,
       logo_url AS logoUrl, about_text AS aboutText, youtube_url AS youtubeUrl,
       instagram_url AS instagramUrl, facebook_url AS facebookUrl, tiktok_url AS tiktokUrl,
@@ -1438,7 +1439,7 @@ app.get('/api/public/schools/:schoolCode', async (req, res) => {
   const schoolCode = String(req.params.schoolCode || '').trim().toUpperCase();
   if (!/^[A-Z0-9-]{1,40}$/.test(schoolCode)) return res.status(400).json({ error: 'A valid school code is required.' });
   try {
-    const [rows] = await pool.query(`SELECT id, school_name AS schoolName, school_code AS schoolCode,
+    const [rows] = await pool.query(`SELECT id, public_school_id AS publicSchoolId, school_name AS schoolName, school_code AS schoolCode,
       province, district, sector, phone, email, address, contact_person AS contactPerson,
       logo_url AS logoUrl, about_text AS aboutText, youtube_url AS youtubeUrl,
       instagram_url AS instagramUrl, facebook_url AS facebookUrl, tiktok_url AS tiktokUrl,
@@ -1649,7 +1650,13 @@ app.post('/api/public/schools/signup/complete', allowAuthenticationLookup, requi
       details.email, address, details.contactPerson, schoolType, JSON.stringify(educationLevels), logoUrl, aboutText, social.youtube.value,
       social.instagram.value, social.facebook.value, social.tiktok.value, photoOneUrl, photoTwoUrl,
     ]);
+    let publicSchoolId;
     await runWithSchoolContext({ schoolId: Number(created.insertId), allowAuthLookup: true }, async () => {
+      const [[createdSchool]] = await connection.query(
+        'SELECT public_school_id AS publicSchoolId FROM schools WHERE id = ?',
+        [created.insertId],
+      );
+      publicSchoolId = createdSchool.publicSchoolId;
       await connection.query(`INSERT INTO sdms (school_id, entry_type, school_type, configuration)
         VALUES (?, 'school', ?, ?::jsonb)`, [created.insertId, schoolType, JSON.stringify(sdmsResult.configuration)]);
       for (const item of buildSdmsClasses(sdmsResult.configuration)) {
@@ -1675,6 +1682,7 @@ app.post('/api/public/schools/signup/complete', allowAuthenticationLookup, requi
     return res.status(201).json({
       school: {
         id: created.insertId,
+        publicSchoolId,
         schoolName: details.schoolName,
         schoolCode,
         email: details.email,
@@ -1709,12 +1717,12 @@ app.post('/api/public/schools/signup/complete', allowAuthenticationLookup, requi
 app.get('/api/schools', requireAuth, async (req, res) => {
   try {
     if (isPlatformAdminRole(req.user.role)) {
-      const [rows] = await pool.query('SELECT id, school_name AS schoolName, school_code AS schoolCode, logo_url AS logoUrl, registration_number AS registrationNumber, province, district, sector, phone, email, address, status, created_at AS createdAt, updated_at AS updatedAt FROM schools ORDER BY school_name');
+      const [rows] = await pool.query('SELECT id, public_school_id AS publicSchoolId, school_name AS schoolName, school_code AS schoolCode, logo_url AS logoUrl, registration_number AS registrationNumber, province, district, sector, phone, email, address, status, created_at AS createdAt, updated_at AS updatedAt FROM schools ORDER BY school_name');
       return res.json({ schools: rows });
     }
     const schoolId = getEffectiveSchoolId(req.user);
     if (!schoolId) return res.status(403).json({ error: 'This account is not assigned to a school.' });
-    const [rows] = await pool.query('SELECT id, school_name AS schoolName, school_code AS schoolCode, logo_url AS logoUrl, registration_number AS registrationNumber, province, district, sector, phone, email, address, status, created_at AS createdAt, updated_at AS updatedAt FROM schools WHERE id = ? ORDER BY school_name', [schoolId]);
+    const [rows] = await pool.query('SELECT id, public_school_id AS publicSchoolId, school_name AS schoolName, school_code AS schoolCode, logo_url AS logoUrl, registration_number AS registrationNumber, province, district, sector, phone, email, address, status, created_at AS createdAt, updated_at AS updatedAt FROM schools WHERE id = ? ORDER BY school_name', [schoolId]);
     return res.json({ schools: rows });
   } catch (error) {
     console.error('GET /api/schools failed:', error);
@@ -1743,7 +1751,7 @@ app.post('/api/schools', requireAuth, authorize('super_admin'), async (req, res)
       'INSERT INTO schools (school_name, school_code, registration_number, province, district, sector, phone, email, address, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [payload.schoolName, payload.schoolCode, payload.registrationNumber, payload.province, payload.district, payload.sector, payload.phone, payload.email, payload.address, payload.status]
     );
-    const [[school]] = await pool.query('SELECT id, school_name AS schoolName, school_code AS schoolCode, registration_number AS registrationNumber, province, district, sector, phone, email, address, status, created_at AS createdAt, updated_at AS updatedAt FROM schools WHERE id = ?', [result.insertId]);
+    const [[school]] = await pool.query('SELECT id, public_school_id AS publicSchoolId, school_name AS schoolName, school_code AS schoolCode, registration_number AS registrationNumber, province, district, sector, phone, email, address, status, created_at AS createdAt, updated_at AS updatedAt FROM schools WHERE id = ?', [result.insertId]);
     return res.status(201).json({ school, message: 'School created.' });
   } catch (error) {
     if (error.code === '23505' || error.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'A school with this code or registration number already exists.' });
@@ -1781,7 +1789,7 @@ app.patch('/api/schools/:id', requireAuth, authorize('super_admin'), async (req,
   try {
     const [result] = await pool.query(`UPDATE schools SET ${updates.join(', ')} WHERE id = ?`, values);
     if (!result.affectedRows) return res.status(404).json({ error: 'School not found.' });
-    const [[school]] = await pool.query('SELECT id, school_name AS schoolName, school_code AS schoolCode, registration_number AS registrationNumber, province, district, sector, phone, email, address, status, created_at AS createdAt, updated_at AS updatedAt FROM schools WHERE id = ?', [schoolId]);
+    const [[school]] = await pool.query('SELECT id, public_school_id AS publicSchoolId, school_name AS schoolName, school_code AS schoolCode, registration_number AS registrationNumber, province, district, sector, phone, email, address, status, created_at AS createdAt, updated_at AS updatedAt FROM schools WHERE id = ?', [schoolId]);
     return res.json({ school, message: 'School updated.' });
   } catch (error) {
     console.error('PATCH /api/schools failed:', error);
@@ -8653,7 +8661,7 @@ app.post('/api/parents/link', requireAuth, authorize('school_admin', 'school_dir
       if (password.length < 8) { await connection.rollback(); return res.status(400).json({ error: 'A password of at least 8 characters is required for a new parent account.' }); }
       const passwordHash = await bcrypt.hash(password, 12);
       const username = `parent-${crypto.randomInt(100000, 1000000)}`;
-      const accountEmail = email || username + '@phone.parent.local';
+      const accountEmail = email || `${username}@phone.parent.local`;
       const [created] = await connection.query('INSERT INTO users (full_name, username, email, phone, password_hash, role, school_id) VALUES (?, ?, ?, ?, ?, \'parent\', ?) RETURNING id', [fullName, username, accountEmail, phone || null, passwordHash, schoolId]);
       parentId = created.insertId || created.rows?.[0]?.id;
       await connection.query(`INSERT INTO parent_profiles (user_id, gender, province, district, sector, cell, village, national_id)

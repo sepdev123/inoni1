@@ -78,7 +78,10 @@ async function generateClassReports({ pool, s3, bucket, qrSecret, jobData }) {
         ? 'r.annual_average AS resultAverage, r.annual_rank AS resultRank, r.outcome, r.created_at AS processedAt'
         : 'r.average AS resultAverage, r.rank AS resultRank, r.total_marks AS totalMarks, r.approved_by AS approvedBy, r.approved_at AS approvedAt';
     const [students] = await pool.query(`SELECT s.id, s.full_name AS fullName, s.admission_number AS admissionNumber,
-            COALESCE(NULLIF(s.photo_key, ''), NULLIF(su.photo_key, '')) AS photoKey,
+            COALESCE(NULLIF(s.photo_key, ''), NULLIF(su.photo_key, ''),
+                (SELECT NULLIF(a.applicant_photo_key, '') FROM applications a
+                    WHERE a.approved_student_id = s.id AND a.school_id = s.school_id
+                    ORDER BY a.id DESC LIMIT 1)) AS photoKey,
             ${resultColumns}
         FROM ${resultTable} r
         JOIN students s ON s.id = r.student_id AND s.school_id = r.school_id

@@ -50,7 +50,7 @@ export default function WelcomePortalPage({ onOpenSchool, onAddSchool, onLogin, 
   const filteredSchools = schools.filter((school) => {
     const query = schoolSearch.trim().toLowerCase();
     if (!query) return true;
-    const haystack = [school.schoolName, school.schoolCode, school.district, school.province, school.sector].filter(Boolean).join(' ').toLowerCase();
+    const haystack = [school.schoolName, school.publicSchoolId, school.schoolCode, school.district, school.province, school.sector].filter(Boolean).join(' ').toLowerCase();
     return haystack.includes(query);
   });
 
@@ -119,7 +119,7 @@ export default function WelcomePortalPage({ onOpenSchool, onAddSchool, onLogin, 
               <label className="relative mb-6 block">
                 <span className="sr-only">Search schools</span>
                 <Search className="pointer-events-none absolute left-5 top-1/2 -translate-y-1/2 text-slate-400" size={22} />
-                <input value={schoolSearch} onChange={(event) => setSchoolSearch(event.target.value)} placeholder="Search by school name, district or province" className="w-full rounded-[18px] border border-[#bfd5e4] bg-[#f6f9fb] py-4 pl-12 pr-4 text-lg text-slate-700 outline-none placeholder:text-slate-400 focus:border-sky-300 focus:ring-4 focus:ring-cyan-100" />
+                <input value={schoolSearch} onChange={(event) => setSchoolSearch(event.target.value)} placeholder="Search by school name, School ID, district or province" className="w-full rounded-[18px] border border-[#bfd5e4] bg-[#f6f9fb] py-4 pl-12 pr-4 text-lg text-slate-700 outline-none placeholder:text-slate-400 focus:border-sky-300 focus:ring-4 focus:ring-cyan-100" />
               </label>
 
               {schoolLoading ? (
@@ -134,7 +134,7 @@ export default function WelcomePortalPage({ onOpenSchool, onAddSchool, onLogin, 
                         </div>
                         <div className="min-w-0">
                           <p className="truncate font-display text-lg font-bold text-slate-800">{school.schoolName}</p>
-                          <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500">{school.schoolCode}</p>
+                          <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500">{school.publicSchoolId} · {school.schoolCode}</p>
                         </div>
                       </div>
                       <div className="flex flex-1 flex-col gap-3 p-4">
@@ -163,7 +163,7 @@ export default function WelcomePortalPage({ onOpenSchool, onAddSchool, onLogin, 
                   </div>
                   <div>
                     <p className="font-display text-xl font-bold text-slate-800">{selectedSchool.schoolName}</p>
-                    <p className="text-xs uppercase tracking-[0.18em] text-slate-500">{selectedSchool.schoolCode}</p>
+                    <p className="text-xs uppercase tracking-[0.18em] text-slate-500">{selectedSchool.publicSchoolId} · {selectedSchool.schoolCode}</p>
                   </div>
                 </div>
                 <button type="button" onClick={() => setSelectedSchool(null)} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100">Back to schools</button>

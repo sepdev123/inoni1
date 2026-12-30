@@ -101,6 +101,88 @@ test('rejects unauthorized and unconfigured Kitovu callback requests before data
   assert.equal(unconfigured.statusCode, 503);
 });
 
+test('validates a Kitovu student using the direct school, student, and term payload', async (t) => {
+  const previousAuth = process.env.KITOVUPAY_USSD_AUTH;
+  process.env.KITOVUPAY_USSD_AUTH = 'Bearer kitovu-test-secret';
+  t.after(() => {
+    if (previousAuth === undefined) delete process.env.KITOVUPAY_USSD_AUTH;
+    else process.env.KITOVUPAY_USSD_AUTH = previousAuth;
+  });
+
+  const queries = [];
+  const handler = createKitovuUssdHandler({
+    pool: {
+      query: async (sql, values) => {
+        queries.push({ sql, values });
+        if (sql.includes('FROM schools') && sql.includes('public_school_id')) {
+          return [[{ id: 4, publicSchoolId: 'NPS000004', name: 'Demo School Academy' }]];
+        }
+        if (sql.includes('FROM students student')) {
+          return [[{
+            admissionNumber: 'SD-DEMO-0040',
+            fullName: 'Keza Kamanzi',
+            className: 'L3-ICT LEVEL 3 ICT',
+            status: 'active',
+            schoolName: 'Demo School Academy',
+          }]];
+        }
+        throw new Error(`Unexpected Kitovu validation query: ${sql}`);
+      },
+    },
+    runWithSchoolContext: (_context, callback) => callback(),
+    payments: {},
+  });
+  const req = {
+    get(name) { return name.toLowerCase() === 'authorization' ? 'Bearer kitovu-test-secret' : undefined; },
+    body: { schoolId: 'NPS000004', studentNumber: 'SD-DEMO-0040', term: '1' },
+  };
+  const res = mockResponse();
+
+  await handler(req, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body, {
+    valid: true,
+    student: {
+      studentNumber: 'SD-DEMO-0040',
+      fullName: 'Keza Kamanzi',
+      class: 'L3-ICT LEVEL 3 ICT',
+      schoolName: 'Demo School Academy',
+      term: '1',
+      status: 'ACTIVE',
+    },
+    webhookUrl: 'https://www.schooldream.co.rw/schooldream/api/kitovu/webhook/preview',
+  });
+  assert.deepEqual(queries[1].values, [4, 'SD-DEMO-0040']);
+});
+
+test('requires a valid term before looking up a Kitovu student', async (t) => {
+  const previousAuth = process.env.KITOVUPAY_USSD_AUTH;
+  process.env.KITOVUPAY_USSD_AUTH = 'Bearer kitovu-test-secret';
+  t.after(() => {
+    if (previousAuth === undefined) delete process.env.KITOVUPAY_USSD_AUTH;
+    else process.env.KITOVUPAY_USSD_AUTH = previousAuth;
+  });
+
+  let queried = false;
+  const handler = createKitovuUssdHandler({
+    pool: { query: async () => { queried = true; throw new Error('invalid term must not query'); } },
+    runWithSchoolContext: (_context, callback) => callback(),
+    payments: {},
+  });
+  const req = {
+    get(name) { return name.toLowerCase() === 'authorization' ? 'Bearer kitovu-test-secret' : undefined; },
+    body: { schoolId: 'NPS000004', studentNumber: 'SD-DEMO-0040', term: '4' },
+  };
+  const res = mockResponse();
+
+  await handler(req, res);
+
+  assert.equal(res.statusCode, 400);
+  assert.equal(res.body.valid, false);
+  assert.equal(queried, false);
+});
+
 test('disables the Kitovu callback before it accesses session data', async (t) => {
   const previousAuth = process.env.KITOVUPAY_USSD_AUTH;
   process.env.KITOVUPAY_USSD_AUTH = 'Bearer kitovu-test-secret';
@@ -163,7 +245,7 @@ test('asks for the student admission number on a new Kitovu school session', asy
 
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.continueSession, true);
-  assert.match(res.body.message, /admission number/i);
+  assert.match(res.body.message, /School ID/i);
   assert.doesNotMatch(res.body.message, /Attendance|Pocket money|Transport/);
 });
 
@@ -181,11 +263,20 @@ test('starts a Kitovu school-fees checkout for the session phone', async (t) => 
     sessions,
     pool: {
       query: async (sql) => {
+        if (sql.includes('FROM schools') && sql.includes('public_school_id')) return [[{
+          id: 4,
+          publicSchoolId: 'NPS000004',
+          name: 'Test Academy',
+        }]];
         if (sql.includes('FROM parent_students link')) return [[{ phone: '0781234567' }]];
         if (sql.includes('FROM students student')) return [[{
           id: 17,
           schoolId: 4,
           fullName: 'Test Student',
+          admissionNumber: 'STU-17',
+          className: 'Senior 1',
+          schoolName: 'Test Academy',
+          status: 'active',
           parentPhone: null,
         }]];
         throw new Error('Unexpected query');
@@ -217,8 +308,25 @@ test('starts a Kitovu school-fees checkout for the session phone', async (t) => 
   };
 
   await send('', true);
+  await send('NPS000004');
   const studentResponse = await send('STU-17');
-  assert.match(studentResponse.body.message, /Unpaid school fees: 250,000 RWF/);
+  assert.match(studentResponse.body.message, /academic term/i);
+  const termResult = await send('1');
+  assert.equal(termResult.body.valid, true);
+  assert.deepEqual(termResult.body.student, {
+    'student admition': 'STU-17',
+    'student Name': 'Test Student',
+    admissionNumber: 'STU-17',
+    studentName: 'Test Student',
+    class: 'Senior 1',
+    schoolName: 'Test Academy',
+    term: '1',
+    academicTerm: 'TERM_1',
+    status: 'ACTIVE',
+  });
+  assert.equal(termResult.body.unpaidAmount, 250000);
+  assert.equal(termResult.body.currency, 'RWF');
+  assert.match(termResult.body.message, /Unpaid school fees: 250,000 RWF/);
   await send('1');
   const finalResponse = await send('50000');
 
@@ -244,11 +352,20 @@ test('allows an unregistered payer to pay without revealing the fee balance', as
     sessions: new Map(),
     pool: {
       query: async (sql) => {
+        if (sql.includes('FROM schools') && sql.includes('public_school_id')) return [[{
+          id: 4,
+          publicSchoolId: 'NPS000004',
+          name: 'Test Academy',
+        }]];
         if (sql.includes('FROM parent_students link')) return [[{ phone: '0780000000' }]];
         if (sql.includes('FROM students student')) return [[{
           id: 17,
           schoolId: 4,
           fullName: 'Test Student',
+          admissionNumber: 'STU-17',
+          className: 'Senior 1',
+          schoolName: 'Test Academy',
+          status: 'active',
           parentPhone: '0780000000',
         }]];
         throw new Error('Unexpected query');
@@ -283,11 +400,14 @@ test('allows an unregistered payer to pay without revealing the fee balance', as
   };
 
   await send('', true);
+  await send('NPS000004');
   const response = await send('STU-17');
-  assert.equal(response.body.continueSession, true);
-  assert.match(response.body.message, /Test Student/);
-  assert.match(response.body.message, /registered parent\/guardian phone numbers only/);
-  assert.doesNotMatch(response.body.message, /Unpaid school fees|250,000|Future credit/);
+  assert.match(response.body.message, /academic term/i);
+  const termResponse = await send('1');
+  assert.equal(termResponse.body.continueSession, true);
+  assert.match(termResponse.body.message, /Test Student/);
+  assert.match(termResponse.body.message, /registered parent\/guardian phone numbers only/);
+  assert.doesNotMatch(termResponse.body.message, /Unpaid school fees|250,000|Future credit/);
   assert.equal(balanceLookupCalled, false);
 
   await send('1');

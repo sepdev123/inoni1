@@ -232,3 +232,51 @@ test('super admins select a school explicitly rather than inheriting their accou
     assert.equal(res.statusCode, 200);
     assert.equal(calls[0].values[0], 9);
 });
+
+test('report-card data falls back to the linked application photo', async () => {
+    const calls = [];
+    const pool = {
+        async query(sql) {
+            calls.push(sql);
+            if (sql.includes('SELECT id FROM schools WHERE id')) return [[{ id: 7 }]];
+            if (sql.includes('SELECT 1 FROM students WHERE id')) return [[{ one: 1 }]];
+            if (sql.includes('FROM students s') && sql.includes('JOIN student_classes sc')) {
+                return [[{
+                    id: 11,
+                    fullName: 'Student One',
+                    studentPhoto: '/uploads/student.jpg',
+                    classId: 5,
+                }]];
+            }
+            if (sql.includes('FROM term_results')) return [[]];
+            if (sql.includes('FROM annual_results')) return [[]];
+            if (sql.includes('FROM assessments')) return [[]];
+            if (sql.includes('FROM academic_report_cards')) return [[]];
+            throw new Error(`Unexpected report-card query: ${sql}`);
+        },
+    };
+    const router = createGradingRouter({
+        pool,
+        requireAuth: (_req, _res, next) => next(),
+        authorize: () => (_req, _res, next) => next(),
+    });
+    const route = router.stack.find((layer) => layer.route?.path === '/report-card/:studentId');
+    const handler = route.route.stack[0].handle;
+    const req = {
+        user: { role: 'dos', schoolId: 7 },
+        headers: {},
+        query: { academicYearId: '2' },
+        params: { studentId: '11' },
+    };
+    const res = {
+        statusCode: 200,
+        status(code) { this.statusCode = code; return this; },
+        json(body) { this.body = body; return this; },
+    };
+
+    await handler(req, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.student.studentPhoto, '/uploads/student.jpg');
+    assert.match(calls.find((sql) => sql.includes('JOIN student_classes sc')), /a\.applicant_photo_key/);
+});

@@ -1,4 +1,5 @@
 const crypto = require('node:crypto');
+const KITOVU_STUDENT_WEBHOOK_URL = 'https://www.schooldream.co.rw/schooldream/api/kitovu/webhook/preview';
 
 function normalizePhoneNumber(value) {
   const phone = String(value || '').trim().replace(/[\s()-]/g, '');
@@ -102,6 +103,60 @@ function createKitovuUssdHandler({
       return res.status(200).json({ continueSession: false });
     }
 
+    if (['schoolId', 'studentNumber', 'term'].some((field) => Object.prototype.hasOwnProperty.call(body, field))) {
+      try {
+        if (!await isEnabled()) {
+          return res.status(503).json({ valid: false, message: 'Kitovu student validation is disabled.' });
+        }
+        const schoolId = typeof body.schoolId === 'string' || typeof body.schoolId === 'number'
+          ? String(body.schoolId).trim()
+          : '';
+        const studentNumber = typeof body.studentNumber === 'string' ? body.studentNumber.trim() : '';
+        const term = normalizeAcademicTerm(body.term);
+        if (!schoolId || !studentNumber || !body.term) {
+          return res.status(400).json({
+            valid: false,
+            message: 'schoolId, studentNumber, and term are required.',
+          });
+        }
+        if (!/^[A-Za-z0-9/-]{1,40}$/.test(studentNumber) || !term) {
+          return res.status(400).json({
+            valid: false,
+            message: 'Enter a valid studentNumber and academic term (1, 2, or 3).',
+          });
+        }
+        const school = await resolveSchool({ pool, runWithSchoolContext, schoolId });
+        if (!school) return res.json({ valid: false });
+
+        const student = await resolveKitovuValidationStudent({
+          pool,
+          runWithSchoolContext,
+          schoolId: school.id,
+          studentNumber,
+        });
+        if (!student) return res.json({ valid: false });
+
+        return res.json({
+          valid: true,
+          student: {
+            studentNumber: student.admissionNumber,
+            fullName: student.fullName,
+            class: student.className,
+            schoolName: student.schoolName,
+            term: term.replace('TERM_', ''),
+            status: normalizeStudentStatus(student.status),
+          },
+          webhookUrl: KITOVU_STUDENT_WEBHOOK_URL,
+        });
+      } catch (error) {
+        console.error(`[Kitovu student validation] Request failed: ${error.message}`);
+        return res.status(503).json({
+          valid: false,
+          message: 'Unable to validate this student right now.',
+        });
+      }
+    }
+
     const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
     const msisdn = typeof body.msisdn === 'string' ? body.msisdn.trim() : '';
     const input = typeof body.input === 'string' ? body.input.trim() : '';
@@ -125,10 +180,10 @@ function createKitovuUssdHandler({
         ? sessions.get(sessionId)
         : await getSessionState({ pool, runWithSchoolContext, sessionId });
       if (body.isNewSession || !state) {
-        state = { step: 'admission', phoneNumber };
+        state = { step: 'school', phoneNumber };
         await saveSessionState({ pool, runWithSchoolContext, sessions, sessionId, msisdn, state });
         return res.json({
-          message: 'Enter the student admission number:',
+          message: 'Enter the School ID (e.g. NPS000001):',
           continueSession: true,
         });
       }
@@ -141,6 +196,23 @@ function createKitovuUssdHandler({
         });
       }
 
+      if (state.step === 'school') {
+        const school = await resolveSchool({ pool, runWithSchoolContext, schoolId: input });
+        if (!school) {
+          return res.json({
+            message: 'Enter a valid School ID (e.g. NPS000001):',
+            continueSession: true,
+          });
+        }
+        state.school = school;
+        state.step = 'admission';
+        await saveSessionState({ pool, runWithSchoolContext, sessions, sessionId, msisdn, state });
+        return res.json({
+          message: `${school.name}\nEnter the student admission number:`,
+          continueSession: true,
+        });
+      }
+
       if (state.step === 'admission') {
         if (!/^[A-Za-z0-9/-]{1,40}$/.test(input)) {
           return res.json({ message: 'Enter a valid student admission number:', continueSession: true });
@@ -148,35 +220,71 @@ function createKitovuUssdHandler({
         const student = await resolveStudent({
           pool,
           runWithSchoolContext,
+          schoolId: state.school.id,
           admissionNumber: input,
           callerPhone: phoneNumber,
         });
         if (!student) {
-          await deleteSessionState({ pool, runWithSchoolContext, sessions, sessionId });
           return res.json({
-            message: 'The student could not be found. Check the admission number or contact the school.',
-            continueSession: false,
+            message: 'The student could not be found in this school. Enter a valid admission number:',
+            continueSession: true,
           });
-        }
-        let balance = null;
-        if (student.canViewBalance) {
-          balance = await runWithSchoolContext(
-            { schoolId: Number(student.schoolId), authenticated: false },
-            () => payments.getUssdBalance(student, Number(student.schoolId), 'school-fees'),
-          );
         }
         state.student = {
           id: student.id,
           schoolId: student.schoolId,
           fullName: student.fullName,
+          admissionNumber: student.admissionNumber,
+          className: student.className,
+          schoolName: student.schoolName,
+          status: student.status,
+          canViewBalance: student.canViewBalance,
         };
+        state.step = 'term';
+        await saveSessionState({ pool, runWithSchoolContext, sessions, sessionId, msisdn, state });
+        return res.json({
+          message: `${student.fullName}\nEnter academic term (1, 2, or 3):`,
+          continueSession: true,
+        });
+      }
+
+      if (state.step === 'term') {
+        const term = normalizeAcademicTerm(input);
+        if (!term) {
+          return res.json({
+            message: 'Enter academic term (1, 2, or 3):',
+            continueSession: true,
+          });
+        }
+        let balance = null;
+        if (state.student.canViewBalance) {
+          balance = await runWithSchoolContext(
+            { schoolId: Number(state.student.schoolId), authenticated: false },
+            () => payments.getUssdBalance(state.student, Number(state.student.schoolId), 'school-fees'),
+          );
+        }
+        state.term = term;
         state.step = 'confirm';
         await saveSessionState({ pool, runWithSchoolContext, sessions, sessionId, msisdn, state });
         const balanceMessage = balance
           ? `Unpaid school fees: ${money(balance.unpaid)} RWF\nFuture credit: ${money(balance.credit)} RWF`
           : 'Balance is available to registered parent/guardian phone numbers only.';
         return res.json({
-          message: `${student.fullName}\n${balanceMessage}\n1. Continue payment\n0. Exit`,
+          valid: true,
+          student: {
+            'student admition': state.student.admissionNumber,
+            'student Name': state.student.fullName,
+            admissionNumber: state.student.admissionNumber,
+            studentName: state.student.fullName,
+            class: state.student.className,
+            schoolName: state.student.schoolName,
+            term: term.replace('TERM_', ''),
+            academicTerm: term,
+            status: normalizeStudentStatus(state.student.status),
+          },
+          unpaidAmount: balance ? Number(balance.unpaid || 0) : null,
+          currency: 'RWF',
+          message: `${state.student.fullName}\nAdmission: ${state.student.admissionNumber}\nClass: ${state.student.className || 'Not set'}\nTerm: ${term.replace('TERM_', '')}\n${balanceMessage}\n1. Continue payment\n0. Exit`,
           continueSession: true,
         });
       }
@@ -250,16 +358,64 @@ function createKitovuUssdHandler({
   };
 }
 
-async function resolveStudent({ pool, runWithSchoolContext, admissionNumber, callerPhone }) {
+async function resolveSchool({ pool, runWithSchoolContext, schoolId }) {
+  const identifier = String(schoolId || '').trim().toUpperCase();
+  if (!identifier) return null;
+  const numericId = /^\d+$/.test(identifier) ? Number(identifier) : null;
+  const [rows] = await runWithSchoolContext({ platformAdmin: true }, () => pool.query(`
+    SELECT id, public_school_id AS "publicSchoolId", school_name AS name
+    FROM schools
+    WHERE status = 'active'
+      AND (UPPER(public_school_id) = ? OR (?::INTEGER IS NOT NULL AND id = ?))
+    LIMIT 1`,
+  [identifier, numericId, numericId]));
+  const school = rows?.[0];
+  if (!school) return null;
+  return { id: Number(school.id), publicSchoolId: school.publicSchoolId, name: school.name };
+}
+
+function normalizeAcademicTerm(value) {
+  const term = String(value || '').trim().toUpperCase();
+  if (term === '1' || term === 'TERM_1') return 'TERM_1';
+  if (term === '2' || term === 'TERM_2') return 'TERM_2';
+  if (term === '3' || term === 'TERM_3') return 'TERM_3';
+  return null;
+}
+
+function normalizeStudentStatus(value) {
+  const status = String(value || '').trim().toUpperCase();
+  if (status === 'ACTIVE') return 'ACTIVE';
+  if (status === 'GRADUATED') return 'GRADUATED';
+  if (status === 'SUSPENDED' || status === 'INACTIVE') return 'SUSPENDED';
+  return status || 'SUSPENDED';
+}
+
+async function resolveKitovuValidationStudent({ pool, runWithSchoolContext, schoolId, studentNumber }) {
   const [students] = await runWithSchoolContext({ platformAdmin: true }, () => pool.query(`
-    SELECT student.id, student.school_id AS schoolId,
-      student.full_name AS fullName, student.parent_phone AS parentPhone
+    SELECT student.admission_number AS admissionNumber,
+      student.full_name AS fullName, student.class_name AS className,
+      student.status, school.school_name AS schoolName
     FROM students student
     JOIN schools school ON school.id = student.school_id
-    WHERE student.status = 'active' AND school.status = 'active'
+    WHERE student.school_id = ? AND school.status = 'active'
+      AND student.admission_number = ?
+    LIMIT 1`,
+  [schoolId, studentNumber]));
+  return students?.[0] || null;
+}
+
+async function resolveStudent({ pool, runWithSchoolContext, schoolId, admissionNumber, callerPhone }) {
+  const [students] = await runWithSchoolContext({ platformAdmin: true }, () => pool.query(`
+    SELECT student.id, student.school_id AS schoolId,
+      student.admission_number AS admissionNumber, student.full_name AS fullName,
+      student.class_name AS className, student.parent_phone AS parentPhone,
+      student.status, school.school_name AS schoolName
+    FROM students student
+    JOIN schools school ON school.id = student.school_id
+    WHERE student.school_id = ? AND student.status = 'active' AND school.status = 'active'
       AND student.admission_number = ?
     ORDER BY school.id LIMIT 2`,
-  [admissionNumber]));
+  [schoolId, admissionNumber]));
   if (!students?.length || students.length !== 1) return null;
   const student = students[0];
   const registeredPhones = new Set();
@@ -285,6 +441,10 @@ async function resolveStudent({ pool, runWithSchoolContext, admissionNumber, cal
     id: student.id,
     schoolId: student.schoolId,
     fullName: student.fullName,
+    admissionNumber: student.admissionNumber,
+    className: student.className,
+    schoolName: student.schoolName,
+    status: student.status,
     canViewBalance,
   };
 }
@@ -297,5 +457,6 @@ module.exports = {
   createKitovuUssdHandler,
   isKitovuUssdEnabled,
   normalizePhoneNumber,
+  normalizeAcademicTerm,
   matchesAuthorization,
 };
