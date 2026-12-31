@@ -8,8 +8,11 @@ const bcrypt = require('bcryptjs');
 const { normalizeSdmsConfiguration, buildSdmsClasses } = require('./sdmsStructure');
 const { createSchoolSettlementRouter } = require('./schoolSettlementRoutes');
 const {
+  KITOVU_MERCHANT_ID_SETTING,
   KITOVU_USSD_AUTH_SETTING,
+  encryptKitovuMerchantId,
   encryptKitovuUssdAuthorization,
+  getKitovuMerchantId,
   getKitovuUssdAuthorization,
 } = require('./kitovuUssdSecrets');
 const {
@@ -2826,6 +2829,48 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, st
     }
   });
 
+  router.get('/integrations/kitovu-merchant-id', async (_req, res) => {
+    try {
+      const merchantId = await getKitovuMerchantId({ pool });
+      return res.json({
+        configured: Boolean(merchantId),
+        maskedMerchantId: merchantId
+          ? `${'*'.repeat(Math.max(4, merchantId.length - 4))}${merchantId.slice(-4)}`
+          : null,
+      });
+    } catch (error) {
+      console.error('GET /api/platform-admin/integrations/kitovu-merchant-id failed:', error);
+      return res.status(503).json({ error: 'Unable to load Kitovu Merchant ID status.' });
+    }
+  });
+
+  router.patch('/integrations/kitovu-merchant-id', async (req, res) => {
+    const merchantId = typeof req.body?.merchantId === 'string' ? req.body.merchantId.trim() : '';
+    if (!merchantId || merchantId.length > 256 || /[\r\n]/.test(merchantId)) {
+      return res.status(400).json({ error: 'Enter a valid Kitovu Merchant ID of at most 256 characters.' });
+    }
+    if (req.body.confirmation !== 'UPDATE') {
+      return res.status(400).json({ error: 'Confirm the system-wide Merchant ID change by entering UPDATE.' });
+    }
+    try {
+      const encrypted = encryptKitovuMerchantId(merchantId);
+      await pool.query(`INSERT INTO platform_settings (setting_key, setting_value, updated_by, updated_at)
+        VALUES (?, ?::JSONB, ?, NOW())
+        ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value,
+          updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+      [KITOVU_MERCHANT_ID_SETTING, JSON.stringify(encrypted), req.user.sub]);
+      await audit(req, 'kitovu_merchant_id_updated', 'api_integration', 'kitovu-merchant-id');
+      return res.json({
+        configured: true,
+        maskedMerchantId: `${'*'.repeat(Math.max(4, merchantId.length - 4))}${merchantId.slice(-4)}`,
+        message: 'Kitovu Merchant ID updated.',
+      });
+    } catch (error) {
+      console.error('PATCH /api/platform-admin/integrations/kitovu-merchant-id failed:', error);
+      return res.status(503).json({ error: 'Unable to update Kitovu Merchant ID.' });
+    }
+  });
+
   router.get('/integrations/kitovu-ussd', async (_req, res) => {
     try {
       const [settingResult, totalsResult, dailyResult] = await Promise.all([
@@ -2935,8 +2980,8 @@ function createPlatformAdminRouter(pool, requireAuth, sendNotificationToUser, st
     try {
       const [rows] = await pool.query(`SELECT setting_key AS key, setting_value AS value, updated_at AS "updatedAt"
         FROM platform_settings
-        WHERE setting_key <> ?
-        ORDER BY setting_key`, [KITOVU_USSD_AUTH_SETTING]);
+        WHERE setting_key NOT IN (?, ?)
+        ORDER BY setting_key`, [KITOVU_USSD_AUTH_SETTING, KITOVU_MERCHANT_ID_SETTING]);
       return res.json({ settings: Object.fromEntries(rows.map((row) => [row.key, row.value])) });
     } catch (error) {
       console.error('GET /api/platform-admin/settings failed:', error);

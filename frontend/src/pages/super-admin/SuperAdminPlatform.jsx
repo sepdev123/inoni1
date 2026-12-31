@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, ArrowRightLeft, Banknote, Bell, BookOpen, Building2, Cable, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, CircleDollarSign, ClipboardCheck, CreditCard, Eye, FileBarChart2, FileText, GraduationCap, HardDrive, History, LayoutDashboard, Layers3, LogOut, Mail, MapPin, Menu, Newspaper, Pencil, PieChart, Phone, Plus, RefreshCw, RotateCcw, Search, Settings2, Shield, SlidersHorizontal, UserRound, Users, X } from 'lucide-react';
+import { Activity, ArrowRightLeft, Banknote, Bell, BookOpen, Building2, Cable, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, CircleDollarSign, ClipboardCheck, CreditCard, Eye, FileBarChart2, FileText, GraduationCap, HardDrive, History, KeyRound, LayoutDashboard, Layers3, LogOut, Mail, MapPin, Menu, Newspaper, Pencil, PieChart, Phone, Plus, RefreshCw, RotateCcw, Search, Settings2, Shield, SlidersHorizontal, UserRound, Users, X } from 'lucide-react';
 import BrandLogo from '../../components/BrandLogo';
 import OverviewMetricCard from '../../components/OverviewMetricCard';
 import ChartPair from '../../components/ChartPair';
@@ -7,6 +7,7 @@ import api from '../../lib/api';
 import { SDMS_CATEGORIES } from '../../data/sdmsStructure';
 import roleDisplayName from '../../lib/roleDisplayName';
 import ApiIntegrationOverview from './ApiIntegrationOverview';
+import ApiIntegrationMerchantId from './ApiIntegrationMerchantId';
 
 const FinancePaymentSummaryPage = lazy(() => import('../FinancePaymentSummaryPage'));
 const FinancePaymentHistoryPage = lazy(() => import('../FinancePaymentHistoryPage'));
@@ -64,6 +65,7 @@ const salarySections = [
 ];
 const apiIntegrationSections = [
   ['api-overview', 'Overview', LayoutDashboard],
+  ['api-merchant-id', 'Merchant ID', KeyRound],
 ];
 const sectionLabels = Object.fromEntries([
   ...sections.map(([id, label]) => [id, label]),
@@ -266,6 +268,7 @@ export default function SuperAdminPlatform({ user, onLogout }) {
           {section === 'settings' && <SettingsSection />}
           {section === 'publications' && <PublicationsSection />}
           {section === 'api-overview' && <ApiIntegrationOverview />}
+          {section === 'api-merchant-id' && <ApiIntegrationMerchantId />}
           {section.startsWith('finance-') && <FinanceSection key={section} category={section === 'finance-overview' ? '' : section.replace('finance-', '')} />}
           {section === 'payment-summary' && <Suspense fallback={<PaymentSectionLoading />}><FinancePaymentSummaryPage /></Suspense>}
           {section === 'payment-history' && <Suspense fallback={<PaymentSectionLoading />}><FinancePaymentHistoryPage user={user} /></Suspense>}

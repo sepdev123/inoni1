@@ -101,7 +101,7 @@ test('rejects unauthorized and unconfigured Kitovu callback requests before data
   assert.equal(unconfigured.statusCode, 503);
 });
 
-test('validates a Kitovu student using the direct school, student, and term payload', async (t) => {
+test('validates a Kitovu student using the configured system merchant ID', async (t) => {
   const previousAuth = process.env.KITOVUPAY_USSD_AUTH;
   const previousCallbackUrl = process.env.KITOVUPAY_CALLBACK_URL;
   const previousCallbackSecret = process.env.KITOVUPAY_CALLBACK_SECRET;
@@ -123,9 +123,6 @@ test('validates a Kitovu student using the direct school, student, and term payl
     pool: {
       query: async (sql, values) => {
         queries.push({ sql, values });
-        if (sql.includes('FROM schools') && sql.includes('public_school_id')) {
-          return [[{ id: 4, publicSchoolId: 'NPS000004', name: 'Demo School Academy' }]];
-        }
         if (sql.includes('FROM students student')) {
           return [[{
             admissionNumber: 'SD-DEMO-0040',
@@ -140,10 +137,11 @@ test('validates a Kitovu student using the direct school, student, and term payl
     },
     runWithSchoolContext: (_context, callback) => callback(),
     payments: {},
+    getMerchantId: async () => 'INONI-MERCHANT-TEST',
   });
   const req = {
     get(name) { return name.toLowerCase() === 'authorization' ? 'Bearer kitovu-test-secret' : undefined; },
-    body: { schoolId: 'NPS000004', studentNumber: 'SD-DEMO-0040', term: '1' },
+    body: { schoolId: 'INONI-MERCHANT-TEST', studentNumber: 'SD-DEMO-0040', term: '1' },
   };
   const res = mockResponse();
 
@@ -162,7 +160,134 @@ test('validates a Kitovu student using the direct school, student, and term payl
     },
     webhookUrl: 'https://inoni.rw/api/kitovupay/callback?token=kitovu-callback-test-secret-0123456789',
   });
-  assert.deepEqual(queries[1].values, [4, 'SD-DEMO-0040']);
+  assert.equal(queries.length, 1);
+  assert.deepEqual(queries[0].values, ['SD-DEMO-0040']);
+  assert.doesNotMatch(queries[0].sql, /student\.school_id\s*=/i);
+});
+
+test('rejects a request with the wrong system merchant ID before looking up students', async (t) => {
+  const previousAuth = process.env.KITOVUPAY_USSD_AUTH;
+  process.env.KITOVUPAY_USSD_AUTH = 'Bearer kitovu-test-secret';
+  t.after(() => {
+    if (previousAuth === undefined) delete process.env.KITOVUPAY_USSD_AUTH;
+    else process.env.KITOVUPAY_USSD_AUTH = previousAuth;
+  });
+
+  let queried = false;
+  const handler = createKitovuUssdHandler({
+    pool: { query: async () => { queried = true; throw new Error('wrong merchant ID must not query student data'); } },
+    runWithSchoolContext: (_context, callback) => callback(),
+    payments: {},
+    getMerchantId: async () => 'INONI-MERCHANT-TEST',
+  });
+  const req = {
+    get(name) { return name.toLowerCase() === 'authorization' ? 'Bearer kitovu-test-secret' : undefined; },
+    body: { schoolId: 'OTHER-MERCHANT', studentNumber: 'SD-DEMO-0040', term: '1' },
+  };
+  const res = mockResponse();
+
+  await handler(req, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body, { valid: false });
+  assert.equal(queried, false);
+});
+
+test('keeps existing school-ID validation working until the system Merchant ID is configured', async (t) => {
+  const previousAuth = process.env.KITOVUPAY_USSD_AUTH;
+  const previousCallbackUrl = process.env.KITOVUPAY_CALLBACK_URL;
+  const previousCallbackSecret = process.env.KITOVUPAY_CALLBACK_SECRET;
+  process.env.KITOVUPAY_USSD_AUTH = 'Bearer kitovu-test-secret';
+  t.after(() => {
+    if (previousAuth === undefined) delete process.env.KITOVUPAY_USSD_AUTH;
+    else process.env.KITOVUPAY_USSD_AUTH = previousAuth;
+    if (previousCallbackUrl === undefined) delete process.env.KITOVUPAY_CALLBACK_URL;
+    else process.env.KITOVUPAY_CALLBACK_URL = previousCallbackUrl;
+    if (previousCallbackSecret === undefined) delete process.env.KITOVUPAY_CALLBACK_SECRET;
+    else process.env.KITOVUPAY_CALLBACK_SECRET = previousCallbackSecret;
+  });
+  process.env.KITOVUPAY_CALLBACK_URL = 'https://inoni.rw/api/kitovupay/callback';
+  process.env.KITOVUPAY_CALLBACK_SECRET = 'kitovu-callback-test-secret-0123456789';
+
+  const queries = [];
+  const handler = createKitovuUssdHandler({
+    pool: {
+      query: async (sql, values) => {
+        queries.push({ sql, values });
+        if (sql.includes('FROM schools') && sql.includes('public_school_id')) {
+          return [[{ id: 4, publicSchoolId: 'NPS000004', name: 'Demo School Academy' }]];
+        }
+        if (sql.includes('FROM students student')) {
+          return [[{
+            admissionNumber: 'SD-DEMO-0040',
+            fullName: 'Keza Kamanzi',
+            className: 'L3-ICT LEVEL 3 ICT',
+            status: 'active',
+            schoolName: 'Demo School Academy',
+          }]];
+        }
+        throw new Error(`Unexpected legacy validation query: ${sql}`);
+      },
+    },
+    runWithSchoolContext: (_context, callback) => callback(),
+    payments: {},
+  });
+  const req = {
+    get(name) { return name.toLowerCase() === 'authorization' ? 'Bearer kitovu-test-secret' : undefined; },
+    body: { schoolId: 'NPS000004', studentNumber: 'SD-DEMO-0040', term: '1' },
+  };
+  const res = mockResponse();
+
+  await handler(req, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.valid, true);
+  assert.equal(res.body.student.schoolName, 'Demo School Academy');
+  assert.equal(queries[1].values[0], 4);
+  assert.equal(queries[1].values[1], 'SD-DEMO-0040');
+});
+
+test('does not guess which school owns a duplicated admission number', async (t) => {
+  const previousAuth = process.env.KITOVUPAY_USSD_AUTH;
+  const previousCallbackUrl = process.env.KITOVUPAY_CALLBACK_URL;
+  const previousCallbackSecret = process.env.KITOVUPAY_CALLBACK_SECRET;
+  process.env.KITOVUPAY_USSD_AUTH = 'Bearer kitovu-test-secret';
+  process.env.KITOVUPAY_CALLBACK_URL = 'https://inoni.rw/api/kitovupay/callback';
+  process.env.KITOVUPAY_CALLBACK_SECRET = 'kitovu-callback-test-secret-0123456789';
+  t.after(() => {
+    if (previousAuth === undefined) delete process.env.KITOVUPAY_USSD_AUTH;
+    else process.env.KITOVUPAY_USSD_AUTH = previousAuth;
+    if (previousCallbackUrl === undefined) delete process.env.KITOVUPAY_CALLBACK_URL;
+    else process.env.KITOVUPAY_CALLBACK_URL = previousCallbackUrl;
+    if (previousCallbackSecret === undefined) delete process.env.KITOVUPAY_CALLBACK_SECRET;
+    else process.env.KITOVUPAY_CALLBACK_SECRET = previousCallbackSecret;
+  });
+
+  const handler = createKitovuUssdHandler({
+    pool: {
+      query: async (sql, values) => {
+        assert.match(sql, /LIMIT 2/);
+        assert.deepEqual(values, ['SD-DUPLICATE-0001']);
+        return [[
+          { admissionNumber: 'SD-DUPLICATE-0001', fullName: 'Student One', schoolName: 'School One' },
+          { admissionNumber: 'SD-DUPLICATE-0001', fullName: 'Student Two', schoolName: 'School Two' },
+        ]];
+      },
+    },
+    runWithSchoolContext: (_context, callback) => callback(),
+    payments: {},
+    getMerchantId: async () => 'INONI-MERCHANT-TEST',
+  });
+  const req = {
+    get(name) { return name.toLowerCase() === 'authorization' ? 'Bearer kitovu-test-secret' : undefined; },
+    body: { schoolId: 'INONI-MERCHANT-TEST', studentNumber: 'SD-DUPLICATE-0001', term: '1' },
+  };
+  const res = mockResponse();
+
+  await handler(req, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body, { valid: false });
 });
 
 test('requires a configured HTTPS Kitovu payment webhook before querying student data', async (t) => {
@@ -186,10 +311,11 @@ test('requires a configured HTTPS Kitovu payment webhook before querying student
     pool: { query: async () => { queried = true; throw new Error('an insecure callback must not query student data'); } },
     runWithSchoolContext: (_context, callback) => callback(),
     payments: {},
+    getMerchantId: async () => 'INONI-MERCHANT-TEST',
   });
   const req = {
     get(name) { return name.toLowerCase() === 'authorization' ? 'Bearer kitovu-test-secret' : undefined; },
-    body: { schoolId: 'NPS000004', studentNumber: 'SD-DEMO-0040', term: '1' },
+    body: { schoolId: 'INONI-MERCHANT-TEST', studentNumber: 'SD-DEMO-0040', term: '1' },
   };
 
   for (const [callbackUrl, configuredSecret] of [

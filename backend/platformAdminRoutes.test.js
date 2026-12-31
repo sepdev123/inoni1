@@ -6,7 +6,11 @@ const os = require('node:os');
 const path = require('node:path');
 const { createPlatformAdminRouter, validateAcademicYearPayload } = require('./platformAdminRoutes');
 const {
+  KITOVU_MERCHANT_ID_SETTING,
   KITOVU_USSD_AUTH_SETTING,
+  decryptKitovuMerchantId,
+  encryptKitovuMerchantId,
+  getKitovuMerchantId,
   getKitovuUssdAuthorization,
 } = require('./kitovuUssdSecrets');
 
@@ -80,6 +84,7 @@ test('platform admin router exposes storage optimization and quarantine routes',
   assert.ok(routes.includes('/storage/schools/:id/optimization/quarantine'));
   assert.ok(routes.includes('/storage/schools/:id/optimization/quarantine/:recordId/restore'));
   assert.ok(routes.includes('/integrations/kitovu-ussd'));
+  assert.ok(routes.includes('/integrations/kitovu-merchant-id'));
 });
 
 test('Kitovu USSD integration overview returns status and payment chart data without secrets', async (t) => {
@@ -214,11 +219,74 @@ test('Super Admin can save encrypted Kitovu authorization and enable the integra
   );
 });
 
+test('Super Admin can configure the system Merchant ID with confirmation and audit it without exposing it', async (t) => {
+  const previousJwtSecret = process.env.JWT_SECRET;
+  process.env.JWT_SECRET = 'test-jwt-secret-for-kitovu-merchant-id';
+  t.after(() => {
+    if (previousJwtSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = previousJwtSecret;
+  });
+
+  const merchantId = 'INONI-MERCHANT-1234';
+  let savedSetting;
+  let auditValues;
+  const pool = {
+    async query(sql, values = []) {
+      if (sql.includes('INSERT INTO platform_settings') && values[0] === KITOVU_MERCHANT_ID_SETTING) {
+        savedSetting = { sql, values };
+        return [{ affectedRows: 1 }, {}];
+      }
+      if (sql.includes('INSERT INTO platform_admin_audit_logs')) {
+        auditValues = values;
+        return [{ affectedRows: 1 }, {}];
+      }
+      if (sql.includes('setting_key = ?') && values[0] === KITOVU_MERCHANT_ID_SETTING) {
+        return [[{ value: JSON.parse(savedSetting.values[1]) }], {}];
+      }
+      throw new Error(`Unexpected Kitovu Merchant ID query: ${sql}`);
+    },
+  };
+  const router = createPlatformAdminRouter(pool, (_req, _res, next) => next());
+  const handler = findHandler(router, '/integrations/kitovu-merchant-id', 'patch');
+  const req = {
+    body: { merchantId, confirmation: 'NO' },
+    user: { sub: 7 },
+    socket: { remoteAddress: '127.0.0.1' },
+  };
+  const unconfirmed = response();
+
+  await handler(req, unconfirmed);
+  assert.equal(unconfirmed.statusCode, 400);
+  assert.equal(savedSetting, undefined);
+
+  req.body.confirmation = 'UPDATE';
+  const result = response();
+  await handler(req, result);
+
+  assert.equal(result.body.configured, true);
+  assert.equal(result.body.maskedMerchantId.slice(-4), '1234');
+  assert.equal(JSON.stringify(result.body).includes(merchantId), false);
+  assert.equal(savedSetting.sql.includes('::JSONB'), true);
+  assert.equal(savedSetting.values[0], KITOVU_MERCHANT_ID_SETTING);
+  assert.equal(JSON.stringify(savedSetting.values).includes(merchantId), false);
+  assert.equal(decryptKitovuMerchantId(JSON.parse(savedSetting.values[1])), merchantId);
+  assert.equal(auditValues[1], 'kitovu_merchant_id_updated');
+  const context = (_context, callback) => callback();
+  assert.equal(await getKitovuMerchantId({ pool, runWithSchoolContext: context }), merchantId);
+
+  const status = response();
+  await findHandler(router, '/integrations/kitovu-merchant-id', 'get')({}, status);
+  assert.equal(status.body.configured, true);
+  assert.equal(status.body.maskedMerchantId.slice(-4), '1234');
+  assert.equal(JSON.stringify(status.body).includes(merchantId), false);
+});
+
 test('generic Super Admin settings response excludes encrypted Kitovu authorization data', async () => {
+  const excludedSettingKeys = [KITOVU_USSD_AUTH_SETTING, KITOVU_MERCHANT_ID_SETTING];
   const router = createPlatformAdminRouter({
     async query(sql, values) {
-      assert.match(sql, /setting_key <> \?/);
-      assert.deepEqual(values, [KITOVU_USSD_AUTH_SETTING]);
+      assert.match(sql, /setting_key NOT IN \(\?, \?\)/);
+      assert.deepEqual(values, excludedSettingKeys);
       return [[{ key: 'kitovu_ussd_enabled', value: true }], {}];
     },
   }, (_req, _res, next) => next());
@@ -228,6 +296,7 @@ test('generic Super Admin settings response excludes encrypted Kitovu authorizat
 
   assert.deepEqual(result.body.settings, { kitovu_ussd_enabled: true });
   assert.equal(JSON.stringify(result.body).includes(KITOVU_USSD_AUTH_SETTING), false);
+  assert.equal(JSON.stringify(result.body).includes(KITOVU_MERCHANT_ID_SETTING), false);
 });
 
 test('school deletion OTP is not sent when a separate archive database is unavailable', async () => {

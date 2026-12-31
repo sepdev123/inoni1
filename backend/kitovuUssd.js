@@ -8,11 +8,15 @@ function normalizePhoneNumber(value) {
   return /^\+[1-9]\d{8,14}$/.test(phone) ? phone : null;
 }
 
-function matchesAuthorization(received, expected) {
+function matchesConfiguredValue(received, expected) {
   if (typeof received !== 'string' || !expected) return false;
   const left = Buffer.from(received);
   const right = Buffer.from(expected);
   return left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+
+function matchesAuthorization(received, expected) {
+  return matchesConfiguredValue(received, expected);
 }
 
 async function getSessionState({ pool, runWithSchoolContext, sessionId }) {
@@ -71,6 +75,7 @@ function createKitovuUssdHandler({
   sessions = null,
   isEnabled = async () => true,
   getAuthorization = async () => process.env.KITOVUPAY_USSD_AUTH,
+  getMerchantId = async () => null,
 }) {
   return async function handleKitovuUssd(req, res) {
     res.type('application/json');
@@ -91,7 +96,7 @@ function createKitovuUssdHandler({
         continueSession: false,
       });
     }
-    if (!matchesAuthorization(req.get('authorization'), expectedAuth)) {
+    if (!matchesConfiguredValue(req.get('authorization'), expectedAuth)) {
       return res.status(401).json({ message: 'Unauthorized.', continueSession: false });
     }
 
@@ -108,12 +113,12 @@ function createKitovuUssdHandler({
         if (!await isEnabled()) {
           return res.status(503).json({ valid: false, message: 'Kitovu student validation is disabled.' });
         }
-        const schoolId = typeof body.schoolId === 'string' || typeof body.schoolId === 'number'
+        const merchantId = typeof body.schoolId === 'string' || typeof body.schoolId === 'number'
           ? String(body.schoolId).trim()
           : '';
         const studentNumber = typeof body.studentNumber === 'string' ? body.studentNumber.trim() : '';
         const term = normalizeAcademicTerm(body.term);
-        if (!schoolId || !studentNumber || !body.term) {
+        if (!merchantId || !studentNumber || !body.term) {
           return res.status(400).json({
             valid: false,
             message: 'schoolId, studentNumber, and term are required.',
@@ -124,6 +129,24 @@ function createKitovuUssdHandler({
             valid: false,
             message: 'Enter a valid studentNumber and academic term (1, 2, or 3).',
           });
+        }
+        let configuredMerchantId;
+        try {
+          configuredMerchantId = String(await getMerchantId() || '').trim();
+        } catch (error) {
+          console.error(`[Kitovu student validation] Merchant ID unavailable: ${error.message}`);
+          return res.status(503).json({
+            valid: false,
+            message: 'Kitovu Merchant ID is not configured.',
+          });
+        }
+        let validationSchoolId = null;
+        if (configuredMerchantId) {
+          if (!matchesConfiguredValue(merchantId, configuredMerchantId)) return res.json({ valid: false });
+        } else {
+          const legacySchool = await resolveSchool({ pool, runWithSchoolContext, schoolId: merchantId });
+          if (!legacySchool) return res.json({ valid: false });
+          validationSchoolId = legacySchool.id;
         }
         let webhookUrl;
         try {
@@ -141,13 +164,10 @@ function createKitovuUssdHandler({
             message: 'Payment confirmation webhook is not configured for HTTPS.',
           });
         }
-        const school = await resolveSchool({ pool, runWithSchoolContext, schoolId });
-        if (!school) return res.json({ valid: false });
-
         const student = await resolveKitovuValidationStudent({
           pool,
           runWithSchoolContext,
-          schoolId: school.id,
+          schoolId: validationSchoolId,
           studentNumber,
         });
         if (!student) return res.json({ valid: false });
@@ -374,6 +394,14 @@ function createKitovuUssdHandler({
   };
 }
 
+function normalizeAcademicTerm(value) {
+  const term = String(value || '').trim().toUpperCase();
+  if (term === '1' || term === 'TERM_1') return 'TERM_1';
+  if (term === '2' || term === 'TERM_2') return 'TERM_2';
+  if (term === '3' || term === 'TERM_3') return 'TERM_3';
+  return null;
+}
+
 async function resolveSchool({ pool, runWithSchoolContext, schoolId }) {
   const identifier = String(schoolId || '').trim().toUpperCase();
   if (!identifier) return null;
@@ -390,14 +418,6 @@ async function resolveSchool({ pool, runWithSchoolContext, schoolId }) {
   return { id: Number(school.id), publicSchoolId: school.publicSchoolId, name: school.name };
 }
 
-function normalizeAcademicTerm(value) {
-  const term = String(value || '').trim().toUpperCase();
-  if (term === '1' || term === 'TERM_1') return 'TERM_1';
-  if (term === '2' || term === 'TERM_2') return 'TERM_2';
-  if (term === '3' || term === 'TERM_3') return 'TERM_3';
-  return null;
-}
-
 function normalizeStudentStatus(value) {
   const status = String(value || '').trim().toUpperCase();
   if (status === 'ACTIVE') return 'ACTIVE';
@@ -407,17 +427,32 @@ function normalizeStudentStatus(value) {
 }
 
 async function resolveKitovuValidationStudent({ pool, runWithSchoolContext, schoolId, studentNumber }) {
+  if (schoolId != null) {
+    const [students] = await runWithSchoolContext({ platformAdmin: true }, () => pool.query(`
+      SELECT student.admission_number AS admissionNumber,
+        student.full_name AS fullName, student.class_name AS className,
+        student.status, school.school_name AS schoolName
+      FROM students student
+      JOIN schools school ON school.id = student.school_id
+      WHERE student.school_id = ? AND school.status = 'active'
+        AND student.admission_number = ?
+      LIMIT 1`,
+    [schoolId, studentNumber]));
+    return students?.[0] || null;
+  }
+
   const [students] = await runWithSchoolContext({ platformAdmin: true }, () => pool.query(`
     SELECT student.admission_number AS admissionNumber,
       student.full_name AS fullName, student.class_name AS className,
       student.status, school.school_name AS schoolName
     FROM students student
     JOIN schools school ON school.id = student.school_id
-    WHERE student.school_id = ? AND school.status = 'active'
+    WHERE school.status = 'active'
       AND student.admission_number = ?
-    LIMIT 1`,
-  [schoolId, studentNumber]));
-  return students?.[0] || null;
+    ORDER BY school.id
+    LIMIT 2`,
+  [studentNumber]));
+  return students?.length === 1 ? students[0] : null;
 }
 
 async function resolveStudent({ pool, runWithSchoolContext, schoolId, admissionNumber, callerPhone }) {
