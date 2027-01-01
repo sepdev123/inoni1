@@ -268,10 +268,13 @@ function createPool(overrides = {}) {
     const pgSsl = typeof resolvedSslValue === 'object'
         ? { ...resolvedSslValue, rejectUnauthorized: true, ...(sslCa ? { ca: sslCa } : {}) }
         : (sslEnabled ? { rejectUnauthorized: true, ...(sslCa ? { ca: sslCa } : {}) } : false);
+    const statementTimeoutMs = Math.max(30000, Number(process.env.DB_STATEMENT_TIMEOUT_MS || 300000));
+    const pgOptions = `-c statement_timeout=${statementTimeoutMs}`;
     const pool = new Pool(effectiveDatabaseUrl ? {
         connectionString: effectiveDatabaseUrl,
         ssl: pgSsl,
         max: Number(process.env.DB_POOL_SIZE || 5),
+        options: pgOptions,
     } : {
         host: resolvedHost,
         port: Number(resolvedPort),
@@ -281,6 +284,7 @@ function createPool(overrides = {}) {
         ssl: pgSsl,
         max: Number(process.env.DB_POOL_SIZE || 5),
         keepAlive: true,
+        options: pgOptions,
     });
     pool.on('error', (error) => {
         console.error(`[FKAMS database] PostgreSQL connection error: ${explainConnectionError(error).message}`);

@@ -1,6 +1,21 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { callbackDetails, createMobilePaymentRouter, isUssdRequest } = require('./mobilePaymentRoutes');
+const { buildPaymentSmsMessage, callbackDetails, createMobilePaymentRouter, isUssdRequest } = require('./mobilePaymentRoutes');
+
+test('successful payment SMS identifies INONI, school, student, category and reference', () => {
+  const message = buildPaymentSmsMessage({
+    schoolName: 'Forever King Academy',
+    studentName: 'Aline Uwimana',
+    amount: 12500,
+    categoryLabel: 'School Fees',
+    reference: 'AT-test-reference',
+  });
+  assert.match(message, /^INONI · Forever King Academy/);
+  assert.match(message, /12,500 RWF/);
+  assert.match(message, /for Aline Uwimana/);
+  assert.match(message, /Category: School Fees/);
+  assert.match(message, /Reference: AT-test-reference/);
+});
 
 test('mobile payment callback distinguishes USSD session payloads from payment results', () => {
   assert.equal(isUssdRequest({

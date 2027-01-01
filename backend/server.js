@@ -52,6 +52,7 @@ const { processScheduledPayrolls } = require('./payrollScheduler');
 const { processExpiredSchoolDeletions } = require('./schoolDeletion');
 const { purgeRejectedApplications } = require('./admissionRetention');
 const { createGradingRouter } = require('./gradingRoutes');
+const { createSecretaryRouter } = require('./secretaryRoutes');
 const { registerGradingSocket } = require('./gradingSocket');
 const { createAcademicReportJobs } = require('./academicReportJobs');
 const { buildSdmsClasses, normalizeSdmsConfiguration } = require('./sdmsStructure');
@@ -93,11 +94,13 @@ const httpServer = http.createServer(app);
 
 const port = Number(process.env.PORT || 4000);
 const uploadDirectory = path.join(__dirname, 'uploads');
+const secretaryPrivateUploadDirectory = path.join(__dirname, 'secretary-private-uploads');
 const chatUploadDirectory = path.join(__dirname, 'private-chat-uploads');
 const schoolUploadDirectory = path.join(uploadDirectory, 'schools');
 const inoniLogoPath = path.join(__dirname, '..', 'frontend', 'public', 'inoni-logo.png');
 const defaultSchoolName = process.env.SCHOOL_NAME || 'Forever King Academy';
 fs.mkdirSync(uploadDirectory, { recursive: true });
+fs.mkdirSync(secretaryPrivateUploadDirectory, { recursive: true });
 fs.mkdirSync(chatUploadDirectory, { recursive: true });
 fs.mkdirSync(schoolUploadDirectory, { recursive: true });
 const upload = multer({ dest: uploadDirectory, limits: { fileSize: 10 * 1024 * 1024 } });
@@ -433,7 +436,7 @@ async function sendPermissionEmail({ to, subject, text, html, attachments, schoo
   return 'email';
 }
 
-async function sendNotificationToUser({ recipientId, user, title, message, context, channels = ['email', 'whatsapp'] }) {
+async function sendNotificationToUser({ recipientId, user, title, message, context, channels = ['email', 'sms', 'whatsapp'] }) {
   let recipient = user;
   if (!recipient) {
     const [[row]] = await pool.query(
@@ -447,7 +450,7 @@ async function sendNotificationToUser({ recipientId, user, title, message, conte
     return;
   }
 
-  const requestedChannels = [...new Set(channels.filter((channel) => ['email', 'whatsapp'].includes(channel)))];
+  const requestedChannels = [...new Set(channels.filter((channel) => ['email', 'sms', 'whatsapp'].includes(channel)))];
   const deliveryJobs = requestedChannels.map((channel) => ({
     channel,
     contact: recipient[channel === 'email' ? 'email' : 'phone'],
@@ -460,9 +463,13 @@ async function sendNotificationToUser({ recipientId, user, title, message, conte
           html: `<h2 style="color:#1d7b91">${escapeHtml(title)}</h2><p>${escapeHtml(message).replace(/\n/g, '<br>')}</p>`,
         })
         : Promise.resolve(null)
-      : recipient.phone
-        ? sendWhatsAppNotification({ to: recipient.phone, name: recipient.fullName, message: `${title}\n\n${message}` })
-        : Promise.resolve(null),
+      : channel === 'sms'
+        ? recipient.phone
+          ? sendEfasheSms({ to: recipient.phone, message: `${title}\n\n${message}`, msgRef: `INONI-NOTIFY-${recipientId}-${Date.now()}` })
+          : Promise.resolve(null)
+        : recipient.phone
+          ? sendWhatsAppNotification({ to: recipient.phone, name: recipient.fullName, message: `${title}\n\n${message}` })
+          : Promise.resolve(null),
   }));
   const deliveries = await Promise.allSettled(deliveryJobs.map(({ promise }) => promise));
   const result = {};
@@ -645,6 +652,14 @@ async function sendSchoolCommunicationNotification({ recipient, message, outcome
   }
   if (recipient.phone) {
     deliveries.push(sendWhatsAppNotification({ to: recipient.phone, name: recipient.fullName, message: notice.text, includeGreeting: false }));
+    deliveries.push(sendEfasheSms({
+      to: recipient.phone,
+      message: notice.text,
+      msgRef: `INONI-COMM-${recipient.id || recipient.userId || 'USER'}-${Date.now()}`,
+    }).catch((error) => {
+      console.error(`[FKAMS school communication] Efashe SMS delivery failed: ${error.message}`);
+      return { sent: false };
+    }));
   }
   const results = await Promise.allSettled(deliveries);
   results.forEach((result) => {
@@ -813,6 +828,65 @@ function phoneCandidates(value) {
   const local = international.startsWith('250') ? `0${international.slice(3)}` : digits;
   return [...new Set([digits, international, local].filter(Boolean))];
 }
+let efasheAccessToken = null;
+let efasheAccessTokenExpiresAt = 0;
+
+function normalizeEfasheMsisdn(value) {
+  const digits = phoneDigits(value);
+  if (!digits) return null;
+  if (digits.startsWith('250') && digits.length >= 11) return digits;
+  if (digits.startsWith('0') && digits.length >= 10) return `250${digits.slice(1)}`;
+  if (digits.length >= 8) return digits;
+  return null;
+}
+
+async function getEfasheAccessToken() {
+  const apiUsername = process.env.EFASHE_API_USERNAME?.trim();
+  const apiPassword = process.env.EFASHE_API_PASSWORD?.trim();
+  if (!apiUsername || !apiPassword) throw new Error('Efashe SMS credentials are not configured.');
+  if (efasheAccessToken && efasheAccessTokenExpiresAt > Date.now() + 60_000) return efasheAccessToken;
+
+  const baseUrl = (process.env.EFASHE_API_BASE_URL || 'https://messaging.efashe.com/rw/api/v1').replace(/\/$/, '');
+  const response = await fetch(`${baseUrl}/auth`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ api_username: apiUsername, api_password: apiPassword }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload?.success === false) {
+    throw new Error(payload?.message || 'Efashe authentication failed.');
+  }
+  const token = payload?.data?.access_token || payload?.access_token;
+  if (!token) throw new Error('Efashe authentication returned no access token.');
+  efasheAccessToken = token;
+  const expiresAt = payload?.data?.expires_at || payload?.expires_at
+    ? Date.parse(payload?.data?.expires_at || payload?.expires_at)
+    : 0;
+  efasheAccessTokenExpiresAt = Number.isFinite(expiresAt) && expiresAt ? expiresAt : Date.now() + 50 * 60_000;
+  return token;
+}
+
+async function sendEfasheSms({ to, message, msgRef }) {
+  const msisdn = normalizeEfasheMsisdn(to);
+  if (!msisdn || !message) return { sent: false, reason: 'missing_contact_or_message' };
+  const baseUrl = (process.env.EFASHE_API_BASE_URL || 'https://messaging.efashe.com/rw/api/v1').replace(/\/$/, '');
+  const token = await getEfasheAccessToken();
+  const response = await fetch(`${baseUrl}/mt/single`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      msisdn,
+      message,
+      msgRef: msgRef || `INONI-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
+      sender_id: process.env.EFASHE_SENDER_ID?.trim() || null,
+    }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload?.success === false) {
+    throw new Error(payload?.message || `Efashe SMS delivery failed (${response.status}).`);
+  }
+  return { sent: true, msgRef: payload?.msgRef || msgRef || null, gatewayRef: payload?.gatewayRef || null };
+}
 function createOtpCode() {
   return String(crypto.randomInt(100000, 1000000));
 }
@@ -882,6 +956,20 @@ async function deliverOtp({ code, destination, channel, purpose = 'login' }) {
     }
   }
   if (channel === 'sms') {
+    const provider = String(process.env.OTP_PROVIDER || '').toLowerCase();
+    if (['efashe', 'efashe_sms', 'sms'].includes(provider) && process.env.EFASHE_API_USERNAME && process.env.EFASHE_API_PASSWORD) {
+      try {
+        await sendEfasheSms({
+          to: destination,
+          message: `Your FKAMS verification code is ${code}. It expires in ${otpExpiresMinutes} minutes.`,
+          msgRef: `INONI-OTP-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
+        });
+        return;
+      } catch (error) {
+        console.error(`[FKAMS SMS] Efashe delivery failed: ${error.message}`);
+        throw Object.assign(new Error('SMS delivery failed. Check the Efashe SMS configuration.'), { statusCode: 503 });
+      }
+    }
     const accountSid = process.env.TWILIO_ACCOUNT_SID;
     const authToken = process.env.TWILIO_AUTH_TOKEN;
     const from = process.env.TWILIO_FROM;
@@ -2108,7 +2196,7 @@ app.get('/api/dashboard', requireAuth, authorize('school_admin', 'dos', 'account
 
 app.post('/api/users', requireAuth, authorize('school_admin', 'dos', 'school_director'), async (req, res) => {
   const error = bodyErrors(req.body, [['fullName', 'Full name', 120], ['username', 'Username', 60], ['email', 'Email', 190], ['password', 'Password', 100]]);
-  const roles = ['super_admin', 'school_admin', 'school_director', 'dos', 'teacher', 'doctor', 'student', 'parent', 'accountant', 'librarian', 'security_guard', 'director_of_discipline'];
+  const roles = ['super_admin', 'school_admin', 'school_director', 'dos', 'teacher', 'doctor', 'student', 'parent', 'accountant', 'librarian', 'security_guard', 'director_of_discipline', 'secretary'];
   if (error) return res.status(400).json({ error });
   if (!roles.includes(req.body.role)) return res.status(400).json({ error: 'Invalid user role.' });
   if (!canCreateUserRole(req.user, req.body.role)) {
@@ -2158,16 +2246,56 @@ app.post('/api/users', requireAuth, authorize('school_admin', 'dos', 'school_dir
 app.get('/api/users', requireAuth, authorize('school_admin', 'dos', 'doc', 'school_director'), async (req, res) => {
   const params = [];
   let whereClause = '';
+  const canViewSensitiveProfileData = ['school_admin', 'dos', 'school_director', 'super_admin'].includes(req.user.role);
+  const teacherSensitiveFields = canViewSensitiveProfileData
+    ? 'tp.national_id AS teacherNationalId, tp.contract_type AS contractType, tp.contract_start AS contractStart, tp.contract_end AS contractEnd'
+    : 'NULL AS teacherNationalId, NULL AS contractType, NULL AS contractStart, NULL AS contractEnd';
+  const parentProfileFields = canViewSensitiveProfileData
+    ? 'parent_profile.gender AS parentGender, parent_profile.province AS parentProvince, parent_profile.district AS parentDistrict, parent_profile.sector AS parentSector, parent_profile.cell AS parentCell, parent_profile.village AS parentVillage, parent_profile.national_id AS nationalId'
+    : 'NULL AS parentGender, NULL AS parentProvince, NULL AS parentDistrict, NULL AS parentSector, NULL AS parentCell, NULL AS parentVillage, NULL AS nationalId';
+  const parentChildrenField = canViewSensitiveProfileData
+    ? `(SELECT STRING_AGG(CONCAT(linked_student.full_name, ' (', linked_student.admission_number, '; ', own_parent_link.relationship, ')'), ', ' ORDER BY linked_student.full_name)
+      FROM parent_students own_parent_link JOIN students linked_student ON linked_student.id = own_parent_link.student_id
+      WHERE own_parent_link.parent_id = u.id AND own_parent_link.school_id = u.school_id) AS linkedStudents`
+    : 'NULL AS linkedStudents';
   if (!isPlatformAdminRole(req.user.role)) {
     const schoolId = getEffectiveSchoolId(req.user);
     if (!schoolId) return res.status(403).json({ error: 'This account is not assigned to a school.' });
     whereClause = " WHERE u.school_id = ? AND u.role <> 'super_admin'";
     params.push(schoolId);
   }
-  const [rows] = await pool.query(`SELECT u.id, u.full_name AS fullName, u.username, u.email, u.phone, u.role, u.employee_number AS employeeNumber, u.is_active AS isActive, u.school_id AS schoolId, u.created_at AS createdAt,
-    s.id AS profileId, s.admission_number AS admissionNumber, s.class_name AS className, s.parent_phone AS parentPhone, s.gender, s.birthday, s.academic_year AS academicYear,
-    COALESCE(u.employee_number, tp.employee_number) AS profileEmployeeNumber, tp.employee_number AS teacherEmployeeNumber, tp.subject_or_module AS subjectOrModule, tp.gender, tp.birthday, tp.diploma_key AS diplomaKey
-    FROM users u LEFT JOIN students s ON s.user_id = u.id LEFT JOIN teacher_profiles tp ON tp.user_id = u.id ${whereClause} ORDER BY u.full_name`, params);
+  const [rows] = await pool.query(`SELECT u.id, u.full_name AS fullName, u.username, u.email, u.phone, u.photo_key AS userPhotoKey, u.role, u.employee_number AS employeeNumber, u.is_active AS isActive, u.school_id AS schoolId, u.created_at AS createdAt, school.school_name AS schoolName,
+    s.id AS profileId, s.admission_number AS admissionNumber, s.class_name AS className, s.gender, s.birthday, s.date_of_birth AS dateOfBirth, s.academic_year AS academicYear, s.photo_key AS photoKey, s.status AS studentStatus,
+    COALESCE(NULLIF(TRIM(s.parent_phone), ''), NULLIF(TRIM(a.parent_phone), ''), linked_parent.phone) AS parentPhone,
+    a.guardian_type AS guardianType, a.mother_name AS motherName, a.mother_phone AS motherPhone, a.mother_email AS motherEmail,
+    a.father_name AS fatherName, a.father_phone AS fatherPhone, a.father_email AS fatherEmail,
+    COALESCE(NULLIF(TRIM(a.guardian_name), ''), linked_parent.full_name) AS guardianName,
+    COALESCE(NULLIF(TRIM(a.guardian_phone), ''), linked_parent.phone) AS guardianPhone,
+    COALESCE(NULLIF(TRIM(a.guardian_email), ''), linked_parent.email) AS guardianEmail,
+    a.primary_parent_role AS primaryParentRole,
+    COALESCE(NULLIF(TRIM(a.parent_email), ''), linked_parent.email) AS parentEmail,
+    COALESCE(NULLIF(TRIM(a.province), ''), linked_address.province) AS province,
+    COALESCE(NULLIF(TRIM(a.district), ''), linked_address.district) AS district,
+    COALESCE(NULLIF(TRIM(a.sector), ''), linked_address.sector) AS sector,
+    COALESCE(NULLIF(TRIM(a.cell), ''), linked_address.cell) AS cell,
+    COALESCE(NULLIF(TRIM(a.village), ''), linked_address.village) AS village,
+    a.previous_school AS previousSchool,
+    ${parentProfileFields},
+    (SELECT COUNT(*) FROM parent_students own_parent_link WHERE own_parent_link.parent_id = u.id AND own_parent_link.school_id = u.school_id) AS linkedStudentCount,
+    ${parentChildrenField},
+    COALESCE(u.employee_number, tp.employee_number) AS profileEmployeeNumber, tp.employee_number AS teacherEmployeeNumber,
+    tp.subject_or_module AS subjectOrModule, tp.gender AS teacherGender, tp.birthday AS teacherBirthday, tp.diploma_key AS diplomaKey,
+    ${teacherSensitiveFields}
+    FROM users u
+    LEFT JOIN students s ON s.user_id = u.id
+    LEFT JOIN applications a ON a.approved_student_id = s.id AND a.id = (SELECT MAX(latest_application.id) FROM applications latest_application WHERE latest_application.approved_student_id = s.id)
+    LEFT JOIN users linked_parent ON linked_parent.id = (
+      SELECT ps.parent_id FROM parent_students ps WHERE ps.student_id = s.id ORDER BY ps.is_primary DESC, ps.parent_id LIMIT 1
+    )
+    LEFT JOIN parent_profiles linked_address ON linked_address.user_id = linked_parent.id
+    LEFT JOIN parent_profiles parent_profile ON parent_profile.user_id = u.id
+    LEFT JOIN schools school ON school.id = u.school_id
+    LEFT JOIN teacher_profiles tp ON tp.user_id = u.id ${whereClause} ORDER BY u.full_name`, params);
   res.json({ users: rows.filter((person) => canAccessUser(req.user, person)) });
 });
 
@@ -2335,7 +2463,7 @@ app.patch('/api/security-guard/visits/:id/status', requireAuth, authorize('schoo
 });
 
 app.patch('/api/users/:id', requireAuth, authorize('school_admin'), async (req, res) => {
-  const userId = Number(req.params.id); const roles = ['school_admin', 'dos', 'teacher', 'doctor', 'student', 'parent', 'accountant', 'librarian', 'security_guard', 'director_of_discipline'];
+  const userId = Number(req.params.id); const roles = ['school_admin', 'dos', 'teacher', 'doctor', 'student', 'parent', 'accountant', 'librarian', 'security_guard', 'director_of_discipline', 'secretary'];
   if (!Number.isInteger(userId)) return res.status(400).json({ error: 'A valid user id is required.' });
   if (req.body.role !== undefined && !roles.includes(req.body.role)) return res.status(400).json({ error: 'Invalid user role.' });
   if (req.body.role !== undefined && !canAssignUserRole(req.user, req.body.role)) {
@@ -2442,7 +2570,7 @@ app.delete('/api/users/:id', requireAuth, authorize('school_admin'), async (req,
 });
 
 app.patch('/api/users/:id/role', requireAuth, authorize('school_admin'), async (req, res) => {
-  const roles = ['school_admin', 'dos', 'teacher', 'doctor', 'student', 'parent', 'accountant', 'librarian', 'security_guard', 'director_of_discipline'];
+  const roles = ['school_admin', 'dos', 'teacher', 'doctor', 'student', 'parent', 'accountant', 'librarian', 'security_guard', 'director_of_discipline', 'secretary'];
   const userId = Number(req.params.id);
   if (!Number.isInteger(userId) || !roles.includes(req.body?.role)) return res.status(400).json({ error: 'A valid user id and role are required.' });
   if (!canAssignUserRole(req.user, req.body.role)) {
@@ -2875,12 +3003,108 @@ app.post('/api/student/profile/photo-upload', requireAuth, authorize('student'),
 
 app.patch('/api/dos/students/:id/profile', requireAuth, authorize('school_admin', 'dos'), async (req, res) => {
   const studentId = Number(req.params.id); if (!Number.isInteger(studentId)) return res.status(400).json({ error: 'Valid student id is required.' });
-  const fields = { fullName: 'full_name', gender: 'gender', birthday: 'birthday', academicYear: 'academic_year', className: 'class_name', parentPhone: 'parent_phone', photoKey: 'photo_key' };
+  const [[student]] = await pool.query('SELECT id, user_id AS userId, school_id AS schoolId FROM students WHERE id = ? LIMIT 1', [studentId]);
+  if (!student) return res.status(404).json({ error: 'Student not found.' });
+  if (!isPlatformAdminRole(req.user.role) && Number(student.schoolId) !== getEffectiveSchoolId(req.user)) return res.status(403).json({ error: 'This student is outside your school.' });
+  if (req.body.fullName !== undefined && (typeof req.body.fullName !== 'string' || !req.body.fullName.trim() || req.body.fullName.trim().length > 120)) return res.status(400).json({ error: 'Full name is required and must be at most 120 characters.' });
+  let accountEmail;
+  if (req.body.email !== undefined) {
+    accountEmail = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(accountEmail)) return res.status(400).json({ error: 'Enter a valid student account email.' });
+    const [duplicate] = await pool.query('SELECT id FROM users WHERE email = ? AND id <> ? LIMIT 1', [accountEmail, student.userId]);
+    if (duplicate.length) return res.status(409).json({ error: 'This email is already registered to another account.' });
+  }
+  if (req.body.phone !== undefined && (typeof req.body.phone !== 'string' || req.body.phone.trim().length > 30)) return res.status(400).json({ error: 'Phone number must be at most 30 characters.' });
+  const fields = { fullName: 'full_name', admissionNumber: 'admission_number', gender: 'gender', birthday: 'birthday', dateOfBirth: 'date_of_birth', academicYear: 'academic_year', className: 'class_name', parentPhone: 'parent_phone', photoKey: 'photo_key' };
   const updates = []; const values = [];
-  Object.entries(fields).forEach(([key, column]) => { if (req.body[key] !== undefined) { updates.push(`${column} = ?`); values.push(req.body[key]); } });
+  Object.entries(fields).forEach(([key, column]) => {
+    if (req.body[key] === undefined || (key === 'birthday' && !req.body[key])) return;
+    updates.push(`${column} = ?`);
+    values.push(req.body[key] === '' && key === 'dateOfBirth' ? null : req.body[key]);
+  });
   if (!updates.length) return res.status(400).json({ error: 'At least one profile field is required.' });
   if (req.body.gender && !['male', 'female', 'other'].includes(req.body.gender)) return res.status(400).json({ error: 'Invalid gender.' });
-  values.push(studentId); const [result] = await pool.query(`UPDATE students SET ${updates.join(', ')} WHERE id = ?`, values); if (!result.affectedRows) return res.status(404).json({ error: 'Student not found.' }); res.json({ message: 'Student profile updated.' });
+  values.push(studentId);
+  const [result] = await pool.query(`UPDATE students SET ${updates.join(', ')} WHERE id = ?`, values);
+  if (!result.affectedRows) return res.status(404).json({ error: 'Student not found.' });
+  const accountUpdates = [];
+  const accountValues = [];
+  if (req.body.fullName !== undefined) {
+    accountUpdates.push('full_name = ?');
+    accountValues.push(req.body.fullName.trim());
+  }
+  if (accountEmail !== undefined) {
+    accountUpdates.push('email = ?');
+    accountValues.push(accountEmail);
+  }
+  if (req.body.phone !== undefined) {
+    accountUpdates.push('phone = ?');
+    accountValues.push(req.body.phone.trim() || null);
+  }
+  if (accountUpdates.length && student.userId) {
+    accountValues.push(student.userId);
+    await pool.query(`UPDATE users SET ${accountUpdates.join(', ')} WHERE id = ?`, accountValues);
+  }
+  if (req.body.photoKey !== undefined) await pool.query('UPDATE users SET photo_key = ? WHERE id = ?', [req.body.photoKey || null, student.userId]);
+  const applicationFields = {
+    fullName: 'applicant_name', className: 'desired_class', academicYear: 'academic_year', gender: 'gender',
+    parentPhone: 'parent_phone', parentEmail: 'parent_email',
+    guardianType: 'guardian_type', motherName: 'mother_name', motherPhone: 'mother_phone', motherEmail: 'mother_email',
+    fatherName: 'father_name', fatherPhone: 'father_phone', fatherEmail: 'father_email',
+    guardianName: 'guardian_name', guardianPhone: 'guardian_phone', guardianEmail: 'guardian_email',
+    primaryParentRole: 'primary_parent_role', province: 'province', district: 'district', sector: 'sector',
+    cell: 'cell', village: 'village', previousSchool: 'previous_school',
+  };
+  const applicationUpdates = [];
+  const applicationValues = [];
+  Object.entries(applicationFields).forEach(([key, column]) => {
+    if (req.body[key] !== undefined) {
+      applicationUpdates.push(`${column} = ?`);
+      applicationValues.push(['parentPhone', 'parentEmail'].includes(key) ? (req.body[key] || '') : (req.body[key] || null));
+    }
+  });
+  if (req.body.birthday !== undefined && req.body.birthday) {
+    applicationUpdates.push('birthday = ?');
+    applicationValues.push(req.body.birthday);
+  }
+  if (applicationUpdates.length) {
+    const [[application]] = await pool.query('SELECT id FROM applications WHERE approved_student_id = ? ORDER BY id DESC LIMIT 1', [studentId]);
+    if (application) {
+      applicationValues.push(application.id);
+      await pool.query(`UPDATE applications SET ${applicationUpdates.join(', ')} WHERE id = ?`, applicationValues);
+    }
+  }
+  res.json({ message: 'Student profile updated.' });
+});
+
+app.post('/api/dos/students/:id/photo-upload', requireAuth, authorize('school_admin', 'dos'), upload.single('photo'), async (req, res) => {
+  const studentId = Number(req.params.id);
+  if (!Number.isInteger(studentId)) {
+    if (req.file) fs.rmSync(req.file.path, { force: true });
+    return res.status(400).json({ error: 'Valid student id is required.' });
+  }
+  if (!req.file || !req.file.mimetype.startsWith('image/')) {
+    if (req.file) fs.rmSync(req.file.path, { force: true });
+    return res.status(400).json({ error: 'Choose a valid image.' });
+  }
+  const [[student]] = await pool.query('SELECT id, user_id AS userId, school_id AS schoolId FROM students WHERE id = ? LIMIT 1', [studentId]);
+  if (!student) {
+    fs.rmSync(req.file.path, { force: true });
+    return res.status(404).json({ error: 'Student not found.' });
+  }
+  if (!isPlatformAdminRole(req.user.role) && Number(student.schoolId) !== getEffectiveSchoolId(req.user)) {
+    fs.rmSync(req.file.path, { force: true });
+    return res.status(403).json({ error: 'This student is outside your school.' });
+  }
+  const photoKey = `${process.env.PUBLIC_API_URL || `http://localhost:${port}`}/uploads/${req.file.filename}`;
+  try {
+    await pool.query('UPDATE students SET photo_key = ? WHERE id = ?', [photoKey, studentId]);
+    await pool.query('UPDATE users SET photo_key = ? WHERE id = ?', [photoKey, student.userId]);
+    res.json({ photoKey, message: 'Student photo uploaded.' });
+  } catch (error) {
+    fs.rmSync(req.file.path, { force: true });
+    throw error;
+  }
 });
 
 app.get('/api/students/qr/:token', requireAuth, async (req, res) => {
@@ -6604,7 +6828,7 @@ app.post('/api/school-messages', requireAuth, authorize('school_admin', 'dos', '
     for (const recipient of recipients) {
       sendSchoolCommunicationNotification({ recipient, message: notificationMessage }).catch((error) => console.error(`[FKAMS school communication] ${error.message}`));
     }
-    res.status(201).json({ id: result.insertId, recipients: recipients.length, message: `${messageType} created for ${recipients.length} recipient(s). Email and WhatsApp notifications are being sent.` });
+    res.status(201).json({ id: result.insertId, recipients: recipients.length, message: `${messageType} created for ${recipients.length} recipient(s). Email, SMS, and WhatsApp notifications are being sent.` });
   } catch (error) { await connection.rollback(); if (req.file) fs.rmSync(req.file.path, { force: true }); throw error; } finally { connection.release(); }
 });
 
@@ -6629,7 +6853,7 @@ app.patch('/api/school-messages/:id/present', requireAuth, async (req, res) => {
   const [result] = await pool.query('UPDATE school_message_recipients SET present_at = NOW(), viewed_at = COALESCE(viewed_at, NOW()) WHERE message_id = ? AND user_id = ? AND present_at IS NULL', [req.params.id, req.user.sub]);
   if (!result.affectedRows) return res.json({ message: 'Meeting attendance was already recorded.' });
   await sendSchoolCommunicationNotification({ recipient, message: recipient, outcome: 'present' });
-  res.json({ message: 'Attendance recorded. A confirmation was sent by email and WhatsApp.' });
+  res.json({ message: 'Attendance recorded. A confirmation was sent by email, SMS, and WhatsApp.' });
 });
 
 app.get('/api/school-messages/:id/recipients', requireAuth, authorize('school_admin', 'dos', 'doc'), async (req, res) => {
@@ -6652,7 +6876,7 @@ app.patch('/api/school-messages/:id/recipients/:userId/present', requireAuth, au
   const [result] = await pool.query('UPDATE school_message_recipients SET present_at = NOW(), viewed_at = COALESCE(viewed_at, NOW()) WHERE message_id = ? AND user_id = ? AND present_at IS NULL', [req.params.id, req.params.userId]);
   if (!result.affectedRows) return res.json({ message: 'Presence was already recorded.' });
   await sendSchoolCommunicationNotification({ recipient, message: recipient, outcome: 'present' });
-  res.json({ message: 'Presence marked. A confirmation was sent by email and WhatsApp.' });
+  res.json({ message: 'Presence marked. A confirmation was sent by email, SMS, and WhatsApp.' });
 });
 
 app.patch('/api/school-messages/:id/notes', requireAuth, authorize('school_admin', 'dos'), upload.single('file'), async (req, res) => {
@@ -6676,7 +6900,7 @@ app.patch('/api/school-messages/:id/end', requireAuth, authorize('school_admin',
     await pool.query("INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, NOW())", [person.userId, 'Meeting absence notice', `You were invited to ${meeting.title} but did not attend.`]);
     sendSchoolCommunicationNotification({ recipient: person, message: meeting, outcome: 'absent' }).catch((error) => console.error(`[FKAMS meeting follow-up] ${error.message}`));
   }
-  res.json({ message: 'Meeting closed. Absence notices are being sent by email and WhatsApp.', absent: absent.length });
+  res.json({ message: 'Meeting closed. Absence notices are being sent by email, SMS, and WhatsApp.', absent: absent.length });
 });
 
 app.post('/api/school-messages/:id/resend-unviewed', requireAuth, authorize('school_admin', 'dos'), async (req, res) => {
@@ -6971,6 +7195,69 @@ app.post('/api/timetable', requireAuth, authorize('school_admin', 'school_direct
   if (room.length > 80) return res.status(400).json({ error: 'Room must be at most 80 characters.' });
   const [result] = await pool.query('INSERT INTO timetable_entries (class_id, subject_id, teacher_id, day_of_week, starts_at, ends_at, room) VALUES (?, ?, ?, ?, ?, ?, ?)', [...ids, day, startsAt, endsAt, room || null]);
   res.status(201).json({ id: result.insertId, message: 'Timetable entry created.' });
+});
+
+app.put('/api/timetable/:id', requireAuth, authorize('school_admin', 'school_director', 'dos'), async (req, res) => {
+  const id = Number(req.params.id);
+  const ids = ['classId', 'subjectId', 'teacherId'].map((key) => Number(req.body?.[key]));
+  const day = Number(req.body?.dayOfWeek);
+  const startsAt = String(req.body?.startsAt || '');
+  const endsAt = String(req.body?.endsAt || '');
+  const timePattern = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/;
+  const startMatch = startsAt.match(timePattern);
+  const endMatch = endsAt.match(timePattern);
+  const startMinutes = startMatch ? Number(startMatch[1]) * 60 + Number(startMatch[2]) : -1;
+  const endMinutes = endMatch ? Number(endMatch[1]) * 60 + Number(endMatch[2]) : -1;
+  if (!Number.isSafeInteger(id) || id < 1
+    || !ids.every((item) => Number.isSafeInteger(item) && item > 0)
+    || !Number.isInteger(day) || day < 1 || day > 7
+    || !startMatch || !endMatch || startMinutes >= endMinutes) {
+    return res.status(400).json({ error: 'Choose a valid lesson, class, subject, teacher, day and start/end times.' });
+  }
+  const schoolId = getEffectiveSchoolId(req.user);
+  if (!Number.isSafeInteger(Number(schoolId)) || Number(schoolId) < 1) {
+    return res.status(403).json({ error: 'This account is not assigned to a school timetable.' });
+  }
+  const [[existing]] = await pool.query(
+    `SELECT t.id FROM timetable_entries t
+     JOIN classes c ON c.id = t.class_id
+     WHERE t.id = ? AND c.school_id = ? AND c.is_active = TRUE LIMIT 1`,
+    [id, schoolId],
+  );
+  if (!existing) return res.status(404).json({ error: 'Timetable lesson not found.' });
+  const [[schoolClass]] = await pool.query('SELECT id FROM classes WHERE id = ? AND school_id = ? AND is_active = TRUE LIMIT 1', [ids[0], schoolId]);
+  if (!schoolClass) return res.status(404).json({ error: 'Class not found in this school.' });
+  const [[classSubject]] = await pool.query('SELECT 1 AS valid FROM class_subjects WHERE class_id = ? AND subject_id = ? LIMIT 1', [ids[0], ids[1]]);
+  if (!classSubject) return res.status(400).json({ error: 'Choose a subject assigned to this class.' });
+  const [[teacher]] = await pool.query("SELECT id FROM users WHERE id = ? AND role = 'teacher' AND is_active = TRUE AND school_id = ? LIMIT 1", [ids[2], schoolId]);
+  if (!teacher) return res.status(400).json({ error: 'Choose an active teacher from this school.' });
+  const room = typeof req.body?.room === 'string' ? req.body.room.trim() : '';
+  if (room.length > 80) return res.status(400).json({ error: 'Room must be at most 80 characters.' });
+  await pool.query(
+    'UPDATE timetable_entries SET class_id = ?, subject_id = ?, teacher_id = ?, day_of_week = ?, starts_at = ?, ends_at = ?, room = ? WHERE id = ?',
+    [...ids, day, startsAt, endsAt, room || null, id],
+  );
+  res.json({ message: 'Timetable lesson updated.' });
+});
+
+app.delete('/api/timetable/:id', requireAuth, authorize('school_admin', 'school_director', 'dos'), async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) {
+    return res.status(400).json({ error: 'A valid timetable lesson id is required.' });
+  }
+  const schoolId = getEffectiveSchoolId(req.user);
+  if (!Number.isSafeInteger(Number(schoolId)) || Number(schoolId) < 1) {
+    return res.status(403).json({ error: 'This account is not assigned to a school timetable.' });
+  }
+  const [[existing]] = await pool.query(
+    `SELECT t.id FROM timetable_entries t
+     JOIN classes c ON c.id = t.class_id
+     WHERE t.id = ? AND c.school_id = ? AND c.is_active = TRUE LIMIT 1`,
+    [id, schoolId],
+  );
+  if (!existing) return res.status(404).json({ error: 'Timetable lesson not found.' });
+  await pool.query('DELETE FROM timetable_entries WHERE id = ?', [id]);
+  res.json({ message: 'Timetable lesson deleted.' });
 });
 
 app.get('/api/teachers', requireAuth, authorize('school_admin', 'dos'), async (req, res) => {
@@ -7868,6 +8155,15 @@ app.use('/api/transport', createTransportRouter({
   publicApiUrl: process.env.PUBLIC_API_URL,
   port,
 }));
+app.use('/api/secretary', createSecretaryRouter({
+  pool,
+  requireAuth,
+  authorize,
+  getEffectiveSchoolId,
+  uploadDirectory,
+  privateUploadDirectory: secretaryPrivateUploadDirectory,
+  sendNotificationToUser,
+}));
 app.use('/api/library', createLibraryRouter({ pool, requireAuth, authorize, uploadDirectory }));
 app.use('/api/exam-allocation', createExamAllocationRouter({
   pool, requireAuth, authorize, sendEmail: sendPermissionEmail,
@@ -8220,13 +8516,21 @@ app.post('/api/notifications', requireAuth, authorize('school_admin', 'dos'), as
     title,
     message,
     context: 'FKAMS manual notification',
+    channels: req.body.channel === 'sms'
+      ? ['sms']
+      : req.body.channel === 'email'
+        ? ['email']
+        : req.body.channel === 'whatsapp'
+          ? ['whatsapp']
+          : ['email', 'sms', 'whatsapp'],
   });
   const emailStatus = delivery?.email || (!user.email ? 'missing_contact' : 'not_sent');
+  const smsStatus = delivery?.sms || (!user.phone ? 'missing_contact' : 'not_sent');
   const whatsappStatus = delivery?.whatsapp || (!user.phone ? 'missing_contact' : 'not_sent');
   return res.status(201).json({
     id: result.insertId,
-    deliveries: { email: emailStatus, whatsapp: whatsappStatus },
-    message: `Notification recorded. Email: ${emailStatus}; WhatsApp: ${whatsappStatus}.`,
+    deliveries: { email: emailStatus, sms: smsStatus, whatsapp: whatsappStatus },
+    message: `Notification recorded. Email: ${emailStatus}; SMS: ${smsStatus}; WhatsApp: ${whatsappStatus}.`,
   });
 });
 

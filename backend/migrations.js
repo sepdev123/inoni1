@@ -98,7 +98,11 @@ function isIgnorableMigrationError(error) {
 async function runPendingMigrations(pool) {
     const migrationLock = await pool.getConnection();
     try {
-        await migrationLock.query("SELECT pg_advisory_lock(hashtext('fkams'), hashtext('migrations'))");
+        const [lockRow] = await migrationLock.query("SELECT pg_try_advisory_lock(hashtext('fkams'), hashtext('migrations')) AS acquired");
+        if (!lockRow?.acquired) {
+            console.log('  → Pending migrations are already running in another process; skipping duplicate startup migration.');
+            return;
+        }
         console.log('🔄 Checking for pending migrations...');
 
         const migrationsDir = path.join(__dirname, 'migrations');
@@ -125,6 +129,7 @@ async function runPendingMigrations(pool) {
             const migrationPath = path.join(migrationsDir, file);
             const sql = fs.readFileSync(migrationPath, 'utf-8');
             const statements = splitStatements(sql);
+            console.log(`  → ${file}`);
 
             const connection = await pool.getConnection();
             try {

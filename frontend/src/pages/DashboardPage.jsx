@@ -94,7 +94,7 @@ function AlertRow({ type, title, action, quantity, onClick }) { const safeType =
 function Operation({ icon: Icon, label, value }) { return <div className="rounded-xl border border-white/10 bg-white/5 p-3"><Icon size={15} className="text-teal-300" /><span className="mt-3 block text-[9px] text-slate-400">{label}</span><b className="mt-1 block truncate text-sm text-white">{value}</b></div>; }
 
 function UserRolesModal({ t, currentUser, onClose, onToast }) {
-  const [users, setUsers] = useState([]); const [showAdd, setShowAdd] = useState(false); const [busy, setBusy] = useState(true); const [form, setForm] = useState({ fullName: '', username: '', email: '', phone: '', password: '', role: 'teacher' }); const roles = ['dos', 'teacher', 'doctor', 'student', 'parent', 'accountant', 'librarian', 'director_of_discipline'];
+  const [users, setUsers] = useState([]); const [showAdd, setShowAdd] = useState(false); const [busy, setBusy] = useState(true); const [form, setForm] = useState({ fullName: '', username: '', email: '', phone: '', password: '', role: 'teacher' }); const roles = ['dos', 'teacher', 'doctor', 'student', 'parent', 'accountant', 'librarian', 'director_of_discipline', 'secretary'];
   const loadUsers = useCallback(() => { setBusy(true); api.get('/users').then(({ data }) => setUsers(data.users || [])).catch((error) => onToast(error.response?.data?.error || 'Unable to load users.')).finally(() => setBusy(false)); }, [onToast]);
   useEffect(() => { void Promise.resolve().then(loadUsers); }, [loadUsers]);
   const update = (key) => (event) => setForm((current) => ({ ...current, [key]: event.target.value }));

@@ -13,6 +13,7 @@ const roleDisplayNames = {
   accountant: 'Accountant',
   librarian: 'Librarian',
   security_guard: 'Security Guard',
+  secretary: 'Secretary',
 };
 
 export default function roleDisplayName(role, t) {

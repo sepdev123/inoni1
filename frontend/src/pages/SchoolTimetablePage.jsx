@@ -44,6 +44,7 @@ function ClassSchedulePanel({ user }) {
   const [startsAt, setStartsAt] = useState('08:00');
   const [endsAt, setEndsAt] = useState('08:40');
   const [room, setRoom] = useState('');
+  const [editingEntryId, setEditingEntryId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -94,7 +95,10 @@ function ClassSchedulePanel({ user }) {
         if (!active) return;
         const availableSubjects = data.subjects || [];
         setSubjects(availableSubjects);
-        setSubjectId(availableSubjects[0] ? String(availableSubjects[0].subjectId) : '');
+        setSubjectId((current) => {
+          const currentSubject = availableSubjects.find((item) => String(item.subjectId) === String(current));
+          return currentSubject ? String(currentSubject.subjectId) : availableSubjects[0] ? String(availableSubjects[0].subjectId) : '';
+        });
       })
       .catch((requestError) => {
         if (active) setError(requestError.response?.data?.error || 'Unable to load subjects for this class.');
@@ -112,13 +116,53 @@ function ClassSchedulePanel({ user }) {
     .sort((first, second) => Number(first.dayOfWeek) - Number(second.dayOfWeek) || String(first.startsAt).localeCompare(String(second.startsAt)));
   const totalMinutes = visibleEntries.reduce((total, entry) => total + Math.max(0, scheduleTimeMinutes(entry.endsAt) - scheduleTimeMinutes(entry.startsAt)), 0);
 
+  const startEditingEntry = (entry) => {
+    setEditingEntryId(entry.id);
+    setFormClassId(String(entry.classId));
+    setSubjectId(String(entry.subjectId));
+    setTeacherId(String(entry.teacherId));
+    setDayOfWeek(String(entry.dayOfWeek));
+    setStartsAt(String(entry.startsAt).slice(0, 5));
+    setEndsAt(String(entry.endsAt).slice(0, 5));
+    setRoom(entry.room || '');
+    setError('');
+    setNotice('');
+  };
+
+  const cancelEditingEntry = () => {
+    setEditingEntryId(null);
+    setSubjectId(subjects[0] ? String(subjects[0].subjectId) : '');
+    setTeacherId('');
+    setDayOfWeek('1');
+    setStartsAt('08:00');
+    setEndsAt('08:40');
+    setRoom('');
+  };
+
+  const deleteEntry = async (entry) => {
+    if (!window.confirm('Delete this lesson from the timetable?')) return;
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const response = await api.delete(`/timetable/${entry.id}`);
+      setNotice(response.data.message || 'Lesson deleted.');
+      setEntries(await loadEntries());
+      if (editingEntryId === entry.id) cancelEditingEntry();
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || 'Unable to delete this lesson.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const saveEntry = async (event) => {
     event.preventDefault();
     setSaving(true);
     setError('');
     setNotice('');
     try {
-      const response = await api.post('/timetable', {
+      const payload = {
         classId: Number(activeFormClassId),
         subjectId: Number(subjectId),
         teacherId: Number(teacherId),
@@ -126,8 +170,12 @@ function ClassSchedulePanel({ user }) {
         startsAt,
         endsAt,
         room,
-      });
+      };
+      const response = editingEntryId
+        ? await api.put(`/timetable/${editingEntryId}`, payload)
+        : await api.post('/timetable', payload);
       setNotice(response.data.message || 'Class timetable saved.');
+      cancelEditingEntry();
       try {
         setEntries(await loadEntries());
       } catch (requestError) {
@@ -157,13 +205,18 @@ function ClassSchedulePanel({ user }) {
       <label className="text-sm font-bold text-slate-700">Starts at<input required type="time" value={startsAt} onChange={(event) => setStartsAt(event.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-normal" /></label>
       <label className="text-sm font-bold text-slate-700">Ends at<input required type="time" value={endsAt} onChange={(event) => setEndsAt(event.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-normal" /></label>
       <label className="text-sm font-bold text-slate-700">Room<input maxLength={80} value={room} onChange={(event) => setRoom(event.target.value)} placeholder="Optional" className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-normal" /></label>
-      <button type="submit" disabled={saving || !classes.length || !subjects.length || !teachers.length} className="mt-auto inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-cyan-700 px-4 py-2 text-sm font-bold text-white hover:bg-cyan-800 disabled:cursor-not-allowed disabled:opacity-50"><Plus size={17} />{saving ? 'Saving...' : 'Add lesson'}</button>
+      {editingEntryId
+        ? <div className="mt-auto flex gap-2">
+            <button type="button" onClick={cancelEditingEntry} className="min-h-11 flex-1 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
+            <button type="submit" disabled={saving || !classes.length || !subjects.length || !teachers.length} className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-cyan-700 px-4 py-2 text-sm font-bold text-white hover:bg-cyan-800 disabled:cursor-not-allowed disabled:opacity-50"><Save size={17} />{saving ? 'Saving...' : 'Save changes'}</button>
+          </div>
+        : <button type="submit" disabled={saving || !classes.length || !subjects.length || !teachers.length} className="mt-auto inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-cyan-700 px-4 py-2 text-sm font-bold text-white hover:bg-cyan-800 disabled:cursor-not-allowed disabled:opacity-50"><Plus size={17} />{saving ? 'Saving...' : 'Add lesson'}</button>}
     </form>}
     {loading ? <div className="p-10 text-center text-sm text-slate-500">Loading class timetable...</div>
       : visibleEntries.length ? <div className="overflow-x-auto">
         <table className="w-full min-w-[700px] border-collapse text-left text-sm">
-          <thead className="bg-cyan-50 text-cyan-950"><tr>{['Day', 'Time', 'Class', 'Subject', 'Teacher', 'Room'].map((label) => <th key={label} className="border-b border-cyan-100 px-4 py-3 font-bold">{label}</th>)}</tr></thead>
-          <tbody className="divide-y divide-slate-100">{visibleEntries.map((entry) => <tr key={entry.id} className="hover:bg-slate-50"><td className="px-4 py-3 font-semibold">{weekdays[Number(entry.dayOfWeek) - 1] || entry.dayOfWeek}</td><td className="whitespace-nowrap px-4 py-3">{String(entry.startsAt).slice(0, 5)}–{String(entry.endsAt).slice(0, 5)}</td><td className="px-4 py-3">{entry.className}</td><td className="px-4 py-3 font-semibold">{entry.subjectName}</td><td className="px-4 py-3">{entry.teacherName}</td><td className="px-4 py-3">{entry.room || '—'}</td></tr>)}</tbody>
+          <thead className="bg-cyan-50 text-cyan-950"><tr>{['Day', 'Time', 'Class', 'Subject', 'Teacher', 'Room', ...(canCreate ? ['Actions'] : [])].map((label) => <th key={label} className="border-b border-cyan-100 px-4 py-3 font-bold">{label}</th>)}</tr></thead>
+          <tbody className="divide-y divide-slate-100">{visibleEntries.map((entry) => <tr key={entry.id} className="hover:bg-slate-50"><td className="px-4 py-3 font-semibold">{weekdays[Number(entry.dayOfWeek) - 1] || entry.dayOfWeek}</td><td className="whitespace-nowrap px-4 py-3">{String(entry.startsAt).slice(0, 5)}–{String(entry.endsAt).slice(0, 5)}</td><td className="px-4 py-3">{entry.className}</td><td className="px-4 py-3 font-semibold">{entry.subjectName}</td><td className="px-4 py-3">{entry.teacherName}</td><td className="px-4 py-3">{entry.room || '—'}</td>{canCreate && <td className="px-4 py-3"><div className="flex gap-2"><button type="button" onClick={() => startEditingEntry(entry)} className="rounded-lg border border-cyan-200 px-3 py-2 text-xs font-bold text-cyan-800 hover:bg-cyan-50">Edit</button><button type="button" onClick={() => deleteEntry(entry)} disabled={saving} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50">Delete</button></div></td>}</tr>)}</tbody>
         </table>
       </div> : <div className="p-10 text-center text-sm text-slate-500">{canCreate ? 'No lessons have been scheduled for this class yet.' : 'No timetable lessons are available for your classes yet.'}</div>}
   </section>;

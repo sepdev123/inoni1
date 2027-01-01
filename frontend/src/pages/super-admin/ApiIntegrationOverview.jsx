@@ -43,7 +43,10 @@ export default function ApiIntegrationOverview() {
     }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => { void load(); }, 0);
+    return () => window.clearTimeout(timer);
+  }, [load]);
 
   const endpointUrl = useMemo(() => `${API_ORIGIN}${data.endpoint}`, [data.endpoint]);
   const chartRows = useMemo(() => (data.daily || []).map((row) => ({

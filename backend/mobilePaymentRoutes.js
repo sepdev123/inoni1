@@ -72,6 +72,12 @@ function normalizePhoneNumber(value) {
   return /^\+[1-9]\d{8,14}$/.test(phone) ? phone : null;
 }
 
+function buildPaymentSmsMessage({ systemName = 'INONI', schoolName, studentName, amount, categoryLabel, reference }) {
+  const schoolText = String(schoolName || 'School').trim();
+  const studentText = studentName ? ` for ${studentName}` : '';
+  return `${systemName} · ${schoolText}\nPayment received successfully: ${Number(amount).toLocaleString()} RWF${studentText}.\nCategory: ${categoryLabel}.\nReference: ${reference}.`;
+}
+
 function matchesSecret(candidate, expected) {
   if (typeof candidate !== 'string' || !expected) return false;
   const candidateBuffer = Buffer.from(candidate);
@@ -1256,11 +1262,22 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
             reference, transaction.id,
           ]);
         await connection.commit();
+        let schoolName = 'School';
+        try {
+          const [schoolRows] = await pool.query(
+            'SELECT school_name AS schoolName FROM schools WHERE id = ? LIMIT 1',
+            [transaction.schoolId],
+          );
+          schoolName = schoolRows[0]?.schoolName || 'School';
+        } catch (schoolError) {
+          console.error(`[FKAMS mobile payment] School name could not be loaded for transaction ${transaction.id}: ${schoolError.message}`);
+        }
         if (depositRecipients.length && sendNotificationToUser) {
+          const pocketSchoolLabel = `INONI · ${schoolName}`;
           const deliveries = await Promise.allSettled(depositRecipients.map((parent) => sendNotificationToUser({
             recipientId: parent.id,
             title: depositNotificationTitle,
-            message: depositMessage,
+            message: `${pocketSchoolLabel}\n${depositMessage}`,
             context: 'FKAMS student pocket money',
           })));
           deliveries.forEach((delivery) => {
@@ -1268,6 +1285,65 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
               console.error(`[FKAMS student pocket money] Deposit notification failed: ${delivery.reason?.message || 'Unknown error.'}`);
             }
           });
+        }
+        if (sendNotificationToUser && transaction.category !== 'pocket-money') {
+          try {
+            const recipientIds = new Set();
+            if (transaction.parentId) recipientIds.add(Number(transaction.parentId));
+
+            if (transaction.studentId) {
+              const [studentParents] = await pool.query(`
+                SELECT DISTINCT parent.id
+                FROM parent_students link
+                JOIN users parent ON parent.id = link.parent_id
+                WHERE link.school_id = ? AND link.student_id = ?
+                  AND parent.role = 'parent' AND parent.is_active = TRUE`,
+              [transaction.schoolId, transaction.studentId]);
+              studentParents.forEach((parent) => recipientIds.add(Number(parent.id)));
+            }
+
+            if (transaction.category === 'private-files-upgrade' && transaction.documentOwnerId) {
+              recipientIds.add(Number(transaction.documentOwnerId));
+            }
+
+            const productLabel = transaction.category === 'private-files-upgrade'
+              ? 'Private Files upload credits'
+              : transaction.category === 'storage'
+                ? 'School storage'
+                : PRODUCTS[transaction.category]?.label || 'School payment';
+            let student = null;
+            if (transaction.studentId) {
+              const [studentRows] = await pool.query(
+                'SELECT full_name AS fullName FROM students WHERE id = ? AND school_id = ? LIMIT 1',
+                [transaction.studentId, transaction.schoolId],
+              );
+              student = studentRows[0] || null;
+            }
+            const title = 'Payment received successfully';
+            const paymentMessage = buildPaymentSmsMessage({
+              systemName: 'INONI',
+              schoolName,
+              studentName: student?.fullName,
+              amount: transaction.amount,
+              categoryLabel: productLabel,
+              reference,
+            });
+
+            for (const recipientId of recipientIds) {
+              await pool.query(
+                "INSERT INTO notifications (recipient_id, channel, title, message, sent_at) VALUES (?, 'in_app', ?, ?, CURRENT_TIMESTAMP)",
+                [recipientId, title, paymentMessage],
+              );
+              await sendNotificationToUser({
+                recipientId,
+                title,
+                message: paymentMessage,
+                context: 'FKAMS successful mobile payment',
+              });
+            }
+          } catch (notificationError) {
+            console.error(`[FKAMS mobile payment] Successful-payment notification failed for transaction ${transaction.id}: ${notificationError.message}`);
+          }
         }
         res.status(200).json({ received: true });
       } catch (error) {
@@ -1323,4 +1399,4 @@ function createMobilePaymentRouter({ pool, requireAuth, authorize, runWithSchool
   return router;
 }
 
-module.exports = { callbackDetails, createMobilePaymentRouter, isUssdRequest };
+module.exports = { buildPaymentSmsMessage, callbackDetails, createMobilePaymentRouter, isUssdRequest };

@@ -7,7 +7,7 @@ import roleDisplayName from '../lib/roleDisplayName';
 
 const itemMap = [
   ['add-department', 'addDepartment', BriefcaseBusiness], ['our-programs', 'ourPrograms', BookOpen], ['my-courses', 'myCourses', BookOpen], ['ai-engine', 'aiEngine', Sparkles], ['teacher-plans', 'teacherPlans', BookOpen], ['teacher-plan-review', 'teacherPlanReview', ShieldCheck],
-  ['overview', 'overview', LayoutDashboard], ['class-subject', 'classSubject', BookOpen], ['students', 'students', GraduationCap], ['students-health', 'studentsHealth', Stethoscope], ['admissions', 'admissions', Users], ['recruitment', 'recruitment', BriefcaseBusiness], ['academics', 'academics', BookOpen], ['exam-allocation', 'examAllocation', Armchair], ['discipline', 'discipline', ShieldCheck], ['permission', 'permission', ShieldCheck], ['security-guard', 'security', ShieldCheck], ['teacher_attendance', 'teacherAttendance', Clock3], ['attendance', 'attendance', CalendarDays], ['salary', 'salary', CircleDollarSign], ['finance', 'finance', CircleDollarSign], ['payment', 'payment', CreditCard], ['student-pocket-money', 'pocketMoney', CircleDollarSign], ['parent-payment', 'payment', CreditCard], ['library', 'library', Library], ['transport', 'transport', Bus], ['study-trip', 'studyTrip', Map], ['inventory', 'inventory', Package], ['news', 'news', Newspaper], ['notices', 'notices', Bell], ['documents', 'documents', FileText], ['timetable', 'timetable', CalendarDays], ['teachers', 'teachers', Users], ['reports', 'reports', FileText], ['homework', 'academics', BookOpen], ['feeding', 'feeding', Utensils], ['expenses', 'finance', CircleDollarSign], ['loans', 'library', Library], ['settings', 'settings', Settings],
+  ['overview', 'overview', LayoutDashboard], ['secretary', 'secretary', FileText], ['class-subject', 'classSubject', BookOpen], ['students', 'students', GraduationCap], ['students-health', 'studentsHealth', Stethoscope], ['admissions', 'admissions', Users], ['recruitment', 'recruitment', BriefcaseBusiness], ['academics', 'academics', BookOpen], ['exam-allocation', 'examAllocation', Armchair], ['discipline', 'discipline', ShieldCheck], ['permission', 'permission', ShieldCheck], ['security-guard', 'security', ShieldCheck], ['teacher_attendance', 'teacherAttendance', Clock3], ['attendance', 'attendance', CalendarDays], ['salary', 'salary', CircleDollarSign], ['finance', 'finance', CircleDollarSign], ['payment', 'payment', CreditCard], ['student-pocket-money', 'pocketMoney', CircleDollarSign], ['parent-payment', 'payment', CreditCard], ['library', 'library', Library], ['transport', 'transport', Bus], ['study-trip', 'studyTrip', Map], ['inventory', 'inventory', Package], ['news', 'news', Newspaper], ['notices', 'notices', Bell], ['documents', 'documents', FileText], ['timetable', 'timetable', CalendarDays], ['teachers', 'teachers', Users], ['reports', 'reports', FileText], ['homework', 'academics', BookOpen], ['feeding', 'feeding', Utensils], ['expenses', 'finance', CircleDollarSign], ['loans', 'library', Library], ['settings', 'settings', Settings],
   ['parents', 'parents', Users],
   ['budget-master', 'budget', WalletCards],
   ['storage-monitoring', 'storageMonitoring', HardDrive], ['school-settlement-account', 'settlementAccount', CreditCard],
@@ -31,7 +31,7 @@ const AI_ENGINE_PREDICTIVE_ROLES = ['school_admin', 'school_director', 'dos'];
 const BUDGET_ROLES = ['school_admin', 'school_director', 'accountant'];
 
 const roleItems = {
-  school_admin: ['overview', 'add-department', 'students', 'parents', 'admissions', 'recruitment', 'academics', 'exam-allocation', 'academic-years', 'ai-engine', 'discipline', 'permission', 'security-guard', 'teacher_attendance', 'attendance', 'salary', 'finance', 'payment', 'student-pocket-money', 'school-settlement-account', 'storage-monitoring', 'library', 'transport', 'study-trip', 'feeding', 'expenses', 'inventory', 'news', 'notices', 'documents', 'timetable', 'teachers', 'reports', 'teacher-plan-review', 'settings'],
+  school_admin: ['overview', 'secretary', 'add-department', 'students', 'parents', 'admissions', 'recruitment', 'academics', 'exam-allocation', 'academic-years', 'ai-engine', 'discipline', 'permission', 'security-guard', 'teacher_attendance', 'attendance', 'salary', 'finance', 'payment', 'student-pocket-money', 'school-settlement-account', 'storage-monitoring', 'library', 'transport', 'study-trip', 'feeding', 'expenses', 'inventory', 'news', 'notices', 'documents', 'timetable', 'teachers', 'reports', 'teacher-plan-review', 'settings'],
   dos: ['overview', 'class-subject', 'students', 'parents', 'admissions', 'academics', 'exam-allocation', 'academic-years', 'ai-engine', 'discipline', 'permission', 'security-guard', 'teacher_attendance', 'attendance', 'salary', 'library', 'transport', 'study-trip', 'feeding', 'news', 'notices', 'documents', 'timetable', 'teachers', 'reports', 'teacher-plans', 'settings'],
   doc: ['overview', 'students', 'admissions', 'recruitment', 'academics', 'ai-engine', 'discipline', 'permission', 'security-guard', 'teacher_attendance', 'attendance', 'salary', 'news', 'notices', 'documents', 'timetable', 'teachers', 'reports', 'settings'],
   doctor: ['overview', 'students', 'permission', 'students-health', 'salary'],
@@ -41,6 +41,7 @@ const roleItems = {
   librarian: ['overview', 'students', 'academics', 'ai-engine', 'salary', 'library', 'permission', 'teacher_attendance', 'notices', 'settings'],
   student: ['overview', 'ai-engine', 'academics', 'my-courses', 'exam-allocation', 'discipline', 'permission', 'attendance', 'finance', 'student-pocket-money', 'library', 'transport', 'notices', 'reports', 'homework', 'settings'],
   security_guard: ['overview', 'security-guard', 'ai-engine', 'notices', 'documents', 'permission', 'salary', 'settings'],
+  secretary: ['overview', 'secretary', 'settings'],
   director_of_discipline: ['overview', 'students', 'discipline', 'permission', 'teacher_attendance', 'attendance', 'salary', 'settings'],
 };
 roleItems.school_director = [...roleItems.school_admin];
@@ -104,6 +105,7 @@ export default function AppShell({ t, language, onLanguageChange, user, activePa
     ]),
   );
   Object.assign(labelById, {
+    secretary: 'Secretary',
     'finance-dashboard': 'Finance Dashboard',
     'money-tracking': 'Money Tracking',
     'class-subject': 'Class & Subject',

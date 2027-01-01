@@ -56,6 +56,7 @@ const ParentDashboardPage = lazy(() => import('./pages/ParentDashboardPage'));
 const ParentManagementPage = lazy(() => import('./pages/ParentManagementPage'));
 const SchoolCommunicationsPage = lazy(() => import('./pages/SchoolCommunicationsPage_fixed'));
 const SecurityGuardPage = lazy(() => import('./pages/SecurityGuardPage'));
+const SecretaryPage = lazy(() => import('./pages/SecretaryPage'));
 const RegistrationPage = lazy(() => import('./pages/RegistrationPage'));
 const RoleWorkspacePage = lazy(() => import('./pages/RoleWorkspacePage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
@@ -420,6 +421,7 @@ function AppContent() {
 		parent: <ParentDashboardPage t={t} onNavigate={setPage} />,
 		accountant: <AccountantDashboardPage t={t} onNavigate={setPage} />,
 		librarian: <LibrarianDashboardPage t={t} onNavigate={setPage} />,
+		secretary: <SecretaryPage user={user} initialTab="dashboard" />,
 		security_guard: <SecurityGuardPage user={user} language={language} onBack={() => navigate('overview')} />,
 	};
 
@@ -440,7 +442,9 @@ function AppContent() {
 			<p className="mt-2 text-sm">Only the authorized Doctor / health worker for this school can access Students Health.</p>
 			<button type="button" onClick={() => navigate('overview')} className="mt-4 rounded-lg bg-rose-800 px-4 py-2 text-sm font-semibold text-white">Go to overview</button>
 		</section>
-		: user.role === 'director_of_discipline' && !disciplineDirectorAllowedPage
+		: page === 'secretary' && ['secretary', 'school_admin', 'school_director', 'super_admin'].includes(user.role)
+			? <SecretaryPage user={user} initialTab="dashboard" />
+			: user.role === 'director_of_discipline' && !disciplineDirectorAllowedPage
 			? <section role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-amber-900">
 				<h1 className="text-lg font-bold">Access restricted</h1>
 				<p className="mt-2 text-sm">This role can access student profiles, student and department attendance, discipline, student permissions, and personal payslips.</p>

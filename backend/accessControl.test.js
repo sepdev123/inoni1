@@ -101,6 +101,13 @@ test('school directors and headteachers can create the same school roles, while 
   assert.equal(canCreateUserRole({ role: 'director_of_discipline' }, 'teacher'), false);
 });
 
+test('secretary is available to school role creation and is not a platform admin', () => {
+  assert.equal(isPlatformAdminRole('secretary'), false);
+  assert.equal(canCreateUserRole({ role: 'school_admin' }, 'secretary'), true);
+  assert.equal(canCreateUserRole({ role: 'dos' }, 'secretary'), true);
+  assert.equal(canCreateUserRole({ role: 'director_of_discipline' }, 'secretary'), false);
+});
+
 test('director of discipline does not inherit school-admin authorization', () => {
   const adminOnly = authorize('school_admin');
   const disciplineManager = authorize('director_of_discipline');
